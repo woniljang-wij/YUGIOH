@@ -1,3 +1,23 @@
+/**
+ * Checks whether the client should auto-schedule `resolve_battle` after revealing a face-down defender.
+ */
+function shouldSchedulePendingBattleResolution(game, matchId) {
+  return Boolean(
+    matchId
+    && game?.pendingBattle?.awaitingResolution
+    && game?.pendingBattleAttackerSide !== 'opp'
+    && !game?.busy
+    && !game?.over
+    && game?.chain?.status !== 'open'
+    && !game?.pendingDecision
+    && !game?.pendingEffect
+    && !game?.waitingForOpponentDecision
+  );
+}
+
+/**
+ * Schedules an automatic duel transition once no client action animation lock is active.
+ */
 function scheduleAutoPhaseAdvance({
   delay,
   isActionBusy,
@@ -24,4 +44,4 @@ function scheduleAutoPhaseAdvance({
   };
 }
 
-export { scheduleAutoPhaseAdvance };
+export { scheduleAutoPhaseAdvance, shouldSchedulePendingBattleResolution };

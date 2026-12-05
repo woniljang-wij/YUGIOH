@@ -5,8 +5,8 @@
   const DUEL_SUMMON_DURATION_MS = 1000;
   const DUEL_PLACEMENT_DURATION_MS = 520;
   const DUEL_SUMMON_REVEAL_DURATION_MS = 300;
-  const DUEL_MILL_DURATION_MS = 420;
-  const DUEL_MILL_STAGGER_MS = 220;
+  const DUEL_MILL_DURATION_MS = 620;
+  const DUEL_MILL_STAGGER_MS = 160;
   const DUEL_TRICKY_DISCARD_JUMP_DURATION_MS = 1000;
   const DUEL_TRICKY_DISCARD_FLIGHT_DURATION_MS = 700;
   const DUEL_BATTLE_DURATION_MS = 440;
@@ -200,6 +200,34 @@
     }))).then((results) => results.every(Boolean));
   }
 
+  function copyCanvasBitmap(sourceCanvas, targetCanvas) {
+    if (!sourceCanvas || !targetCanvas || !sourceCanvas.width || !sourceCanvas.height) return;
+    targetCanvas.width = sourceCanvas.width;
+    targetCanvas.height = sourceCanvas.height;
+    const ctx = typeof targetCanvas.getContext === 'function'
+      ? targetCanvas.getContext('2d')
+      : null;
+    if (!ctx || typeof ctx.drawImage !== 'function') return;
+    try {
+      ctx.drawImage(sourceCanvas, 0, 0);
+    } catch {
+      // Bỏ qua nếu môi trường test không hỗ trợ sao chép bitmap canvas.
+    }
+  }
+
+  function cloneElementWithCanvases(sourceElement) {
+    const clone = sourceElement.cloneNode(true);
+    if (sourceElement.tagName === 'CANVAS') {
+      copyCanvasBitmap(sourceElement, clone);
+    }
+    const sourceCanvases = sourceElement.querySelectorAll?.('canvas') || [];
+    const clonedCanvases = clone.querySelectorAll?.('canvas') || [];
+    for (let index = 0; index < sourceCanvases.length && index < clonedCanvases.length; index += 1) {
+      copyCanvasBitmap(sourceCanvases[index], clonedCanvases[index]);
+    }
+    return clone;
+  }
+
   function playMonsterSummonMotion(element, options) {
     const settings = options || {};
     const originalVisibility = element.style.visibility;
@@ -244,7 +272,7 @@
 
       playDuelSfx('monster_summon.mp3', 1.0);
 
-      flyer = element.cloneNode(true);
+      flyer = cloneElementWithCanvases(element);
       flyer.classList.add('duel-monster-summon__card');
       flyer.setAttribute('aria-hidden', 'true');
       flyer.querySelectorAll('button').forEach((button) => button.remove());
@@ -471,13 +499,39 @@
   }
 
   function play(element, presetName, options) {
-    const preset = presets[presetName];
-    if (!element || !preset) return null;
-
+    if (!element) return null;
     const settings = options || {};
     const reduceMotion = window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduceMotion || typeof element.animate !== 'function') return null;
+
+    if (presetName === 'clone') {
+      const previous = activeAnimations.get(element);
+      if (previous) previous.cancel();
+      const animation = element.animate(
+        [
+          { opacity: 0, transform: 'scale(.94)' },
+          { opacity: 0.72, transform: 'scale(.99)', offset: 0.65 },
+          { opacity: 1, transform: 'scale(1)' }
+        ],
+        {
+          duration: settings.duration || 900,
+          delay: settings.delay || 0,
+          easing: 'ease-out',
+          fill: 'both'
+        }
+      );
+      activeAnimations.set(element, animation);
+      animation.finished.finally(() => {
+        if (activeAnimations.get(element) === animation) {
+          activeAnimations.delete(element);
+        }
+      }).catch(() => {});
+      return animation;
+    }
+
+    const preset = presets[presetName];
+    if (!preset) return null;
 
     const previous = activeAnimations.get(element);
     if (previous) previous.cancel();
@@ -671,7 +725,11 @@
   }
 
   function findBattleCardElement(zone) {
-    return zone?.querySelector(
+    if (!zone) return null;
+    if (zone.matches?.('.duel-field-monster-motion, .duel-field-monster, .card')) {
+      return zone;
+    }
+    return zone.querySelector(
       '.duel-field-monster-motion, .duel-field-monster, .card'
     ) || null;
   }
@@ -914,15 +972,22 @@
     attackerZone,
     targetZone,
     targetProfile,
-    board
+    board,
+    onImpact = null
   }) {
     const attacker = findBattleCardElement(attackerZone);
     const target = targetProfile || findBattleCardElement(targetZone);
-    if (!attacker || !target) return;
+    if (!attacker || !target) {
+      onImpact?.();
+      return;
+    }
 
     const reduceMotion = window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduceMotion) return;
+    if (reduceMotion) {
+      onImpact?.();
+      return;
+    }
 
     const attackerBounds = attacker.getBoundingClientRect();
     const targetBounds = target.getBoundingClientRect();
@@ -947,8 +1012,15 @@
     });
 
     const impactDelay = Math.round(DUEL_BATTLE_DURATION_MS * 0.56);
+    let impactTriggered = false;
+    const triggerImpact = () => {
+      if (impactTriggered) return;
+      impactTriggered = true;
+      onImpact?.();
+    };
     const impactSfxTimer = window.setTimeout(() => {
       playDuelSfx('attack_impact.mp3', 1.0);
+      triggerImpact();
     }, impactDelay);
 
     const impact = makeImpact(target);
@@ -992,6 +1064,7 @@
       ...(screenShake ? [screenShake.finished] : [])
     ]).finally(() => {
       window.clearTimeout(impactSfxTimer);
+      triggerImpact();
     });
     impact?.remove();
   }
@@ -999,7 +1072,8 @@
   async function playDuelDestructionMotion({
     destroyedZones = [],
     board,
-    duration = DUEL_DESTRUCTION_DURATION_MS
+    duration = DUEL_DESTRUCTION_DURATION_MS,
+    onTargetStart = null
   }) {
     const reduceMotion = window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1011,6 +1085,7 @@
     if (!destroyed.length) return;
 
     await playSequentialDestructionTargets(destroyed, async (target) => {
+      onTargetStart?.(target);
       playDuelSfx('monster_destroyed.mp3', 1.0);
       const impact = makeImpact(target);
       const impactAnimation = impact?.animate([
@@ -1207,42 +1282,79 @@
     scrim.remove();
   }
 
-  async function playDuelTrapActivationMotion({
-    card,
-    sourceZone,
-    flipDuration = 500,
-    glowDuration = 420,
-    onFlipped = null
-  }) {
-    if (!card || !sourceZone) {
-      onFlipped?.();
-      return;
-    }
+  function createTrapFlipOverlay({ card, sourceZone, mountInParent = false }) {
+    if (!card || !sourceZone) return null;
     const reduceMotion = window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduceMotion) {
-      onFlipped?.();
-      return;
-    }
+    if (reduceMotion) return null;
 
-    const sourceRect = sourceZone.getBoundingClientRect();
-    if (!sourceRect.width || !sourceRect.height) {
-      onFlipped?.();
-      return;
-    }
+    const parentZone = mountInParent ? sourceZone.parentElement : null;
+    const canMountInParent = Boolean(
+      parentZone
+      && parentZone.classList?.contains('zone--st')
+      && parentZone.clientWidth > 0
+      && parentZone.clientHeight > 0
+    );
+    const sourceRect = canMountInParent
+      ? {
+          width: parentZone.clientWidth + 1.6,
+          height: parentZone.clientHeight + 1.6
+        }
+      : sourceZone.getBoundingClientRect();
+    if (!sourceRect.width || !sourceRect.height) return null;
 
     const visual = document.createElement('div');
-    visual.className = 'duel-trap-flip';
+    const isSpellCard = String(card?.category || card?.type || '').toLowerCase() === 'spell';
+    visual.className = isSpellCard ? 'duel-trap-flip duel-trap-flip--spell' : 'duel-trap-flip';
     visual.setAttribute('aria-hidden', 'true');
-    Object.assign(visual.style, {
-      left: `${sourceRect.left}px`,
-      top: `${sourceRect.top}px`,
-      width: `${sourceRect.width}px`,
-      height: `${sourceRect.height}px`
-    });
+    if (canMountInParent) {
+      Object.assign(visual.style, {
+        position: 'absolute',
+        inset: '-0.8px',
+        zIndex: '20',
+        width: 'calc(100% + 1.6px)',
+        height: 'calc(100% + 1.6px)'
+      });
+    } else {
+      Object.assign(visual.style, {
+        left: `${sourceRect.left}px`,
+        top: `${sourceRect.top}px`,
+        width: `${sourceRect.width}px`,
+        height: `${sourceRect.height}px`
+      });
+    }
 
     const back = document.createElement('div');
     back.className = 'duel-trap-flip__back';
+    const backCanvas = document.createElement('canvas');
+    backCanvas.className = 'card__back-canvas';
+    backCanvas.setAttribute('aria-hidden', 'true');
+    const pixelRatio = window.devicePixelRatio || 1;
+    const pixelWidth = Math.max(1, Math.round(sourceRect.width * pixelRatio));
+    const pixelHeight = Math.max(1, Math.round(sourceRect.height * pixelRatio));
+    backCanvas.width = pixelWidth;
+    backCanvas.height = pixelHeight;
+    const backCtx = backCanvas.getContext?.('2d');
+    if (backCtx) {
+      backCtx.setTransform(pixelWidth / 265, 0, 0, pixelHeight / 357, 0, 0);
+      backCtx.fillStyle = '#d6ae7a';
+      backCtx.fillRect(0, 0, 265, 357);
+      backCtx.strokeStyle = '#21120d';
+      backCtx.lineWidth = 1.5;
+      backCtx.strokeRect(0.75, 0.75, 263.5, 355.5);
+      backCtx.fillStyle = '#28150f';
+      backCtx.fillRect(9.5, 8.5, 246, 340);
+      backCtx.fillStyle = '#764131';
+      backCtx.fillRect(12, 11, 241, 335);
+      backCtx.beginPath();
+      backCtx.ellipse(132.5, 178.5, 50, 88, 0, 0, Math.PI * 2);
+      backCtx.fillStyle = '#4b4c46';
+      backCtx.fill();
+      backCtx.strokeStyle = '#100c09';
+      backCtx.lineWidth = 2.5;
+      backCtx.stroke();
+    }
+    back.appendChild(backCanvas);
 
     const front = document.createElement('div');
     front.className = 'duel-trap-flip__front';
@@ -1260,10 +1372,36 @@
     glow.className = 'duel-trap-flip__glow';
 
     visual.append(back, front, glow);
-    document.body.appendChild(visual);
+    (canMountInParent ? parentZone : document.body).appendChild(visual);
 
     const previousOpacity = sourceZone.style.opacity;
     sourceZone.style.opacity = '0';
+
+    return {
+      visual,
+      back,
+      art,
+      glow,
+      cleanup: () => {
+        sourceZone.style.opacity = previousOpacity;
+        visual.remove();
+      }
+    };
+  }
+
+  async function playDuelTrapActivationMotion({
+    card,
+    sourceZone,
+    flipDuration = 500,
+    glowDuration = 420,
+    onFlipped = null
+  }) {
+    const overlay = createTrapFlipOverlay({ card, sourceZone });
+    if (!overlay) {
+      onFlipped?.();
+      return;
+    }
+    const { visual, back, art, glow, cleanup } = overlay;
 
     try {
       const flipAnimation = visual.animate([
@@ -1312,8 +1450,53 @@
         glowPulseAnimation.finished
       ]);
     } finally {
-      sourceZone.style.opacity = previousOpacity;
-      visual.remove();
+      cleanup();
+    }
+  }
+
+  async function playDuelTrapSetDownMotion({
+    card,
+    sourceZone,
+    flipDuration = 460,
+    onFlipped = null
+  }) {
+    const overlay = createTrapFlipOverlay({
+      card,
+      sourceZone,
+      mountInParent: true
+    });
+    if (!overlay) {
+      onFlipped?.();
+      return;
+    }
+    const { visual, cleanup } = overlay;
+    const startTransform = 'perspective(700px) rotateY(180deg) scale(1)';
+
+    try {
+      visual.style.transform = startTransform;
+      const flipDownAnimation = visual.animate([
+        { transform: startTransform },
+        {
+          transform: 'perspective(700px) rotateY(90deg) scale(1.06)',
+          offset: 0.5
+        },
+        { transform: 'perspective(700px) rotateY(0deg) scale(1)' }
+      ], {
+        duration: flipDuration,
+        easing: 'cubic-bezier(0.22, 0.72, 0.25, 1)',
+        fill: 'both'
+      });
+      await flipDownAnimation.finished;
+      onFlipped?.();
+      if (typeof window.requestAnimationFrame === 'function') {
+        await new Promise((resolve) => {
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(resolve);
+          });
+        });
+      }
+    } finally {
+      cleanup();
     }
   }
 
@@ -1355,6 +1538,57 @@
       easing: 'cubic-bezier(.2,.7,.25,1)'
     });
     await animation.finished;
+  }
+
+  function playSingleMillCardMotion(side, durationMs = DUEL_MILL_DURATION_MS) {
+    if (window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return Promise.resolve();
+    }
+    const deck = document.querySelector(`[data-js="deck-${side}"]`);
+    const grave = document.querySelector(`[data-js="grave-${side}"]`);
+    if (!deck || !grave) return Promise.resolve();
+    const source = deck.getBoundingClientRect();
+    const destination = grave.getBoundingClientRect();
+    if (!source.width || !destination.width) return Promise.resolve();
+
+    const flyer = document.createElement('div');
+    flyer.className = 'duel-mill-flyer';
+    flyer.style.left = `${source.left + source.width / 2}px`;
+    flyer.style.top = `${source.top + source.height / 2}px`;
+    document.body.appendChild(flyer);
+    const x = destination.left + destination.width / 2 - source.left - source.width / 2;
+    const y = destination.top + destination.height / 2 - source.top - source.height / 2;
+    const anim = flyer.animate([
+      {
+        transform: `translate3d(0, 0, 0) scale(${Math.max(0.72, Math.min(1, source.width / 86))})`,
+        opacity: 1
+      },
+      {
+        transform: `translate3d(${x * 0.55}px, ${y * 0.55}px, 0) scale(.86)`,
+        opacity: 1,
+        offset: 0.72
+      },
+      {
+        transform: `translate3d(${x}px, ${y}px, 0) scale(.42)`,
+        opacity: 0
+      }
+    ], {
+      duration: durationMs,
+      easing: 'cubic-bezier(.22,.72,.22,1)',
+      fill: 'both'
+    });
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        flyer.remove();
+        resolve();
+      };
+      anim.onfinish = done;
+      window.setTimeout(done, durationMs + 60);
+    });
   }
 
   function playMill(side, cardCount) {
@@ -1402,19 +1636,24 @@
   function createDuelHandDiscardMotion(
     sourceElements,
     side,
-    { jumpDuration = 0, flightDuration = DUEL_MILL_DURATION_MS } = {}
+    { jumpDuration = 0, flightDuration = DUEL_MILL_DURATION_MS, direct = false } = {}
   ) {
     const grave = document.querySelector(`[data-js="grave-${side}"]`);
     const cards = sourceElements.flatMap((sourceElement) => {
       if (!sourceElement) return [];
       const sourceRect = sourceElement.getBoundingClientRect();
       if (!sourceRect.width || !sourceRect.height) return [];
-      const flyer = sourceElement.cloneNode(true);
+      if (direct) {
+        return [{ flyer: sourceElement, sourceElement, sourceRect, isDirect: true }];
+      }
+      const flyer = cloneElementWithCanvases(sourceElement);
       flyer.removeAttribute('data-hand');
       flyer.removeAttribute('data-id');
       flyer.setAttribute('aria-hidden', 'true');
-      return [{ flyer, sourceElement, sourceRect }];
+      return [{ flyer, sourceElement, sourceRect, isDirect: false }];
     });
+
+    const jumpDirection = side === 'opp' ? 1 : -1;
 
     return async function animateHandDiscard() {
       const reduceMotion = window.matchMedia &&
@@ -1427,39 +1666,63 @@
         || !cards.length
       ) return;
 
-      const animations = cards.flatMap(({ flyer, sourceRect }, index) => {
+      const hudBottom = direct
+        ? cards.find((entry) => entry.sourceElement?.closest)?.sourceElement?.closest('.hud--bottom')
+        : null;
+      const prevHudZIndex = hudBottom ? hudBottom.style.zIndex : '';
+      if (hudBottom) {
+        hudBottom.style.zIndex = '40';
+      }
+
+      const animations = cards.flatMap(({ flyer, sourceElement, sourceRect, isDirect }, index) => {
         if (typeof flyer.animate !== 'function') return [];
-        Object.assign(flyer.style, {
-          position: 'fixed',
-          left: `${sourceRect.left}px`,
-          top: `${sourceRect.top}px`,
-          width: `${sourceRect.width}px`,
-          height: `${sourceRect.height}px`,
-          margin: '0',
-          zIndex: '1200',
-          pointerEvents: 'none',
-          transform: 'none',
-          transformOrigin: 'center'
-        });
-        document.body.appendChild(flyer);
+        const liveRect = isDirect ? sourceElement.getBoundingClientRect() : sourceRect;
+        if (isDirect && (!liveRect.width || !liveRect.height)) return [];
+        const prevDirectStyle = isDirect
+          ? {
+              zIndex: flyer.style.zIndex,
+              pointerEvents: flyer.style.pointerEvents,
+              transformOrigin: flyer.style.transformOrigin
+            }
+          : null;
+        if (isDirect) {
+          flyer.style.zIndex = '1200';
+          flyer.style.pointerEvents = 'none';
+          flyer.style.transformOrigin = 'center';
+        } else {
+          Object.assign(flyer.style, {
+            position: 'fixed',
+            left: `${liveRect.left}px`,
+            top: `${liveRect.top}px`,
+            width: `${liveRect.width}px`,
+            height: `${liveRect.height}px`,
+            margin: '0',
+            zIndex: '1200',
+            pointerEvents: 'none',
+            transform: 'none',
+            transformOrigin: 'center'
+          });
+          document.body.appendChild(flyer);
+        }
 
         const x = destinationRect.left + destinationRect.width / 2
-          - sourceRect.left - sourceRect.width / 2;
+          - liveRect.left - liveRect.width / 2;
         const y = destinationRect.top + destinationRect.height / 2
-          - sourceRect.top - sourceRect.height / 2;
+          - liveRect.top - liveRect.height / 2;
+        let finishedFlightAnimation = null;
         return [(async () => {
           if (jumpDuration > 0) {
             const jump = flyer.animate([
               { transform: 'translate3d(0, 0, 0) scale(1)' },
               {
-                transform: 'translate3d(0, -72px, 0) scale(1.08)',
+                transform: `translate3d(0, ${72 * jumpDirection}px, 0) scale(1.08)`,
                 offset: 0.18
               },
               {
-                transform: 'translate3d(0, -72px, 0) scale(1.08)',
+                transform: `translate3d(0, ${72 * jumpDirection}px, 0) scale(1.08)`,
                 offset: 0.82
               },
-              { transform: 'translate3d(0, -62px, 0) scale(1.04)' }
+              { transform: `translate3d(0, ${62 * jumpDirection}px, 0) scale(1.04)` }
             ], {
               duration: jumpDuration,
               easing: 'cubic-bezier(.2,.7,.25,1)',
@@ -1469,10 +1732,10 @@
             jump.cancel();
           }
 
-          const animation = flyer.animate([
+          finishedFlightAnimation = flyer.animate([
             {
               transform: jumpDuration > 0
-                ? 'translate3d(0, -62px, 0) scale(1.04)'
+                ? `translate3d(0, ${62 * jumpDirection}px, 0) scale(1.04)`
                 : 'translate3d(0, 0, 0) scale(1)',
               opacity: 1
             },
@@ -1482,15 +1745,43 @@
             }
           ], {
             duration: flightDuration,
-            delay: index * 90,
+            delay: isDirect ? 0 : index * 90,
             easing: 'cubic-bezier(.22,.72,.22,1)',
-            fill: 'both'
+            fill: isDirect ? 'forwards' : 'both'
           });
-          await animation.finished;
-        })().finally(() => flyer.remove())];
+          await finishedFlightAnimation.finished;
+        })().finally(() => {
+          if (isDirect) {
+            const cleanupDirect = () => {
+              if (flyer.isConnected) {
+                finishedFlightAnimation?.cancel?.();
+                Object.assign(flyer.style, prevDirectStyle);
+              }
+            };
+            if (typeof window.requestAnimationFrame === 'function') {
+              window.requestAnimationFrame(() => window.requestAnimationFrame(cleanupDirect));
+            } else {
+              cleanupDirect();
+            }
+          } else {
+            flyer.remove();
+          }
+        })];
       });
 
-      await Promise.all(animations);
+      try {
+        await Promise.all(animations);
+      } finally {
+        if (hudBottom) {
+          if (typeof window.requestAnimationFrame === 'function') {
+            window.requestAnimationFrame(() => {
+              hudBottom.style.zIndex = prevHudZIndex;
+            });
+          } else {
+            hudBottom.style.zIndex = prevHudZIndex;
+          }
+        }
+      }
     };
   }
 
@@ -1500,7 +1791,7 @@
       if (!sourceElement) return [];
       const sourceRect = sourceElement.getBoundingClientRect();
       if (!sourceRect.width || !sourceRect.height) return [];
-      const flyer = sourceElement.cloneNode(true);
+      const flyer = cloneElementWithCanvases(sourceElement);
       flyer.removeAttribute('data-hand');
       flyer.removeAttribute('data-id');
       flyer.setAttribute('aria-hidden', 'true');
@@ -1564,6 +1855,189 @@
         await animation.finished.finally(() => flyer.remove());
       }
     };
+  }
+
+  async function playDuelFieldToHandReturnMotion({
+    sourceElement,
+    toSide = 'opp',
+    popDuration = 220,
+    flightDuration = 460
+  }) {
+    const reduceMotion = window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion || !sourceElement || typeof sourceElement.animate !== 'function') {
+      return;
+    }
+    const sourceRect = sourceElement.getBoundingClientRect();
+    const handTarget = toSide === 'opp'
+      ? (document.querySelector('[data-js="hand-opp"] .hand__opponent-list')
+        || document.querySelector('[data-js="hand-opp"]'))
+      : (document.querySelector('[data-js="hand-me"] .hand__list')
+        || document.querySelector('[data-js="hand-me"]'));
+    const destinationRect = handTarget?.getBoundingClientRect();
+    if (
+      !sourceRect.width
+      || !sourceRect.height
+      || !destinationRect?.width
+      || !destinationRect.height
+    ) {
+      return;
+    }
+
+    const flyer = cloneElementWithCanvases(sourceElement);
+    flyer.removeAttribute('data-zone');
+    flyer.removeAttribute('data-id');
+    flyer.removeAttribute('data-card-instance-id');
+    flyer.setAttribute('aria-hidden', 'true');
+    Object.assign(flyer.style, {
+      position: 'fixed',
+      left: `${sourceRect.left}px`,
+      top: `${sourceRect.top}px`,
+      width: `${sourceRect.width}px`,
+      height: `${sourceRect.height}px`,
+      margin: '0',
+      zIndex: '1250',
+      pointerEvents: 'none',
+      transform: 'none',
+      transformOrigin: 'center'
+    });
+    document.body.appendChild(flyer);
+    const prevOpacity = sourceElement.style.opacity;
+    sourceElement.style.opacity = '0';
+
+    const dx = destinationRect.left + destinationRect.width / 2
+      - sourceRect.left - sourceRect.width / 2;
+    const dy = destinationRect.top + destinationRect.height / 2
+      - sourceRect.top - sourceRect.height / 2;
+    const arcLiftY = (toSide === 'opp' ? -24 : -34);
+    const arcSideX = dx >= 0 ? -Math.min(36, Math.abs(dx) * 0.14) : Math.min(36, Math.abs(dx) * 0.14);
+
+    try {
+      const pop = flyer.animate([
+        {
+          transform: 'translate3d(0, 0, 0) scale(1)',
+          filter: 'drop-shadow(0 0 0 rgba(130, 224, 255, 0))',
+          opacity: 1
+        },
+        {
+          transform: 'translate3d(0, -14px, 0) scale(1.09)',
+          filter: 'drop-shadow(0 0 18px rgba(130, 224, 255, .9))',
+          opacity: 1
+        }
+      ], {
+        duration: popDuration,
+        easing: 'cubic-bezier(.2,.85,.35,1)',
+        fill: 'forwards'
+      });
+      await pop.finished;
+
+      const flight = flyer.animate([
+        {
+          transform: 'translate3d(0, -14px, 0) scale(1.09)',
+          filter: 'drop-shadow(0 0 16px rgba(130, 224, 255, .8))',
+          opacity: 1
+        },
+        {
+          transform: `translate3d(${dx * 0.52 + arcSideX}px, ${dy * 0.52 + arcLiftY}px, 0) ${toSide === 'opp' ? 'rotateY(95deg)' : 'rotateZ(-6deg)'} scale(.86)`,
+          filter: 'drop-shadow(0 0 12px rgba(130, 224, 255, .55))',
+          opacity: 0.96,
+          offset: 0.52
+        },
+        {
+          transform: `translate3d(${dx}px, ${dy}px, 0) ${toSide === 'opp' ? 'rotateY(180deg)' : 'rotateZ(0deg)'} scale(.56)`,
+          filter: 'drop-shadow(0 0 4px rgba(130, 224, 255, 0))',
+          opacity: 0
+        }
+      ], {
+        duration: flightDuration,
+        easing: 'cubic-bezier(.22,.68,.2,1)',
+        fill: 'forwards'
+      });
+      await flight.finished;
+    } finally {
+      flyer.remove();
+      sourceElement.style.opacity = prevOpacity;
+    }
+  }
+
+  async function playDuelGraveToHandMotion({
+    targetElement,
+    side,
+    duration = 520
+  }) {
+    const reduceMotion = window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const grave = document.querySelector(`[data-js="grave-${side}"]`);
+    if (
+      reduceMotion
+      || !grave
+      || !targetElement
+      || typeof targetElement.animate !== 'function'
+    ) return;
+
+    const graveRect = grave.getBoundingClientRect();
+    const targetRect = targetElement.getBoundingClientRect();
+    if (
+      !graveRect.width
+      || !graveRect.height
+      || !targetRect.width
+      || !targetRect.height
+    ) return;
+
+    const flyer = cloneElementWithCanvases(targetElement);
+    flyer.removeAttribute('data-hand');
+    flyer.removeAttribute('data-id');
+    flyer.setAttribute('aria-hidden', 'true');
+    Object.assign(flyer.style, {
+      position: 'fixed',
+      left: `${targetRect.left}px`,
+      top: `${targetRect.top}px`,
+      width: `${targetRect.width}px`,
+      height: `${targetRect.height}px`,
+      margin: '0',
+      zIndex: '1200',
+      pointerEvents: 'none',
+      transform: 'none',
+      transformOrigin: 'center'
+    });
+    const previousOpacity = targetElement.style.opacity;
+    targetElement.style.opacity = '0';
+    document.body.appendChild(flyer);
+
+    const startX = graveRect.left + graveRect.width / 2
+      - targetRect.left - targetRect.width / 2;
+    const startY = graveRect.top + graveRect.height / 2
+      - targetRect.top - targetRect.height / 2;
+    const startScale = Math.min(
+      graveRect.width / targetRect.width,
+      graveRect.height / targetRect.height,
+      0.85
+    );
+    const animation = flyer.animate([
+      {
+        transform: `translate3d(${startX}px, ${startY}px, 0) scale(${startScale})`,
+        opacity: 0.92
+      },
+      {
+        transform: `translate3d(${startX * 0.35}px, ${startY * 0.35}px, 0) scale(${Math.min(1, startScale + 0.18)})`,
+        opacity: 1,
+        offset: 0.55
+      },
+      {
+        transform: 'translate3d(0, 0, 0) scale(1)',
+        opacity: 1
+      }
+    ], {
+      duration,
+      easing: 'cubic-bezier(.22,.72,.22,1)',
+      fill: 'both'
+    });
+    try {
+      await animation.finished;
+    } finally {
+      flyer.remove();
+      targetElement.style.opacity = previousOpacity;
+    }
   }
 
   async function playDuelDeckShuffleMotion(side) {
@@ -2769,7 +3243,7 @@
         ctx.stroke();
 
         ctx.fillStyle = isRed ? '#dc2026' : '#1658c8';
-        ctx.font = '900 40px system-ui, sans-serif';
+        ctx.font = '700 40px "Chakra Petch", "Be Vietnam Pro", system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(String(shown), 0, 2);
@@ -2796,12 +3270,14 @@ export {
   getAttackArrowHeadPoints,
   getDrawSequenceDuration,
   playMill as playDuelMillMotion,
+  playSingleMillCardMotion as playDuelSingleMillCardMotion,
   playDuelDestructionMotion,
   playSequentialDestructionTargets,
   playDuelBattleMotion,
   playDuelCounterbalanceMotion,
   playDuelChainActivationMotion,
   playDuelTrapActivationMotion,
+  playDuelTrapSetDownMotion,
   playDuelEffectActivationGlow,
   playDuelControlTransferMotion,
   playDuelExodiaFinish,
@@ -2809,6 +3285,8 @@ export {
   playDuelDiceRoll,
   createDuelHandDiscardMotion,
   createDuelHandReturnMotion,
+  playDuelFieldToHandReturnMotion,
+  playDuelGraveToHandMotion,
   playDuelDeckShuffleMotion,
   playDuelSfx,
   play as playDuelCardMotion

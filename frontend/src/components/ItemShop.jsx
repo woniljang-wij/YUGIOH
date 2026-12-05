@@ -1,13 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import AttendanceConfirmDialog from './AttendanceConfirmDialog.jsx';
 import AttendanceRewardDialog from './AttendanceRewardDialog.jsx';
-import CurrencyBar from './CurrencyBar.jsx';
+import GameTopBar from './GameTopBar.jsx';
 
 const ITEM_ID = 'rename_card';
-const ITEM_NAME = 'Thẻ Đổi Tên';
-const ITEM_IMAGE = 'assets/images/items/rename-card.png';
-const UNIT_PRICE = 500;
-const MAX_QUANTITY = 2147483;
 const formatCurrency = (value) => new Intl.NumberFormat('vi-VN').format(value ?? 0);
 
 async function shopRequest(url, options) {
@@ -22,9 +18,18 @@ async function shopRequest(url, options) {
   return result;
 }
 
-function ItemShop({ open, wallet, inventory, onWalletChange, onInventoryChange, onClose }) {
+function ItemShop({
+  open,
+  wallet,
+  inventory,
+  itemShopCatalog = null,
+  onWalletChange,
+  onInventoryChange,
+  onClose
+}) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [serverItemCatalog, setServerItemCatalog] = useState(null);
   const [quantity, setQuantity] = useState(1);
   const [detailOpen, setDetailOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -32,14 +37,26 @@ function ItemShop({ open, wallet, inventory, onWalletChange, onInventoryChange, 
   const [celebration, setCelebration] = useState(null);
   const purchaseRequest = useRef(null);
 
+  const renameCard = serverItemCatalog?.[ITEM_ID] || itemShopCatalog?.[ITEM_ID] || null;
+  const itemName = renameCard?.name || 'Thẻ Đổi Tên';
+  const itemDescription = renameCard?.description || 'Vật phẩm dùng để thay đổi tên người chơi.';
+  const itemImage = renameCard?.image || 'assets/images/items/rename-card.png';
+  const unitPrice = Number(renameCard?.unit_price);
+  const maxQuantity = Number(renameCard?.max_quantity);
+  const maxInventory = Number(renameCard?.max_inventory) || 2147483647;
+  const pricingReady = Number.isFinite(unitPrice) && unitPrice > 0
+    && Number.isFinite(maxQuantity) && maxQuantity > 0;
+
   const ownedQuantity = inventory.find((item) => item.id === ITEM_ID)?.quantity || 0;
-  const affordableQuantity = Math.min(
-    Math.floor((Number(wallet?.gems) || 0) / UNIT_PRICE),
-    MAX_QUANTITY,
-    Math.max(0, 2147483647 - ownedQuantity)
-  );
+  const affordableQuantity = pricingReady
+    ? Math.min(
+      Math.floor((Number(wallet?.gems) || 0) / unitPrice),
+      maxQuantity,
+      Math.max(0, maxInventory - ownedQuantity)
+    )
+    : 0;
   const sliderMax = Math.max(1, affordableQuantity);
-  const totalPrice = quantity * UNIT_PRICE;
+  const totalPrice = pricingReady ? quantity * unitPrice : 0;
 
   const closeDetail = () => {
     if (!purchasing) {
@@ -62,6 +79,9 @@ function ItemShop({ open, wallet, inventory, onWalletChange, onInventoryChange, 
         }
         onWalletChange(walletResult.wallet);
         onInventoryChange(inventoryResult.inventory);
+        if (inventoryResult.item_shop) {
+          setServerItemCatalog(inventoryResult.item_shop);
+        }
       })
       .catch((requestError) => {
         if (active) setError(requestError.message || 'Không thể tải Shop Vật Phẩm.');
@@ -130,11 +150,11 @@ function ItemShop({ open, wallet, inventory, onWalletChange, onInventoryChange, 
       setDetailOpen(false);
       purchaseRequest.current = null;
       setCelebration({
-        message: `Mua ${ITEM_NAME} thành công! Đã thêm ${formatCurrency(quantity)} thẻ vào Hộp Ma Thuật. Bạn còn ${formatCurrency(result.wallet.gems)} Gem.`,
+        message: `Mua ${itemName} thành công! Đã thêm ${formatCurrency(quantity)} thẻ vào Hộp Ma Thuật. Bạn còn ${formatCurrency(result.wallet.gems)} Gem.`,
         rewards: [{
           kind: ITEM_ID,
-          name: ITEM_NAME,
-          image: ITEM_IMAGE,
+          name: itemName,
+          image: itemImage,
           amount: quantity
         }]
       });
@@ -151,13 +171,15 @@ function ItemShop({ open, wallet, inventory, onWalletChange, onInventoryChange, 
       <section className="item-shop" role="dialog" aria-modal="true" aria-labelledby="itemShopTitle">
         <button className="item-shop__scrim" type="button" onClick={onClose} aria-label="Đóng Shop Vật Phẩm" />
         <div className="item-shop__screen">
-          <header className="item-shop__header">
-            <button className="item-shop__back" type="button" onClick={onClose} aria-label="Quay lại sảnh">
-              <span aria-hidden="true">←</span> Quay lại
-            </button>
-            <h1 id="itemShopTitle">Shop Vật Phẩm</h1>
-            <CurrencyBar wallet={wallet} className="item-shop__wallet" />
-          </header>
+          <GameTopBar
+            title="Shop Vật Phẩm"
+            titleId="itemShopTitle"
+            onBack={onClose}
+            backClassName="item-shop__back"
+            backAriaLabel="Quay lại sảnh"
+            wallet={wallet}
+            active={open}
+          />
           {error && <p className="item-shop__error" role="alert">{error}</p>}
           {loading
             ? <p className="item-shop__status" role="status">Đang tải dữ liệu cửa hàng…</p>
@@ -169,14 +191,14 @@ function ItemShop({ open, wallet, inventory, onWalletChange, onInventoryChange, 
                   setQuantity(1);
                   setDetailOpen(true);
                 }}
-                aria-label={`Xem chi tiết ${ITEM_NAME}`}
+                aria-label={`Xem chi tiết ${itemName}`}
               >
-                <span className="item-shop__artwork"><img src={`/${ITEM_IMAGE}`} alt="" /></span>
-                <strong>{ITEM_NAME}</strong>
-                <span className="item-shop__description">Vật phẩm dùng để thay đổi tên người chơi.</span>
+                <span className="item-shop__artwork"><img src={`/${itemImage}`} alt="" /></span>
+                <strong>{itemName}</strong>
+                <span className="item-shop__description">{itemDescription}</span>
                 <span className="item-shop__price">
                   <img src="/assets/images/currency/gem.png" alt="" />
-                  {formatCurrency(UNIT_PRICE)} Gem
+                  {pricingReady ? `${formatCurrency(unitPrice)} Gem` : 'Đang đồng bộ giá…'}
                 </span>
                 <span className="item-shop__buy">Mua</span>
               </button>
@@ -194,10 +216,10 @@ function ItemShop({ open, wallet, inventory, onWalletChange, onInventoryChange, 
             </header>
             {error && <p className="item-shop__detail-error" role="alert">{error}</p>}
             <div className="item-shop__item-info">
-              <span className="item-shop__item-image"><img src={`/${ITEM_IMAGE}`} alt="" /></span>
+              <span className="item-shop__item-image"><img src={`/${itemImage}`} alt="" /></span>
               <div>
-                <h3>{ITEM_NAME}</h3>
-                <p>Thẻ dùng để thay đổi tên người chơi.</p>
+                <h3>{itemName}</h3>
+                <p>{itemDescription}</p>
               </div>
             </div>
             <div className="item-shop__quantity">
@@ -250,8 +272,8 @@ function ItemShop({ open, wallet, inventory, onWalletChange, onInventoryChange, 
             onConfirm={confirmPurchase}
           >
             <div className="item-shop__confirm-item">
-              <img src={`/${ITEM_IMAGE}`} alt="" />
-              <div><strong>{ITEM_NAME} × {formatCurrency(quantity)}</strong><span>Bạn có chắc chắn muốn mua {formatCurrency(quantity)} {ITEM_NAME} với giá {formatCurrency(totalPrice)} Gem không?</span></div>
+              <img src={`/${itemImage}`} alt="" />
+              <div><strong>{itemName} × {formatCurrency(quantity)}</strong><span>Bạn có chắc chắn muốn mua {formatCurrency(quantity)} {itemName} với giá {formatCurrency(totalPrice)} Gem không?</span></div>
             </div>
             <div className="attendance-dialog__balance">
               <span>Gem hiện có <b>{formatCurrency(wallet.gems)}</b></span>

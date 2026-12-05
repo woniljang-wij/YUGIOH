@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import threading
+import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -16,16 +17,25 @@ from dotenv import load_dotenv
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory, session, stream_with_context, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
+try:
+    from flask_sock import Sock
+except ImportError:  # pragma: no cover - optional in environments without flask-sock
+    Sock = None
+
+from ws_hub import RealtimeWebSocketHub
+
 from duel.duel_actions import DuelActionEngine
+from duel.duel_ai import filter_chain_response_options_for_player
 from duel.duel_effects import build_effect_registry
 from duel.duel_engine import (
-    EXODIA_PIECE_IDS,
     DuelEffectEngine,
     DuelRuleError,
-    check_win_by_exodia,
+    _card_instance,
     create_duel_state,
     current_stats,
     find_card,
+    is_equipped_with_nibelungs_ring,
+    opponent_of,
 )
 
 
@@ -437,7 +447,16 @@ _schema_ready = False
 _schema_lock = threading.Lock()
 _app_instance_id = secrets.token_urlsafe(32)
 _duel_sessions = {}
+_duel_matches = {}
 _duel_sessions_lock = threading.RLock()
+_pvp_rooms = {}
+_user_room_codes = {}
+_pvp_rooms_lock = threading.RLock()
+_pvp_matchmaking_queue = []
+_pvp_matchmaking_results = {}
+_pvp_matchmaking_lock = threading.RLock()
+_ws_hub = RealtimeWebSocketHub()
+sock = Sock(app) if Sock is not None else None
 _duel_action_engine = DuelActionEngine(
     DuelEffectEngine(build_effect_registry())
 )
@@ -1781,6 +1800,23 @@ def _grant_quest_rewards(cursor, user_id, reward_entries, source, request_id, bu
     return granted
 
 
+def _item_shop_catalog():
+    """Return authoritative metadata and Gem pricing for purchasable items."""
+    rename_card = INVENTORY_ITEMS["rename_card"]
+    return {
+        "rename_card": {
+            "id": "rename_card",
+            "name": rename_card["name"],
+            "description": rename_card["description"],
+            "image": rename_card["image"],
+            "unit_price": RENAME_CARD_GEM_PRICE,
+            "currency": "gems",
+            "max_quantity": MAX_RENAME_CARD_PURCHASE,
+            "max_inventory": 2147483647,
+        }
+    }
+
+
 def _shop_state(cursor, user_id):
     wallet = cursor.execute(
         "SELECT Gold, Gems FROM dbo.Users WHERE Id = ?", user_id
@@ -1840,6 +1876,7 @@ def _shop_state(cursor, user_id):
             "pack_counts": list(PACK_COUNTS),
             "max_pack_count": 50,
         },
+        "item_shop": _item_shop_catalog(),
         "inventory": _inventory_state(cursor, user_id),
         "packs": packs,
     }
@@ -2080,6 +2117,38 @@ def _duel_deck_error(deck, owned_cards, deck_limits):
             if quantity > int(card.get("ownedQuantity", 0)):
                 return f"Số lượng sở hữu của {card['name']} không đủ cho bộ bài."
     return ""
+
+
+def _ensure_starter_deck_slot(cursor, user_id):
+    """Ensure Deck 1 exists and is unlocked for every user account."""
+    existing = cursor.execute(
+        """
+        SELECT IsUnlocked
+        FROM dbo.PlayerDecks WITH (UPDLOCK, HOLDLOCK)
+        WHERE UserId = ? AND DeckNumber = 1
+        """,
+        user_id,
+    ).fetchone()
+    if not existing:
+        cursor.execute(
+            """
+            INSERT INTO dbo.PlayerDecks (UserId, DeckNumber, Name, IsUnlocked)
+            VALUES (?, 1, N'Bộ Bài 1', 1)
+            """,
+            user_id,
+        )
+        return True
+    if not existing.IsUnlocked:
+        cursor.execute(
+            """
+            UPDATE dbo.PlayerDecks
+            SET IsUnlocked = 1, UpdatedAtUtc = SYSUTCDATETIME()
+            WHERE UserId = ? AND DeckNumber = 1
+            """,
+            user_id,
+        )
+        return True
+    return False
 
 
 def _deck_snapshot(cursor, user_id):
@@ -2464,9 +2533,14 @@ def _public_duel_card(state, card, viewer):
     found_card = find_card(state, card["instance_id"])
     public_zone = found_card[1] if found_card else None
     public_zones = {"graveyard", "banished"}
+    controller = (
+        found_card[0]
+        if found_card
+        else card.get("controller", card.get("owner"))
+    )
     if (
         card.get("face_down", False)
-        and card.get("owner") != viewer
+        and controller != viewer
         and public_zone not in public_zones
     ):
         return {
@@ -2488,21 +2562,20 @@ def _public_duel_card(state, card, viewer):
         public_card.pop("current_atk", None)
         public_card.pop("current_def", None)
     if (
-        viewer == "player"
-        and card.get("controller") == "player"
+        card.get("controller") == viewer
         and not card.get("face_down", False)
         and card.get("clone_dragon_original_values")
+        and not is_equipped_with_nibelungs_ring(state, card["instance_id"])
     ):
         public_card["copy_effect_options"] = (
             _duel_action_engine.effect_engine.copied_monster_effect_options(
                 state,
-                player="player",
+                player=viewer,
                 source_instance_id=card["instance_id"],
             )
         )
     if (
-        viewer == "player"
-        and card.get("owner") == "player"
+        card.get("owner") == viewer
         and card.get("card_id")
         == "m-black-luster-soldier-envoy-of-the-beginning"
         and card.get("category") == "monster"
@@ -2513,13 +2586,13 @@ def _public_duel_card(state, card, viewer):
     ):
         light_cards = [
             grave_card
-            for grave_card in state["players"]["player"]["graveyard"]
+            for grave_card in state["players"][viewer]["graveyard"]
             if grave_card.get("category") in {"monster", "fusion"}
             and str(grave_card.get("attribute") or "").upper() == "LIGHT"
         ]
         dark_cards = [
             grave_card
-            for grave_card in state["players"]["player"]["graveyard"]
+            for grave_card in state["players"][viewer]["graveyard"]
             if grave_card.get("category") in {"monster", "fusion"}
             and str(grave_card.get("attribute") or "").upper() == "DARK"
         ]
@@ -2534,14 +2607,21 @@ def _public_duel_card(state, card, viewer):
             if light["instance_id"] != dark["instance_id"]
             and any(
                 zone is None
-                for zone in state["players"]["player"]["monster_zone"]
+                for zone in state["players"][viewer]["monster_zone"]
             )
         ]
     found_card = find_card(state, card["instance_id"])
+    opposing_side = "ai" if viewer == "player" else "player"
+    opponent_monster_ids = [
+        monster["instance_id"]
+        for monster in state["players"][opposing_side]["monster_zone"]
+        if monster
+    ]
     if (
         found_card
         and found_card[1] == "monster_zone"
-        and found_card[0] == "player"
+        and found_card[0] == viewer
+        and state.get("turn_player") == viewer
         and card.get("card_id")
         == "m-black-luster-soldier-envoy-of-the-beginning"
         and not card.get("face_down", False)
@@ -2549,75 +2629,122 @@ def _public_duel_card(state, card, viewer):
         and state.get("chain", {}).get("status") == "closed"
         and state.get("phase") in {"main1", "main2"}
         and state.get("effect_uses", {}).get(
-            f"player:{card['instance_id']}:black-luster-choice"
+            f"{viewer}:{card['instance_id']}:black-luster-choice"
         ) != state["turn"]
+        and card["instance_id"] not in state.get("attacked", {}).get(viewer, [])
+        and opponent_monster_ids
+        and not is_equipped_with_nibelungs_ring(state, card["instance_id"])
     ):
         public_card["effect_options"] = [
             {
                 "effect_id": "banish_monster",
                 "requires_target": True,
-                "valid_target_instance_ids": [
-                    monster["instance_id"]
-                    for owner in ("player", "ai")
-                    for monster in state["players"][owner]["monster_zone"]
-                    if monster
-                ],
+                "valid_target_instance_ids": opponent_monster_ids,
             }
         ]
     return public_card
 
 
-def _public_duel_state(state, player_name=None, selected_character_id=None):
+def _public_duel_state(
+    state,
+    player_name=None,
+    selected_character_id=None,
+    *,
+    viewer_side="player",
+    opponent_name=None,
+    opponent_character_id=None,
+):
+    if viewer_side not in {"player", "ai"}:
+        viewer_side = "player"
+    is_pvp = state.get("mode", "ai") == "pvp"
     players = {}
     for side in ("player", "ai"):
         zones = state["players"][side]
-        is_human = side == "player"
+        is_viewer = side == viewer_side
         players[side] = {
-            "player_name": player_name if is_human else "Đối thủ AI",
+            "player_name": (
+                player_name
+                if is_viewer
+                else (opponent_name or ("Đối thủ" if is_pvp else "Đối thủ AI"))
+            ),
             "selected_character_id": (
-                selected_character_id if is_human else None
+                selected_character_id if is_viewer else opponent_character_id
             ),
             "lp": zones["lp"],
             "deck_count": len(zones["deck"]),
             "extra_deck_count": len(zones["extra_deck"]),
             "hand_count": len(zones["hand"]),
             "hand": (
-                [_public_duel_card(state, card, "player") for card in zones["hand"]]
-                if is_human
+                [_public_duel_card(state, card, viewer_side) for card in zones["hand"]]
+                if is_viewer
                 else []
             ),
             "monster_zone": [
-                _public_duel_card(state, card, "player") if card else None
+                _public_duel_card(state, card, viewer_side) if card else None
                 for card in zones["monster_zone"]
             ],
             "spell_trap_zone": [
-                _public_duel_card(state, card, "player") if card else None
+                _public_duel_card(state, card, viewer_side) if card else None
                 for card in zones["spell_trap_zone"]
             ],
             "field_zone": [
-                _public_duel_card(state, card, "player") if card else None
+                _public_duel_card(state, card, viewer_side) if card else None
                 for card in zones.get("field_zone", [None])
             ],
             "graveyard": [
-                _public_duel_card(state, card, "player") for card in zones["graveyard"]
+                _public_duel_card(state, card, viewer_side) for card in zones["graveyard"]
             ],
             "banished": [
-                _public_duel_card(state, card, "player") for card in zones["banished"]
+                _public_duel_card(state, card, viewer_side) for card in zones["banished"]
             ],
         }
     chain = deepcopy(state["chain"])
-    chain["response_options"] = (
-        _duel_action_engine.chain_response_options(state, "player")
+    raw_response_options = (
+        _duel_action_engine.chain_response_options(state, viewer_side)
         if (
             chain.get("status") == "open"
-            and chain.get("priority_player") == "player"
-            and chain.get("links")
-            and chain["links"][-1].get("player") != "player"
+            and chain.get("priority_player") == viewer_side
+            and (
+                (chain.get("links") and chain["links"][-1].get("player") != viewer_side)
+                or (not chain.get("links") and state.get("pending_battle"))
+            )
         )
         else []
     )
+    chain["response_options"] = filter_chain_response_options_for_player(
+        state, viewer_side, raw_response_options
+    )
+    raw_pending_decision = state.get("pending_decision")
+    waiting_for_opponent_decision = None
+    if (
+        isinstance(raw_pending_decision, dict)
+        and raw_pending_decision.get("player") not in {None, viewer_side}
+    ):
+        pending_decision = None
+        waiting_for_opponent_decision = {
+            "player": raw_pending_decision.get("player"),
+            "type": raw_pending_decision.get("type"),
+        }
+    else:
+        pending_decision = deepcopy(raw_pending_decision)
+    if isinstance(pending_decision, dict) and isinstance(
+        pending_decision.get("eligible_cards"), list
+    ):
+        enriched_cards = []
+        for entry in pending_decision["eligible_cards"]:
+            instance_id = entry.get("instance_id") if isinstance(entry, dict) else None
+            found = find_card(state, instance_id) if isinstance(instance_id, str) else None
+            if found and (found[0] == viewer_side or not found[3].get("face_down", False)):
+                enriched_cards.append({**deepcopy(found[3]), **entry})
+            else:
+                enriched_cards.append(entry)
+        pending_decision["eligible_cards"] = enriched_cards
+
     return {
         "match_id": state["match_id"],
+        "mode": state.get("mode", "ai"),
+        "viewer_side": viewer_side,
+        "version": int(state.get("version", 1)),
         "turn": state["turn"],
         "turn_player": state["turn_player"],
         "first_player": state["first_player"],
@@ -2627,12 +2754,17 @@ def _public_duel_state(state, player_name=None, selected_character_id=None):
         "players": players,
         "chain": chain,
         "stat_modifiers": deepcopy(state["stat_modifiers"]),
-        "pending_decision": deepcopy(state["pending_decision"]),
+        "battle_destruction_protection": {
+            side: turn == state["turn"]
+            for side, turn in state.get("battle_destruction_protection", {}).items()
+        },
+        "pending_decision": pending_decision,
+        "waiting_for_opponent_decision": waiting_for_opponent_decision,
         "white_stone_effect_used": state.get("effect_uses", {}).get(
-            "player:m-the-white-stone-of-ancients"
+            f"{viewer_side}:m-the-white-stone-of-ancients"
         ) == state["turn"],
         "maiden_effect_used": state.get("effect_uses", {}).get(
-            "player:m-maiden-with-eyes-of-blue"
+            f"{viewer_side}:m-maiden-with-eyes-of-blue"
         ) == state["turn"],
         "pending_battle": deepcopy(state.get("pending_battle")),
         "last_dice_roll": deepcopy(state.get("last_dice_roll")),
@@ -2640,7 +2772,7 @@ def _public_duel_state(state, player_name=None, selected_character_id=None):
             {
                 **{key: value for key, value in entry.items() if key != "monster"},
                 "monster": {
-                    **_public_duel_card(state, entry["monster"], "player"),
+                    **_public_duel_card(state, entry["monster"], viewer_side),
                     "current_atk": entry.get("pre_atk"),
                     "current_def": entry.get("pre_def"),
                 }
@@ -2649,10 +2781,119 @@ def _public_duel_state(state, player_name=None, selected_character_id=None):
             }
             for entry in state.get("last_slifer_triggers", [])
         ],
+        "last_cyber_jar_events": [
+            {
+                "seq": entry.get("seq"),
+                "player": entry.get("player"),
+                "drawn_counts": deepcopy(entry.get("drawn_counts", {})),
+                "summons": [
+                    {
+                        "player": summon.get("player"),
+                        "zone_index": summon.get("zone_index"),
+                        "instance_id": summon.get("instance_id"),
+                        "card": _public_duel_card(state, summon["card"], viewer_side)
+                        if summon.get("card")
+                        else None,
+                    }
+                    for summon in entry.get("summons", [])
+                ],
+            }
+            for entry in state.get("last_cyber_jar_events", [])
+        ],
+        "last_catapult_fireballs": deepcopy(state.get("last_catapult_fireballs", [])),
+        "last_scarecrow_events": [
+            {
+                "seq": entry.get("seq"),
+                "trap_player": entry.get("trap_player"),
+                "trap_zone_index": entry.get("trap_zone_index"),
+                "trap_instance_id": entry.get("trap_instance_id"),
+                "trap_card_id": entry.get("trap_card_id"),
+                "trap_card": _public_duel_card(
+                    state,
+                    {
+                        **find_card(state, entry["trap_instance_id"])[3],
+                        "face_down": False,
+                    },
+                    viewer_side,
+                )
+                if entry.get("trap_instance_id")
+                and find_card(state, entry["trap_instance_id"])
+                else None,
+                "attacker_player": entry.get("attacker_player"),
+                "attacker_instance_id": entry.get("attacker_instance_id"),
+                "defender_instance_id": entry.get("defender_instance_id"),
+            }
+            for entry in state.get("last_scarecrow_events", [])
+        ],
+        "kuriboh_life_shield": deepcopy(
+            state.get("kuriboh_life_shield", {"player": 0, "ai": 0})
+        ),
+        "last_kuriboh_life_shield_events": deepcopy(
+            state.get("last_kuriboh_life_shield_events", [])
+        ),
+        "last_life_shield_break_events": deepcopy(
+            state.get("last_life_shield_break_events", [])
+        ),
+        "last_spell_counter_events": [
+            {
+                **{key: value for key, value in entry.items() if key != "summoned_card"},
+                "summoned_card": _public_duel_card(
+                    state, entry["summoned_card"], viewer_side
+                )
+                if entry.get("summoned_card")
+                else None,
+            }
+            for entry in state.get("last_spell_counter_events", [])
+        ],
+        "last_reborn_events": [
+            {
+                **{key: value for key, value in entry.items() if key != "card"},
+                "card": _public_duel_card(state, entry["card"], viewer_side)
+                if entry.get("card")
+                else None,
+            }
+            for entry in state.get("last_reborn_events", [])
+        ],
+        "last_mobius_triggers": deepcopy(state.get("last_mobius_triggers", [])),
+        "last_black_luster_triggers": deepcopy(
+            state.get("last_black_luster_triggers", [])
+        ),
+        "last_chaos_emperor_triggers": deepcopy(
+            state.get("last_chaos_emperor_triggers", [])
+        ),
+        "last_ring_of_defense_events": [
+            {
+                **{key: value for key, value in entry.items() if key != "card"},
+                "card": _public_duel_card(
+                    state,
+                    {**entry["card"], "face_down": False},
+                    viewer_side,
+                )
+                if entry.get("card")
+                else None,
+            }
+            for entry in state.get("last_ring_of_defense_events", [])
+        ],
+        "last_lacooda_events": deepcopy(state.get("last_lacooda_events", [])),
+        "last_nibelung_draw_events": [
+            {
+                "seq": entry.get("seq"),
+                "player": entry.get("player"),
+                "drawn_count": entry.get("drawn_count"),
+                "discarded_instance_id": entry.get("discarded_instance_id"),
+                "discarded_card": _public_duel_card(
+                    state, entry["discarded_card"], viewer_side
+                )
+                if entry.get("discarded_card")
+                else None,
+            }
+            for entry in state.get("last_nibelung_draw_events", [])
+        ],
         "attacked": deepcopy(state.get("attacked", {"player": [], "ai": []})),
         "over": state["over"],
         "winner": state["winner"],
         "exodia_winner": state.get("exodia_winner"),
+        "abandon_by": state.get("abandon_by"),
     }
 
 
@@ -2724,6 +2965,738 @@ def api_cards():
         return jsonify(error="Không thể tải dữ liệu bài."), 500
 
 
+def _load_selected_duel_deck(cursor, user_id, required_deck_number=None):
+    snapshot = _deck_snapshot(cursor, user_id)
+    target_deck_number = (
+        required_deck_number
+        if required_deck_number is not None
+        else snapshot["selected_deck_number"]
+    )
+    if (
+        not isinstance(target_deck_number, int)
+        or isinstance(target_deck_number, bool)
+        or not 1 <= target_deck_number <= DECK_COUNT
+    ):
+        raise DuelRuleError("Hãy chọn một bộ bài hợp lệ trước khi bắt đầu Duel.")
+    if required_deck_number is not None and snapshot["selected_deck_number"] != required_deck_number:
+        return None, snapshot, "Bộ bài đã chọn thay đổi. Hãy xác nhận lại bộ bài."
+    deck = next(
+        (item for item in snapshot["decks"] if item["number"] == target_deck_number),
+        None,
+    )
+    if not deck or not deck["unlocked"]:
+        return None, snapshot, "Bộ bài chưa được mở khóa."
+    if deck["duel_error"]:
+        return None, snapshot, deck["duel_error"]
+    return deck, snapshot, None
+
+
+def _build_match_user_profile(name, character_id):
+    return {
+        "player_name": name,
+        "selected_character_id": character_id,
+    }
+
+
+def _resolve_match_for_user(user_id, match_id=None):
+    if isinstance(match_id, str) and match_id:
+        record = _duel_matches.get(match_id)
+        if record and user_id in record.get("seats", {}):
+            return record, record["seats"][user_id]
+    session_record = _duel_sessions.get(user_id)
+    if session_record and (not match_id or session_record["state"]["match_id"] == match_id):
+        return session_record, session_record.get("seats", {}).get(user_id, "player")
+    return None, None
+
+
+def _serialize_duel_match_for_user(record, user, side=None):
+    viewer_side = side or record.get("seats", {}).get(user["id"], "player")
+    profiles = record.get("profiles") or {}
+    viewer_profile = profiles.get(viewer_side) or _build_match_user_profile(
+        user["player_name"], user.get("selected_character_id")
+    )
+    opp_side = opponent_of(viewer_side)
+    opp_profile = profiles.get(opp_side) or {}
+    return _public_duel_state(
+        record["state"],
+        viewer_profile.get("player_name") or user["player_name"],
+        viewer_profile.get("selected_character_id"),
+        viewer_side=viewer_side,
+        opponent_name=opp_profile.get("player_name"),
+        opponent_character_id=opp_profile.get("selected_character_id"),
+    )
+
+
+def _deck_number_for_side(record, side):
+    deck_numbers = record.get("deck_numbers") or {}
+    if side in deck_numbers:
+        return deck_numbers[side]
+    return record.get("deck_number")
+
+
+def _load_room_member(cursor, user):
+    account = cursor.execute(
+        "SELECT Id, PlayerName FROM dbo.Users WHERE Id = ?",
+        user["id"],
+    ).fetchone()
+    if not account:
+        return None
+    progress = _progress_state(cursor, user["id"])
+    snapshot = _deck_snapshot(cursor, user["id"])
+    selected_deck_number = snapshot.get("selected_deck_number")
+    selected_deck = next(
+        (item for item in snapshot.get("decks", []) if item["number"] == selected_deck_number),
+        None,
+    )
+    return {
+        "user_id": int(user["id"]),
+        "player_name": account.PlayerName,
+        "selected_character_id": progress.get("selected_character_id") if progress else user.get("selected_character_id"),
+        "level": int(progress.get("level", 1)) if progress else 1,
+        "progress_percent": int(progress.get("progress_percent", 0)) if progress else 0,
+        "deck_number": selected_deck_number,
+        "deck_name": selected_deck["name"] if selected_deck else None,
+        "deck_error": selected_deck["duel_error"] if selected_deck else "Chưa chọn bộ bài hợp lệ.",
+    }
+
+
+def _find_member_slot(room, user_id):
+    for slot_name in ("left", "right", "top"):
+        member = room["slots"].get(slot_name)
+        if member and member["user_id"] == user_id:
+            return slot_name, member
+    return None, None
+
+
+def _remove_user_from_room_locked(user_id):
+    old_code = _user_room_codes.pop(user_id, None)
+    if not old_code:
+        return None
+    room = _pvp_rooms.get(old_code)
+    if not room:
+        return None
+    slot_name, _ = _find_member_slot(room, user_id)
+    if slot_name:
+        room["slots"][slot_name] = None
+    remaining = [
+        room["slots"][name]
+        for name in ("left", "right", "top")
+        if room["slots"].get(name) is not None
+    ]
+    if not remaining:
+        _pvp_rooms.pop(old_code, None)
+        return old_code
+    if room["host_user_id"] == user_id:
+        room["host_user_id"] = remaining[0]["user_id"]
+    if room["status"] == "playing" and (not room["slots"]["left"] or not room["slots"]["right"]):
+        room["status"] = "waiting"
+        room["match_id"] = None
+    room["version"] += 1
+    room["updated_at"] = time.time()
+    return old_code
+
+
+def _notify_pvp_room_update(room_code):
+    code = str(room_code or "").strip()
+    if not code:
+        return
+    with _pvp_rooms_lock:
+        room_exists = code in _pvp_rooms
+    if not room_exists:
+        _ws_hub.push_room_snapshots(code, lambda _uid: None)
+        return
+
+    def _build_for_user(uid):
+        with _pvp_rooms_lock:
+            room = _pvp_rooms.get(code)
+            if not room:
+                return None
+            slot_name, _ = _find_member_slot(room, uid)
+            if not slot_name:
+                return None
+            return _public_room_state(room, uid)
+
+    _ws_hub.push_room_snapshots(code, _build_for_user)
+
+
+def _public_room_state(room, viewer_user_id):
+    viewer_slot, _ = _find_member_slot(room, viewer_user_id)
+    left_member = room["slots"].get("left")
+    right_member = room["slots"].get("right")
+    return {
+        "code": room["code"],
+        "host_user_id": room["host_user_id"],
+        "is_host": room["host_user_id"] == viewer_user_id,
+        "viewer_slot": viewer_slot,
+        "status": room["status"],
+        "match_id": room.get("match_id"),
+        "version": room["version"],
+        "can_start": bool(
+            room["host_user_id"] == viewer_user_id
+            and left_member
+            and right_member
+            and not left_member.get("deck_error")
+            and not right_member.get("deck_error")
+        ),
+        "slots": {
+            slot_name: deepcopy(room["slots"].get(slot_name))
+            for slot_name in ("top", "left", "right")
+        },
+    }
+
+
+@app.post("/api/arena/rooms")
+def api_arena_create_room():
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            member = _load_room_member(cursor, user)
+            if not member:
+                return jsonify(error="Không tìm thấy tài khoản. Vui lòng đăng nhập lại."), 404
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+
+    with _pvp_rooms_lock:
+        left_code = _remove_user_from_room_locked(user["id"])
+        code = None
+        for _ in range(32):
+            candidate = str(100000 + secrets.randbelow(900000))
+            if candidate not in _pvp_rooms:
+                code = candidate
+                break
+        if not code:
+            return jsonify(error="Không thể tạo mã phòng lúc này, thử lại sau."), 503
+        room = {
+            "code": code,
+            "host_user_id": user["id"],
+            "slots": {
+                "top": None,
+                "left": member,
+                "right": None,
+            },
+            "status": "waiting",
+            "match_id": None,
+            "version": 1,
+            "updated_at": time.time(),
+        }
+        _pvp_rooms[code] = room
+        _user_room_codes[user["id"]] = code
+        payload = _public_room_state(room, user["id"])
+    if left_code:
+        _notify_pvp_room_update(left_code)
+    return jsonify(room=payload), 201
+
+
+@app.post("/api/arena/rooms/join")
+def api_arena_join_room():
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    code = str(_request_data().get("code") or "").strip()
+    if not re.fullmatch(r"\d{6}", code):
+        return jsonify(error="Vui lòng nhập đủ 6 chữ số mã phòng."), 400
+
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            member = _load_room_member(cursor, user)
+            if not member:
+                return jsonify(error="Không tìm thấy tài khoản. Vui lòng đăng nhập lại."), 404
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+
+    left_code = None
+    with _pvp_rooms_lock:
+        room = _pvp_rooms.get(code)
+        if not room:
+            return jsonify(error=f"Không tìm thấy phòng {code}."), 404
+        existing_slot, _ = _find_member_slot(room, user["id"])
+        if existing_slot:
+            room["slots"][existing_slot] = member
+            room["version"] += 1
+            room["updated_at"] = time.time()
+            payload = _public_room_state(room, user["id"])
+        else:
+            if room["status"] == "playing":
+                return jsonify(error="Phòng này đã bắt đầu trận đấu."), 409
+            target_slot = next(
+                (slot_name for slot_name in ("right", "left", "top") if room["slots"].get(slot_name) is None),
+                None,
+            )
+            if not target_slot:
+                return jsonify(error="Phòng đấu đã đầy."), 409
+            left_code = _remove_user_from_room_locked(user["id"])
+            room["slots"][target_slot] = member
+            room["version"] += 1
+            room["updated_at"] = time.time()
+            _user_room_codes[user["id"]] = code
+            payload = _public_room_state(room, user["id"])
+    if left_code and left_code != code:
+        _notify_pvp_room_update(left_code)
+    _notify_pvp_room_update(code)
+    return jsonify(room=payload)
+
+
+@app.get("/api/arena/rooms/<code>")
+def api_arena_get_room(code):
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    with _pvp_rooms_lock:
+        room = _pvp_rooms.get(str(code).strip())
+        if not room:
+            return jsonify(error="Phòng đấu không còn tồn tại."), 404
+        slot_name, _ = _find_member_slot(room, user["id"])
+        if not slot_name:
+            return jsonify(error="Bạn không còn ở trong phòng đấu này."), 403
+        payload = _public_room_state(room, user["id"])
+    return jsonify(room=payload)
+
+
+@app.post("/api/arena/rooms/<code>/seat")
+def api_arena_room_seat(code):
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    action = str(_request_data().get("action") or "toggle").strip().lower()
+    room_code = str(code).strip()
+    with _pvp_rooms_lock:
+        room = _pvp_rooms.get(room_code)
+        if not room:
+            return jsonify(error="Phòng đấu không còn tồn tại."), 404
+        if room["status"] == "playing":
+            return jsonify(error="Trận đấu đã bắt đầu, không thể đổi vị trí."), 409
+        current_slot, member = _find_member_slot(room, user["id"])
+        if not current_slot or not member:
+            return jsonify(error="Bạn không ở trong phòng đấu này."), 403
+
+        if action == "toggle":
+            action = "spectate" if current_slot in {"left", "right"} else "battle"
+        if action == "spectate" and current_slot in {"left", "right"}:
+            if room["slots"].get("top") is not None:
+                return jsonify(error="Vị trí chờ đang có người ngồi."), 409
+            room["slots"][current_slot] = None
+            room["slots"]["top"] = member
+        elif action == "battle" and current_slot == "top":
+            open_seat = next(
+                (slot_name for slot_name in ("left", "right") if room["slots"].get(slot_name) is None),
+                None,
+            )
+            if not open_seat:
+                return jsonify(error="Cả 2 vị trí chiến đấu đã có người."), 409
+            room["slots"]["top"] = None
+            room["slots"][open_seat] = member
+        elif action == "sync":
+            pass
+        else:
+            return jsonify(error="Không thể đổi sang vị trí yêu cầu."), 409
+
+        room["version"] += 1
+        room["updated_at"] = time.time()
+        payload = _public_room_state(room, user["id"])
+    _notify_pvp_room_update(room_code)
+    return jsonify(room=payload)
+
+
+@app.post("/api/arena/rooms/<code>/sync-deck")
+def api_arena_room_sync_deck(code):
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            member = _load_room_member(cursor, user)
+            if not member:
+                return jsonify(error="Không tìm thấy tài khoản."), 404
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+
+    room_code = str(code).strip()
+    with _pvp_rooms_lock:
+        room = _pvp_rooms.get(room_code)
+        if not room:
+            return jsonify(error="Phòng đấu không còn tồn tại."), 404
+        slot_name, _ = _find_member_slot(room, user["id"])
+        if not slot_name:
+            return jsonify(error="Bạn không ở trong phòng đấu này."), 403
+        room["slots"][slot_name] = member
+        room["version"] += 1
+        room["updated_at"] = time.time()
+        payload = _public_room_state(room, user["id"])
+    _notify_pvp_room_update(room_code)
+    return jsonify(room=payload)
+
+
+@app.post("/api/arena/rooms/<code>/leave")
+def api_arena_leave_room(code):
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    left_code = None
+    with _pvp_rooms_lock:
+        room = _pvp_rooms.get(str(code).strip())
+        if room:
+            slot_name, _ = _find_member_slot(room, user["id"])
+            if slot_name:
+                left_code = _remove_user_from_room_locked(user["id"])
+    if left_code:
+        _notify_pvp_room_update(left_code)
+    return jsonify(message="Đã rời phòng đấu.")
+
+
+class PvPMatchSetupError(Exception):
+    def __init__(self, message, status_code=400, offending_user_id=None):
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+        self.offending_user_id = offending_user_id
+
+
+_TEMP_TEST_OPENING_CARD_IDS = ()
+
+
+def _prioritize_opening_hand_cards(state, sides=("player",), card_ids=_TEMP_TEST_OPENING_CARD_IDS):
+    """Temporarily move requested test cards from deck (or catalog) into the opening hand."""
+    if state.get("over"):
+        return
+    target_set = set(card_ids)
+    catalog_by_id = None
+    for side in sides:
+        player_state = state["players"][side]
+        hand = player_state["hand"]
+        deck = player_state["deck"]
+        for card_id in card_ids:
+            if any(card.get("card_id") == card_id for card in hand):
+                continue
+            swap_index = next(
+                (i for i, card in enumerate(hand) if card.get("card_id") not in target_set),
+                None,
+            )
+            if swap_index is None:
+                continue
+            deck_index = next(
+                (i for i, card in enumerate(deck) if card.get("card_id") == card_id),
+                None,
+            )
+            if deck_index is not None:
+                hand[swap_index], deck[deck_index] = deck[deck_index], hand[swap_index]
+                continue
+            if catalog_by_id is None:
+                catalog_by_id = {str(card["id"]): card for card in _load_card_catalog()}
+            catalog_card = catalog_by_id.get(card_id)
+            if not catalog_card:
+                continue
+            deck.insert(0, hand[swap_index])
+            hand[swap_index] = _card_instance(catalog_card, side)
+
+
+def _create_pvp_duel_record(left_ref, right_ref):
+    left_uid = left_ref["user_id"] if "user_id" in left_ref else left_ref["id"]
+    right_uid = right_ref["user_id"] if "user_id" in right_ref else right_ref["id"]
+    with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+        cursor = connection.cursor()
+        left_bundle = _load_room_member(cursor, {"id": left_uid, **left_ref})
+        right_bundle = _load_room_member(cursor, {"id": right_uid, **right_ref})
+        if not left_bundle:
+            raise PvPMatchSetupError(
+                "Không tìm thấy thông tin tài khoản của đấu thủ.",
+                status_code=404,
+                offending_user_id=left_uid,
+            )
+        if not right_bundle:
+            raise PvPMatchSetupError(
+                "Không tìm thấy thông tin tài khoản của đấu thủ.",
+                status_code=404,
+                offending_user_id=right_uid,
+            )
+        left_deck, left_snap, left_err = _load_selected_duel_deck(cursor, left_uid)
+        if left_err:
+            raise PvPMatchSetupError(
+                f"{left_bundle['player_name']}: {left_err}",
+                status_code=400,
+                offending_user_id=left_uid,
+            )
+        right_deck, right_snap, right_err = _load_selected_duel_deck(cursor, right_uid)
+        if right_err:
+            raise PvPMatchSetupError(
+                f"{right_bundle['player_name']}: {right_err}",
+                status_code=400,
+                offending_user_id=right_uid,
+            )
+        catalog = _load_card_catalog()
+
+    cards_by_id = {str(card["id"]): card for card in catalog}
+    p1_deck = _expand_duel_deck(left_deck["main_cards"], cards_by_id)
+    p1_extra = _expand_duel_deck(left_deck["extra_cards"], cards_by_id)
+    p2_deck = _expand_duel_deck(right_deck["main_cards"], cards_by_id)
+    p2_extra = _expand_duel_deck(right_deck["extra_cards"], cards_by_id)
+    first_player = secrets.choice(("player", "ai"))
+    state = create_duel_state(
+        p1_deck,
+        p2_deck,
+        player_extra_deck=p1_extra,
+        ai_extra_deck=p2_extra,
+        first_player=first_player,
+        mode="pvp",
+    )
+    _prioritize_opening_hand_cards(state, sides=("player", "ai"))
+    left_deck_num = (left_snap or {}).get("selected_deck_number") or left_deck.get("number")
+    right_deck_num = (right_snap or {}).get("selected_deck_number") or right_deck.get("number")
+    record = {
+        "match_id": state["match_id"],
+        "mode": "pvp",
+        "deck_number": left_deck_num,
+        "deck_numbers": {
+            "player": left_deck_num,
+            "ai": right_deck_num,
+        },
+        "seats": {
+            left_uid: "player",
+            right_uid: "ai",
+        },
+        "profiles": {
+            "player": _build_match_user_profile(
+                left_bundle["player_name"], left_bundle.get("selected_character_id")
+            ),
+            "ai": _build_match_user_profile(
+                right_bundle["player_name"], right_bundle.get("selected_character_id")
+            ),
+        },
+        "state": state,
+        "events": [],
+    }
+    with _duel_sessions_lock:
+        _duel_matches[state["match_id"]] = record
+        _duel_sessions[left_uid] = record
+        _duel_sessions[right_uid] = record
+    return record, left_bundle, right_bundle
+
+
+@app.post("/api/arena/rooms/<code>/start")
+def api_arena_start_room(code):
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    with _pvp_rooms_lock:
+        room = _pvp_rooms.get(str(code).strip())
+        if not room:
+            return jsonify(error="Phòng đấu không còn tồn tại."), 404
+        if room["host_user_id"] != user["id"]:
+            return jsonify(error="Chỉ chủ phòng mới có thể bắt đầu trận đấu."), 403
+        left_member = room["slots"].get("left")
+        right_member = room["slots"].get("right")
+        if not left_member or not right_member:
+            return jsonify(error="Cần đủ 2 đấu thủ ở vị trí Trái và Phải để bắt đầu."), 409
+        if left_member["user_id"] == right_member["user_id"]:
+            return jsonify(error="Hai đấu thủ phải là 2 tài khoản khác nhau."), 400
+
+    try:
+        _ensure_schema()
+        record, left_bundle, right_bundle = _create_pvp_duel_record(left_member, right_member)
+    except PvPMatchSetupError as error:
+        return jsonify(error=error.message), error.status_code
+    except DuelRuleError as error:
+        return jsonify(error=str(error)), 400
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+    except (OSError, json.JSONDecodeError, ValueError) as error:
+        app.logger.error("Could not start PvP duel: %s", error)
+        return jsonify(error="Không thể tải dữ liệu bài để bắt đầu trận PvP."), 500
+
+    match_id = record["match_id"]
+    room_code = str(code).strip()
+    with _pvp_rooms_lock:
+        room = _pvp_rooms.get(room_code)
+        if not room:
+            return jsonify(error="Phòng đấu đã đóng."), 404
+        room["slots"]["left"] = left_bundle
+        room["slots"]["right"] = right_bundle
+        room["status"] = "playing"
+        room["match_id"] = match_id
+        room["version"] += 1
+        room["updated_at"] = time.time()
+        payload = _public_room_state(room, user["id"])
+    _notify_pvp_room_update(room_code)
+    return jsonify(room=payload, match_id=match_id), 201
+
+
+def _prune_matchmaking_queue_locked(now=None):
+    current = now if now is not None else time.time()
+    _pvp_matchmaking_queue[:] = [
+        entry
+        for entry in _pvp_matchmaking_queue
+        if current - entry.get("last_seen_at", entry.get("queued_at", 0)) <= 20
+    ]
+
+
+@app.post("/api/arena/matchmaking/join")
+def api_arena_matchmaking_join():
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            member = _load_room_member(cursor, user)
+            if not member:
+                return jsonify(error="Không tìm thấy tài khoản. Vui lòng đăng nhập lại."), 404
+            _deck, _snap, deck_error = _load_selected_duel_deck(cursor, user["id"])
+            if deck_error:
+                return jsonify(error=deck_error), 400
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+
+    uid = user["id"]
+    now = time.time()
+    opponent_entry = None
+    with _pvp_matchmaking_lock:
+        _prune_matchmaking_queue_locked(now)
+        _pvp_matchmaking_results.pop(uid, None)
+        _pvp_matchmaking_queue[:] = [
+            entry for entry in _pvp_matchmaking_queue if entry["user_id"] != uid
+        ]
+        if _pvp_matchmaking_queue:
+            opponent_entry = _pvp_matchmaking_queue.pop(0)
+        else:
+            _pvp_matchmaking_queue.append(
+                {
+                    "user_id": uid,
+                    "player_name": member["player_name"],
+                    "selected_character_id": member.get("selected_character_id"),
+                    "queued_at": now,
+                    "last_seen_at": now,
+                }
+            )
+            return jsonify(status="searching", queue_size=len(_pvp_matchmaking_queue))
+
+    try:
+        record, p1_bundle, p2_bundle = _create_pvp_duel_record(opponent_entry, member)
+    except PvPMatchSetupError as error:
+        if error.offending_user_id != uid:
+            with _pvp_matchmaking_lock:
+                _pvp_matchmaking_queue.append(
+                    {
+                        "user_id": uid,
+                        "player_name": member["player_name"],
+                        "selected_character_id": member.get("selected_character_id"),
+                        "queued_at": now,
+                        "last_seen_at": time.time(),
+                    }
+                )
+            return jsonify(status="searching", queue_size=1)
+        return jsonify(error=error.message), error.status_code
+    except DuelRuleError as error:
+        return jsonify(error=str(error)), 400
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+    except (OSError, json.JSONDecodeError, ValueError) as error:
+        app.logger.error("Could not start matchmaking PvP duel: %s", error)
+        return jsonify(error="Không thể tạo trận đấu PvP lúc này."), 500
+
+    match_id = record["match_id"]
+    with _pvp_matchmaking_lock:
+        _pvp_matchmaking_results[opponent_entry["user_id"]] = {
+            "match_id": match_id,
+            "opponent_name": p2_bundle["player_name"],
+            "opponent_character_id": p2_bundle.get("selected_character_id"),
+            "created_at": time.time(),
+        }
+    _ws_hub.push_user(
+        opponent_entry["user_id"],
+        {
+            "type": "matchmaking_matched",
+            "status": "matched",
+            "match_id": match_id,
+            "opponent": {
+                "player_name": p2_bundle["player_name"],
+                "selected_character_id": p2_bundle.get("selected_character_id"),
+            },
+        },
+        matchmaking_only=True,
+    )
+    return (
+        jsonify(
+            status="matched",
+            match_id=match_id,
+            opponent={
+                "player_name": p1_bundle["player_name"],
+                "selected_character_id": p1_bundle.get("selected_character_id"),
+            },
+        ),
+        201,
+    )
+
+
+@app.get("/api/arena/matchmaking/status")
+def api_arena_matchmaking_status():
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    uid = user["id"]
+    now = time.time()
+    with _pvp_matchmaking_lock:
+        matched = _pvp_matchmaking_results.pop(uid, None)
+        if matched:
+            return jsonify(
+                status="matched",
+                match_id=matched["match_id"],
+                opponent={
+                    "player_name": matched.get("opponent_name"),
+                    "selected_character_id": matched.get("opponent_character_id"),
+                },
+            )
+        _prune_matchmaking_queue_locked(now)
+        for entry in _pvp_matchmaking_queue:
+            if entry["user_id"] == uid:
+                entry["last_seen_at"] = now
+                return jsonify(status="searching", queue_size=len(_pvp_matchmaking_queue))
+    return jsonify(status="idle")
+
+
+@app.post("/api/arena/matchmaking/cancel")
+def api_arena_matchmaking_cancel():
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    uid = user["id"]
+    with _pvp_matchmaking_lock:
+        _pvp_matchmaking_results.pop(uid, None)
+        _pvp_matchmaking_queue[:] = [
+            entry for entry in _pvp_matchmaking_queue if entry["user_id"] != uid
+        ]
+    return jsonify(status="idle", message="Đã hủy tìm trận.")
+
+
 @app.post("/api/duel/start")
 def api_duel_start():
     user = _current_user()
@@ -2747,17 +3720,12 @@ def api_duel_start():
                 user["id"],
             ).fetchone():
                 return jsonify(error="Không tìm thấy tài khoản. Vui lòng đăng nhập lại."), 404
-            snapshot = _deck_snapshot(cursor, user["id"])
-            if snapshot["selected_deck_number"] != deck_number:
-                return jsonify(error="Bộ bài đã chọn thay đổi. Hãy xác nhận lại bộ bài."), 409
-            deck = next(
-                (item for item in snapshot["decks"] if item["number"] == deck_number),
-                None,
+            deck, _snapshot, deck_error = _load_selected_duel_deck(
+                cursor, user["id"], required_deck_number=deck_number
             )
-            if not deck or not deck["unlocked"]:
-                return jsonify(error="Bộ bài chưa được mở khóa."), 409
-            if deck["duel_error"]:
-                return jsonify(error=deck["duel_error"]), 400
+            if deck_error:
+                status_code = 409 if "mở khóa" in deck_error or "thay đổi" in deck_error else 400
+                return jsonify(error=deck_error), status_code
             catalog = _load_card_catalog()
 
         cards_by_id = {str(card["id"]): card for card in catalog}
@@ -2769,7 +3737,9 @@ def api_duel_start():
             ai_deck,
             player_extra_deck=player_extra_deck,
             first_player="player",
+            mode="ai",
         )
+        _prioritize_opening_hand_cards(state, sides=("player",))
     except DuelRuleError as error:
         return jsonify(error=str(error)), 400
     except AuthConfigurationError as error:
@@ -2780,19 +3750,111 @@ def api_duel_start():
         app.logger.error("Could not create duel from card catalog: %s", error)
         return jsonify(error="Không thể tải dữ liệu bài để bắt đầu Duel."), 500
 
+    record = {
+        "match_id": state["match_id"],
+        "mode": "ai",
+        "deck_number": deck_number,
+        "deck_numbers": {"player": deck_number},
+        "seats": {user["id"]: "player"},
+        "profiles": {
+            "player": _build_match_user_profile(
+                user["player_name"], user.get("selected_character_id")
+            ),
+            "ai": _build_match_user_profile("Đối thủ AI", None),
+        },
+        "state": state,
+        "events": [],
+    }
     with _duel_sessions_lock:
-        _duel_sessions[user["id"]] = {
-            "deck_number": deck_number,
-            "state": state,
-        }
+        _duel_matches[state["match_id"]] = record
+        _duel_sessions[user["id"]] = record
     return jsonify(
-        match=_public_duel_state(
-            state,
-            user["player_name"],
-            user.get("selected_character_id"),
-        ),
+        match=_serialize_duel_match_for_user(record, user, side="player"),
         deck_number=deck_number,
     ), 201
+
+
+def _build_duel_state_response(match, viewer_user, viewer_side, since_version=None):
+    current_version = int(match["state"].get("version", 1))
+    if since_version is not None and current_version <= since_version:
+        return {
+            "unchanged": True,
+            "version": current_version,
+            "match_id": match["state"]["match_id"],
+        }
+    profiles = match.get("profiles") or {}
+    viewer_profile = profiles.get(viewer_side) or {}
+    opp_profile = profiles.get(opponent_of(viewer_side)) or {}
+    viewer_name = viewer_profile.get("player_name") or viewer_user["player_name"]
+    viewer_char = viewer_profile.get("selected_character_id")
+    opp_name = opp_profile.get("player_name")
+    opp_char = opp_profile.get("selected_character_id")
+    response = {
+        "match": _serialize_duel_match_for_user(match, viewer_user, side=viewer_side),
+        "deck_number": _deck_number_for_side(match, viewer_side),
+        "version": current_version,
+    }
+    if since_version is not None and match.get("events"):
+        recent_events = [
+            {
+                "version": event["version"],
+                "actor_side": "me" if event["actor_side"] == viewer_side else "opp",
+                "action_type": event["action_type"],
+                **(
+                    {"attacker_instance_id": event["attacker_instance_id"]}
+                    if event.get("attacker_instance_id")
+                    else {}
+                ),
+                **(
+                    {"defender_instance_id": event["defender_instance_id"]}
+                    if event.get("defender_instance_id")
+                    else {}
+                ),
+                **(
+                    {"source_instance_id": event["source_instance_id"]}
+                    if event.get("source_instance_id")
+                    else {}
+                ),
+                **(
+                    {"target_instance_ids": list(event["target_instance_ids"])}
+                    if event.get("target_instance_ids")
+                    else {}
+                ),
+                "match": _public_duel_state(
+                    event["state"],
+                    viewer_name,
+                    viewer_char,
+                    viewer_side=viewer_side,
+                    opponent_name=opp_name,
+                    opponent_character_id=opp_char,
+                ),
+            }
+            for event in match["events"]
+            if event["version"] > since_version
+        ]
+        if recent_events:
+            response["pvp_events"] = recent_events
+    return response
+
+
+def _notify_pvp_match_update(match_id, exclude_user_id=None):
+    def _build_for_viewer(viewer_user, since_version):
+        with _duel_sessions_lock:
+            match, viewer_side = _resolve_match_for_user(viewer_user["id"], match_id)
+            if not match or match["state"]["match_id"] != match_id:
+                return None
+            return _build_duel_state_response(
+                match,
+                viewer_user,
+                viewer_side,
+                since_version=since_version,
+            )
+
+    _ws_hub.push_duel_updates(
+        match_id,
+        _build_for_viewer,
+        exclude_user_id=exclude_user_id,
+    )
 
 
 @app.get("/api/duel/state")
@@ -2804,18 +3866,24 @@ def api_duel_state():
     match_id = request.args.get("match_id", "")
     if not match_id:
         return jsonify(error="Thiếu mã trận đấu."), 400
+    raw_since_version = request.args.get("since_version")
+    since_version = None
+    if raw_since_version is not None and raw_since_version != "":
+        try:
+            since_version = int(raw_since_version)
+        except ValueError:
+            since_version = None
+
     with _duel_sessions_lock:
-        match = _duel_sessions.get(user["id"])
+        match, viewer_side = _resolve_match_for_user(user["id"], match_id)
         if not match or match["state"]["match_id"] != match_id:
             return jsonify(error="Không tìm thấy trận đấu đang hoạt động."), 404
-        response = {
-            "match": _public_duel_state(
-                match["state"],
-                user["player_name"],
-                user.get("selected_character_id"),
-            ),
-            "deck_number": match["deck_number"],
-        }
+        response = _build_duel_state_response(
+            match,
+            user,
+            viewer_side,
+            since_version=since_version,
+        )
     return jsonify(response)
 
 
@@ -2834,27 +3902,83 @@ def api_duel_action():
         return jsonify(error="Hành động Duel không hợp lệ."), 400
 
     with _duel_sessions_lock:
-        match = _duel_sessions.get(user["id"])
+        match, actor_side = _resolve_match_for_user(user["id"], match_id)
         if not match or match["state"]["match_id"] != match_id:
             return jsonify(error="Không tìm thấy trận đấu đang hoạt động."), 404
+        prev_pending_battle = deepcopy(match["state"].get("pending_battle"))
         try:
             next_state = _duel_action_engine.apply(
                 match["state"],
-                player="player",
+                player=actor_side,
                 action=action,
             )
         except DuelRuleError as error:
             return jsonify(error=str(error)), 400
         ai_turn_stages = next_state.pop("_ai_turn_stages", [])
+        next_version = int(match["state"].get("version", 1)) + 1
+        next_state["version"] = next_version
         match["state"] = next_state
+        if match.get("mode") == "pvp":
+            event_attacker_id = None
+            event_defender_id = None
+            event_source_id = (
+                action.get("source_instance_id")
+                if isinstance(action.get("source_instance_id"), str)
+                else None
+            )
+            raw_target_ids = (
+                action.get("target_instance_ids")
+                if isinstance(action.get("target_instance_ids"), list)
+                else action.get("tribute_instance_ids")
+            )
+            event_target_ids = (
+                [
+                    target_id
+                    for target_id in raw_target_ids
+                    if isinstance(target_id, str) and target_id
+                ]
+                if isinstance(raw_target_ids, list)
+                else []
+            )
+            if action.get("type") == "attack":
+                event_attacker_id = action.get("attacker_instance_id")
+                event_defender_id = action.get("defender_instance_id")
+            elif (
+                isinstance(prev_pending_battle, dict)
+                and action.get("type")
+                in {
+                    "resolve_battle",
+                    "pass_chain",
+                    "activate_effect",
+                    "maiden_attack_effect",
+                    "skip_maiden_attack_effect",
+                    "complete_card_selection",
+                    "complete_ordeal_traveler_guess",
+                }
+            ):
+                event_attacker_id = prev_pending_battle.get("attacker_instance_id")
+                event_defender_id = prev_pending_battle.get("defender_instance_id")
+            events = match.setdefault("events", [])
+            events.append(
+                {
+                    "version": next_version,
+                    "actor_side": actor_side,
+                    "action_type": action.get("type"),
+                    "attacker_instance_id": event_attacker_id,
+                    "defender_instance_id": event_defender_id,
+                    "source_instance_id": event_source_id,
+                    "target_instance_ids": event_target_ids,
+                    "state": deepcopy(next_state),
+                }
+            )
+            if len(events) > 25:
+                del events[:-25]
         response = {
-            "match": _public_duel_state(
-                next_state,
-                user["player_name"],
-                user.get("selected_character_id"),
-            ),
-            "deck_number": match["deck_number"],
+            "match": _serialize_duel_match_for_user(match, user, side=actor_side),
+            "deck_number": _deck_number_for_side(match, actor_side),
+            "version": next_version,
         }
+        is_pvp = match.get("mode") == "pvp"
         if ai_turn_stages:
             response["ai_stages"] = [
                 {
@@ -2863,6 +3987,7 @@ def api_duel_action():
                         stage["state"],
                         user["player_name"],
                         user.get("selected_character_id"),
+                        viewer_side=actor_side,
                     ),
                     **{
                         key: stage[key]
@@ -2872,6 +3997,8 @@ def api_duel_action():
                 }
                 for stage in ai_turn_stages
             ]
+    if is_pvp:
+        _notify_pvp_match_update(match_id, exclude_user_id=user["id"])
     return jsonify(response)
 
 
@@ -2884,12 +4011,243 @@ def api_duel_abandon():
     match_id = _request_data().get("match_id")
     if not isinstance(match_id, str) or not match_id:
         return jsonify(error="Mã trận đấu không hợp lệ."), 400
+    is_pvp_abandon = False
+    abandoned_room_code = None
     with _duel_sessions_lock:
-        match = _duel_sessions.get(user["id"])
+        match, actor_side = _resolve_match_for_user(user["id"], match_id)
         if not match or match["state"]["match_id"] != match_id:
             return jsonify(error="Không tìm thấy trận đấu đang hoạt động."), 404
-        del _duel_sessions[user["id"]]
+        if match.get("mode") == "pvp":
+            is_pvp_abandon = True
+            state = match["state"]
+            if not state.get("over"):
+                state["over"] = True
+                state["winner"] = opponent_of(actor_side)
+                state["abandon_by"] = actor_side
+                next_version = int(state.get("version", 1)) + 1
+                state["version"] = next_version
+                match.setdefault("events", []).append(
+                    {
+                        "version": next_version,
+                        "actor_side": actor_side,
+                        "action_type": "abandon",
+                        "state": deepcopy(state),
+                    }
+                )
+            _duel_sessions.pop(user["id"], None)
+            still_active = any(
+                uid in _duel_sessions and _duel_sessions[uid] is match
+                for uid in match.get("seats", {})
+            )
+            if not still_active:
+                _duel_matches.pop(match_id, None)
+        else:
+            _duel_sessions.pop(user["id"], None)
+            _duel_matches.pop(match_id, None)
+    with _pvp_rooms_lock:
+        room_code = _user_room_codes.get(user["id"])
+        room = _pvp_rooms.get(room_code) if room_code else None
+        if room and room.get("match_id") == match_id:
+            room["status"] = "waiting"
+            room["match_id"] = None
+            room["version"] += 1
+            room["updated_at"] = time.time()
+            abandoned_room_code = room_code
+    if is_pvp_abandon:
+        _notify_pvp_match_update(match_id, exclude_user_id=user["id"])
+    if abandoned_room_code:
+        _notify_pvp_room_update(abandoned_room_code)
     return jsonify(message="Đã kết thúc trận đấu.")
+
+
+def _touch_ws_matchmaking_locked(user_id):
+    now = time.time()
+    for entry in _pvp_matchmaking_queue:
+        if entry["user_id"] == user_id:
+            entry["last_seen_at"] = now
+
+
+def _subscribe_ws_duel(client, user, match_id, since_version=None):
+    mid = str(match_id or "").strip()
+    if not mid:
+        return
+    with _duel_sessions_lock:
+        match, viewer_side = _resolve_match_for_user(user["id"], mid)
+        if not match or match["state"]["match_id"] != mid:
+            return
+        _ws_hub.subscribe_match(client, mid, since_version=since_version)
+        initial_payload = _build_duel_state_response(
+            match,
+            user,
+            viewer_side,
+            since_version=since_version,
+        )
+    if initial_payload and not initial_payload.get("unchanged"):
+        if _ws_hub.send_json(client, {"type": "duel_state", "match_id": mid, **initial_payload}):
+            client.set_match_version(mid, initial_payload.get("version"))
+
+
+def _subscribe_ws_room(client, user, code):
+    room_code = str(code or "").strip()
+    if not room_code:
+        return
+    with _pvp_rooms_lock:
+        room = _pvp_rooms.get(room_code)
+        if not room:
+            return
+        slot_name, _ = _find_member_slot(room, user["id"])
+        if not slot_name:
+            return
+        _ws_hub.subscribe_room(client, room_code)
+        payload = _public_room_state(room, user["id"])
+    _ws_hub.send_json(client, {"type": "room_update", "room": payload})
+
+
+def _subscribe_ws_matchmaking(client, user):
+    client.matchmaking = True
+    uid = user["id"]
+    matched_payload = None
+    with _pvp_matchmaking_lock:
+        matched = _pvp_matchmaking_results.get(uid)
+        if matched:
+            matched_payload = {
+                "type": "matchmaking_matched",
+                "status": "matched",
+                "match_id": matched["match_id"],
+                "opponent": {
+                    "player_name": matched.get("opponent_name"),
+                    "selected_character_id": matched.get("opponent_character_id"),
+                },
+            }
+        else:
+            _touch_ws_matchmaking_locked(uid)
+    if matched_payload:
+        _ws_hub.send_json(client, matched_payload)
+
+
+def _handle_ws_connection(ws):
+    user = _current_user()
+    if not user:
+        try:
+            ws.send(json.dumps({"type": "error", "code": 401, "error": "Phiên đăng nhập không còn hợp lệ."}, ensure_ascii=False))
+        except Exception:
+            pass
+        return
+
+    client = _ws_hub.register(ws, user)
+    try:
+        raw_since = request.args.get("since_version")
+        since_version = None
+        if raw_since is not None and raw_since != "":
+            try:
+                since_version = int(raw_since)
+            except ValueError:
+                since_version = None
+
+        init_match_id = request.args.get("match_id")
+        if init_match_id:
+            _subscribe_ws_duel(client, user, init_match_id, since_version=since_version)
+
+        init_room_code = request.args.get("code")
+        if init_room_code:
+            _subscribe_ws_room(client, user, init_room_code)
+
+        if request.args.get("matchmaking") in {"1", "true", "yes"}:
+            _subscribe_ws_matchmaking(client, user)
+
+        _ws_hub.send_json(client, {"type": "connected", "user_id": user["id"]})
+
+        while True:
+            try:
+                raw = ws.receive(timeout=15)
+            except Exception:
+                break
+            if raw is None:
+                if client.matchmaking:
+                    with _pvp_matchmaking_lock:
+                        _touch_ws_matchmaking_locked(user["id"])
+                if not _ws_hub.send_json(client, {"type": "ping"}):
+                    break
+                continue
+            if not isinstance(raw, str):
+                continue
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            msg_type = msg.get("type")
+            if msg_type == "ping":
+                if client.matchmaking:
+                    with _pvp_matchmaking_lock:
+                        _touch_ws_matchmaking_locked(user["id"])
+                _ws_hub.send_json(client, {"type": "pong"})
+            elif msg_type == "subscribe_duel":
+                raw_sv = msg.get("since_version")
+                sv = int(raw_sv) if isinstance(raw_sv, int) and not isinstance(raw_sv, bool) else None
+                _subscribe_ws_duel(client, user, msg.get("match_id"), since_version=sv)
+            elif msg_type == "subscribe_room":
+                _subscribe_ws_room(client, user, msg.get("code"))
+            elif msg_type == "unsubscribe_room":
+                _ws_hub.subscribe_room(client, None)
+            elif msg_type == "subscribe_matchmaking":
+                _subscribe_ws_matchmaking(client, user)
+            elif msg_type == "unsubscribe_matchmaking":
+                client.matchmaking = False
+            elif msg_type == "duel_ack":
+                ack_mid = msg.get("match_id")
+                ack_ver = msg.get("version")
+                if isinstance(ack_mid, str) and isinstance(ack_ver, int) and not isinstance(ack_ver, bool):
+                    client.set_match_version(ack_mid, ack_ver)
+            elif msg_type == "duel_drag_arrow":
+                arrow_mid = msg.get("match_id")
+                if isinstance(arrow_mid, str) and arrow_mid:
+                    with _duel_sessions_lock:
+                        pvp_match, _actor_side = _resolve_match_for_user(user["id"], arrow_mid)
+                        is_valid_pvp = bool(
+                            pvp_match
+                            and pvp_match.get("mode") == "pvp"
+                            and pvp_match["state"].get("match_id") == arrow_mid
+                        )
+                    if is_valid_pvp:
+                        active = bool(msg.get("active"))
+                        raw_nx = msg.get("norm_x")
+                        raw_ny = msg.get("norm_y")
+                        norm_x = (
+                            max(-0.5, min(1.5, float(raw_nx)))
+                            if isinstance(raw_nx, (int, float)) and not isinstance(raw_nx, bool)
+                            else None
+                        )
+                        norm_y = (
+                            max(-0.5, min(1.5, float(raw_ny)))
+                            if isinstance(raw_ny, (int, float)) and not isinstance(raw_ny, bool)
+                            else None
+                        )
+                        source_index = msg.get("source_index")
+                        relay_payload = {
+                            "type": "duel_drag_arrow",
+                            "match_id": arrow_mid,
+                            "active": active,
+                            "source_kind": msg.get("source_kind") if isinstance(msg.get("source_kind"), str) else None,
+                            "source_index": source_index if isinstance(source_index, int) and not isinstance(source_index, bool) else None,
+                            "source_instance_id": msg.get("source_instance_id") if isinstance(msg.get("source_instance_id"), str) else None,
+                            "target_zone_key": msg.get("target_zone_key") if isinstance(msg.get("target_zone_key"), str) else None,
+                            "direct_target": bool(msg.get("direct_target")),
+                            "norm_x": norm_x,
+                            "norm_y": norm_y,
+                        }
+                        _ws_hub.push_duel_ephemeral(
+                            arrow_mid,
+                            relay_payload,
+                            exclude_user_id=user["id"],
+                        )
+    finally:
+        _ws_hub.unregister(client)
+
+
+if sock is not None:
+    sock.route("/ws")(_handle_ws_connection)
 
 
 @app.get("/api/decks")
@@ -2907,6 +4265,8 @@ def api_decks():
                 user["id"],
             ).fetchone():
                 return jsonify(error="Không tìm thấy tài khoản. Vui lòng đăng nhập lại."), 404
+            if _ensure_starter_deck_slot(cursor, user["id"]):
+                connection.commit()
             return jsonify(snapshot=_deck_snapshot(cursor, user["id"]))
     except (AuthConfigurationError, ValueError) as error:
         return jsonify(error=str(error)), 503
@@ -2939,6 +4299,8 @@ def api_deck_select():
             ).fetchone():
                 return jsonify(error="Không tìm thấy tài khoản. Vui lòng đăng nhập lại."), 404
 
+            if deck_number == 1:
+                _ensure_starter_deck_slot(cursor, user["id"])
             snapshot = _deck_snapshot(cursor, user["id"])
             deck = next(
                 (item for item in snapshot["decks"] if item["number"] == deck_number),
@@ -3182,6 +4544,8 @@ def api_deck_save():
             if not account:
                 connection.rollback()
                 return jsonify(error="Không tìm thấy tài khoản. Vui lòng đăng nhập lại."), 404
+            if deck_number == 1:
+                _ensure_starter_deck_slot(cursor, user["id"])
             deck = cursor.execute(
                 """
                 SELECT IsUnlocked, Version FROM dbo.PlayerDecks WITH (UPDLOCK, ROWLOCK)
@@ -3769,7 +5133,11 @@ def api_inventory():
 
     if not progress:
         return jsonify(error="Không tìm thấy tài khoản. Vui lòng đăng nhập lại."), 404
-    return jsonify(inventory=inventory, progress=progress)
+    return jsonify(
+        inventory=inventory,
+        progress=progress,
+        item_shop=_item_shop_catalog(),
+    )
 
 
 @app.post("/api/fragments/merge")
@@ -5028,6 +6396,12 @@ def api_register():
                 email,
                 generate_password_hash(password),
             )
+            created_user = cursor.execute(
+                "SELECT Id FROM dbo.Users WHERE Username = ?",
+                username,
+            ).fetchone()
+            if created_user:
+                _ensure_starter_deck_slot(cursor, int(created_user.Id))
             connection.commit()
     except AuthConfigurationError as error:
         return jsonify(error=str(error)), 503
@@ -5342,4 +6716,5 @@ if __name__ == "__main__":
         os.environ.get("SQL_AUTH_MODE", "windows"),
         DATABASE_NAME,
     )
-    app.run(host="127.0.0.1", port=int(os.environ.get("PORT", "5000")), debug=False)
+    host = os.environ.get("HOST", "0.0.0.0")
+    app.run(host=host, port=int(os.environ.get("PORT", "5000")), debug=False)

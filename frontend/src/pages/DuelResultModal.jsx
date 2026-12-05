@@ -489,7 +489,7 @@ function drawActionPlaque(ctx, rect, variant, label, hovered, elapsedSec, isWinM
     ctx.fill();
     ctx.restore();
 
-    ctx.font = '800 30px "Segoe UI", system-ui, sans-serif';
+    ctx.font = '700 30px "Chakra Petch", "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#141824';
@@ -526,7 +526,7 @@ function drawActionPlaque(ctx, rect, variant, label, hovered, elapsedSec, isWinM
     ctx.stroke();
     ctx.restore();
 
-    ctx.font = '800 30px "Segoe UI", system-ui, sans-serif';
+    ctx.font = '700 30px "Chakra Petch", "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.shadowColor = 'rgba(0, 8, 28, 0.78)';
@@ -538,7 +538,50 @@ function drawActionPlaque(ctx, rect, variant, label, hovered, elapsedSec, isWinM
   ctx.restore();
 }
 
-function drawWinFrameAndScene(ctx, elapsedSec, introT, lpText, hoveredBtn, titleText) {
+function drawResultActionButtons(ctx, elapsedSec, introT, hoveredBtn, buttonCy, isWin, showRematch = true) {
+  const btnProgress = easeOutBack(clamp01((introT - 0.56) / 0.38));
+  if (btnProgress <= 0) return;
+
+  ctx.save();
+  ctx.globalAlpha = clamp01((introT - 0.56) / 0.24);
+  const cy = buttonCy + (1 - btnProgress) * 20;
+  const cx = LOGICAL_W / 2;
+
+  if (showRematch) {
+    drawActionPlaque(
+      ctx,
+      { cx: cx - 166, cy, w: 294, h: 74 },
+      'gold',
+      'Đấu lại',
+      hoveredBtn === 'rematch',
+      elapsedSec,
+      isWin
+    );
+    drawActionPlaque(
+      ctx,
+      { cx: cx + 166, cy, w: 294, h: 74 },
+      'blue',
+      'Về sảnh',
+      hoveredBtn === 'exit',
+      elapsedSec,
+      isWin
+    );
+  } else {
+    drawActionPlaque(
+      ctx,
+      { cx, cy, w: 294, h: 74 },
+      'blue',
+      'Về sảnh',
+      hoveredBtn === 'exit',
+      elapsedSec,
+      isWin
+    );
+  }
+
+  ctx.restore();
+}
+
+function drawWinFrameAndScene(ctx, elapsedSec, introT, lpText, hoveredBtn, titleText, showRematch = true) {
   const frameLeft = 64;
   const frameTop = 58;
   const frameW = LOGICAL_W - frameLeft * 2;
@@ -797,7 +840,7 @@ function drawWinFrameAndScene(ctx, elapsedSec, introT, lpText, hoveredBtn, title
     ctx.strokeStyle = '#e5b354';
     ctx.stroke();
 
-    ctx.font = '700 25px "Segoe UI", system-ui, sans-serif';
+    ctx.font = '600 25px "Chakra Petch", "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#f4f7ff';
@@ -805,35 +848,11 @@ function drawWinFrameAndScene(ctx, elapsedSec, introT, lpText, hoveredBtn, title
     ctx.restore();
   }
 
-  // 6. Two Hexagonal Action Buttons ("Đấu lại" & "Về sảnh")
-  const btnProgress = easeOutBack(clamp01((introT - 0.56) / 0.38));
-  if (btnProgress > 0) {
-    ctx.save();
-    ctx.globalAlpha = clamp01((introT - 0.56) / 0.24);
-    const offsetY = (1 - btnProgress) * 20;
-    drawActionPlaque(
-      ctx,
-      { cx: cx - 166, cy: frameTop + 334 + offsetY, w: 294, h: 74 },
-      'gold',
-      'Đấu lại',
-      hoveredBtn === 'rematch',
-      elapsedSec,
-      true
-    );
-    drawActionPlaque(
-      ctx,
-      { cx: cx + 166, cy: frameTop + 334 + offsetY, w: 294, h: 74 },
-      'blue',
-      'Về sảnh',
-      hoveredBtn === 'exit',
-      elapsedSec,
-      true
-    );
-    ctx.restore();
-  }
+  // 6. Action Button(s) ("Đấu lại" & "Về sảnh", or single "Về sảnh" in PvP)
+  drawResultActionButtons(ctx, elapsedSec, introT, hoveredBtn, frameTop + 334, true, showRematch);
 }
 
-function drawLoseFrameAndScene(ctx, elapsedSec, introT, lpText, hoveredBtn) {
+function drawLoseFrameAndScene(ctx, elapsedSec, introT, lpText, hoveredBtn, showRematch = true) {
   const frameLeft = 64;
   const frameTop = 58;
   const frameW = LOGICAL_W - frameLeft * 2;
@@ -1098,7 +1117,7 @@ function drawLoseFrameAndScene(ctx, elapsedSec, introT, lpText, hoveredBtn) {
     ctx.stroke();
 
     ctx.shadowBlur = 0;
-    ctx.font = '700 25px "Segoe UI", system-ui, sans-serif';
+    ctx.font = '600 25px "Chakra Petch", "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#eef6ff';
@@ -1106,32 +1125,8 @@ function drawLoseFrameAndScene(ctx, elapsedSec, introT, lpText, hoveredBtn) {
     ctx.restore();
   }
 
-  // 6. Two Hexagonal Tech Action Buttons ("Đấu lại" & "Về sảnh")
-  const btnProgress = easeOutBack(clamp01((introT - 0.56) / 0.38));
-  if (btnProgress > 0) {
-    ctx.save();
-    ctx.globalAlpha = clamp01((introT - 0.56) / 0.24);
-    const offsetY = (1 - btnProgress) * 20;
-    drawActionPlaque(
-      ctx,
-      { cx: cx - 166, cy: frameTop + 324 + offsetY, w: 294, h: 74 },
-      'gold',
-      'Đấu lại',
-      hoveredBtn === 'rematch',
-      elapsedSec,
-      false
-    );
-    drawActionPlaque(
-      ctx,
-      { cx: cx + 166, cy: frameTop + 324 + offsetY, w: 294, h: 74 },
-      'blue',
-      'Về sảnh',
-      hoveredBtn === 'exit',
-      elapsedSec,
-      false
-    );
-    ctx.restore();
-  }
+  // 6. Action Button(s) ("Đấu lại" & "Về sảnh", or single "Về sảnh" in PvP)
+  drawResultActionButtons(ctx, elapsedSec, introT, hoveredBtn, frameTop + 324, false, showRematch);
 }
 
 export default function DuelResultModal({
@@ -1139,7 +1134,8 @@ export default function DuelResultModal({
   winner,
   lpText,
   onRematch,
-  onExit
+  onExit,
+  showRematch = true
 }) {
   const threeCanvasRef = useRef(null);
   const uiCanvasRef = useRef(null);
@@ -1388,9 +1384,9 @@ export default function DuelResultModal({
         ctx.globalAlpha = clamp01(frameUnfold * 1.8);
 
         if (isWin) {
-          drawWinFrameAndScene(ctx, elapsedSec, introT, lpText, hoveredBtnRef.current, titleText);
+          drawWinFrameAndScene(ctx, elapsedSec, introT, lpText, hoveredBtnRef.current, titleText, showRematch);
         } else {
-          drawLoseFrameAndScene(ctx, elapsedSec, introT, lpText, hoveredBtnRef.current);
+          drawLoseFrameAndScene(ctx, elapsedSec, introT, lpText, hoveredBtnRef.current, showRematch);
         }
         ctx.restore();
       }
@@ -1402,7 +1398,7 @@ export default function DuelResultModal({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [open, isWin, winner, lpText, titleText]);
+  }, [open, isWin, winner, lpText, titleText, showRematch]);
 
   if (!open) return null;
 
@@ -1410,7 +1406,7 @@ export default function DuelResultModal({
   const btnHeightPct = (74 / LOGICAL_H) * 100;
   const btnWidthPct = (294 / LOGICAL_W) * 100;
   const rematchLeftPct = ((LOGICAL_W / 2 - 166 - 147) / LOGICAL_W) * 100;
-  const exitLeftPct = ((LOGICAL_W / 2 + 166 - 147) / LOGICAL_W) * 100;
+  const exitLeftPct = (showRematch ? (LOGICAL_W / 2 + 166 - 147) : (LOGICAL_W / 2 - 147)) / LOGICAL_W * 100;
 
   return createPortal(
     <div
@@ -1425,25 +1421,27 @@ export default function DuelResultModal({
         <canvas ref={uiCanvasRef} className="duel-result-v2__canvas" aria-hidden="true" />
         <span className="duel-result-v2__sr" data-js="result-title">{titleText}</span>
         <span className="duel-result-v2__sr" data-js="result-lp">{lpText}</span>
-        <button
-          type="button"
-          className="duel-result-v2__hit"
-          data-js="btn-rematch"
-          aria-label="Đấu lại"
-          style={{
-            left: `${rematchLeftPct}%`,
-            top: `${btnTopPct}%`,
-            width: `${btnWidthPct}%`,
-            height: `${btnHeightPct}%`
-          }}
-          onMouseEnter={() => setHoveredBtn('rematch')}
-          onMouseLeave={() => setHoveredBtn((prev) => (prev === 'rematch' ? null : prev))}
-          onFocus={() => setHoveredBtn('rematch')}
-          onBlur={() => setHoveredBtn((prev) => (prev === 'rematch' ? null : prev))}
-          onClick={onRematch}
-        >
-          <span className="duel-result-v2__sr">Đấu lại</span>
-        </button>
+        {showRematch && (
+          <button
+            type="button"
+            className="duel-result-v2__hit"
+            data-js="btn-rematch"
+            aria-label="Đấu lại"
+            style={{
+              left: `${rematchLeftPct}%`,
+              top: `${btnTopPct}%`,
+              width: `${btnWidthPct}%`,
+              height: `${btnHeightPct}%`
+            }}
+            onMouseEnter={() => setHoveredBtn('rematch')}
+            onMouseLeave={() => setHoveredBtn((prev) => (prev === 'rematch' ? null : prev))}
+            onFocus={() => setHoveredBtn('rematch')}
+            onBlur={() => setHoveredBtn((prev) => (prev === 'rematch' ? null : prev))}
+            onClick={onRematch}
+          >
+            <span className="duel-result-v2__sr">Đấu lại</span>
+          </button>
+        )}
         <button
           type="button"
           className="duel-result-v2__hit"

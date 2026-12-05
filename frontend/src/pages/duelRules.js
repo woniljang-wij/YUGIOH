@@ -23,17 +23,46 @@ function cardCategory(card) {
   return String(card?.category || card?.type || '').toLowerCase();
 }
 
+export function getActiveNibelungsRingForMonster(state, monster) {
+  const monsterInstanceId = monster?.instance_id || monster?.id;
+  if (!monsterInstanceId || !state?.field) return null;
+  for (const side of ['me', 'opp']) {
+    for (const stCard of state.field?.[side]?.st || []) {
+      if (
+        stCard
+        && stCard.id === 's-nibelungs-ring'
+        && !stCard.faceDown
+        && !stCard._transientPreview
+        && stCard.target_instance_id === monsterInstanceId
+      ) {
+        return { side, card: stCard };
+      }
+    }
+  }
+  return null;
+}
+
+export function isMonsterEquippedWithNibelung(state, monster) {
+  return Boolean(getActiveNibelungsRingForMonster(state, monster));
+}
+
+export function canDirectAttackThroughNibelung(state, attackerSide = 'me') {
+  const opposingSide = attackerSide === 'me' ? 'opp' : 'me';
+  const oppMonsters = (state?.field?.[opposingSide]?.mon || []).filter(Boolean);
+  if (!oppMonsters.length) return false;
+  const mySeat = state?.viewerSide === 'ai' ? 'ai' : 'player';
+  const expectedSeat = attackerSide === 'me' ? mySeat : (mySeat === 'player' ? 'ai' : 'player');
+  return oppMonsters.every((monster) => {
+    const ring = getActiveNibelungsRingForMonster(state, monster);
+    if (!ring) return false;
+    const activator = ring.card.nibelung_activator || ring.card.owner;
+    return !activator || activator === expectedSeat;
+  });
+}
+
 function isDragon(card) {
   const race = String(card?.race || card?.monsterType || '').toLowerCase();
   return race.includes('rồng') || race.includes('dragon');
-}
-
-function numericStat(value, statName) {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    throw new TypeError(`${statName} must be a non-negative number.`);
-  }
-  return parsed;
 }
 
 export function getRequiredTributes(card) {
@@ -105,6 +134,36 @@ function horakhtyTributes(fieldMonsters) {
     .filter(Boolean);
   if (selected.length !== 3 || new Set(selected.map(({ card }) => card.id)).size !== 3) return [];
   return [selected.map(({ index }) => index)];
+}
+
+export function getValidTributeCombinations(fieldMonsters, summonTarget) {
+  if (!Array.isArray(fieldMonsters) || !summonTarget) return [];
+  if (summonTarget.id === HORAKHTY_ID) {
+    return horakhtyTributes(fieldMonsters);
+  }
+  const required = getRequiredTributes(summonTarget);
+  if (required === 0) return [];
+  return getTributeCombinations(fieldMonsters, required, summonTarget);
+}
+
+export function canSatisfyTributes(fieldMonsters, summonTarget) {
+  if (!Array.isArray(fieldMonsters) || !summonTarget) return false;
+  if (summonTarget.id === HORAKHTY_ID) {
+    return horakhtyTributes(fieldMonsters).length > 0;
+  }
+  const required = getRequiredTributes(summonTarget);
+  if (required === 0) {
+    return fieldMonsters.some((fieldCard) => !fieldCard);
+  }
+  return getTributeCombinations(fieldMonsters, required, summonTarget).length > 0;
+}
+
+export function getSelectedTributeValue(fieldMonsters, selectedIndexes = [], summonTarget) {
+  const required = getRequiredTributes(summonTarget);
+  const selectedCards = (Array.isArray(selectedIndexes) ? selectedIndexes : [])
+    .map((slotIndex) => fieldMonsters?.[slotIndex])
+    .filter(Boolean);
+  return validateTributes(selectedCards, required, summonTarget).value;
 }
 
 export function getLegalActions(state, player = state?.turn) {
@@ -217,6 +276,7 @@ export function getLegalActions(state, player = state?.turn) {
         && card.flipSummonedTurn !== state.turnCount
         && card.positionChangedTurn !== state.turnCount
         && !card.cannotChangePosition
+        && !isMonsterEquippedWithNibelung(state, card)
         && !(dragonCaptureJarActive && isDragon(card))
       ) {
         legal.push({ type: 'changePosition', monsterIndex: index });
@@ -275,15 +335,26 @@ export function getLegalActions(state, player = state?.turn) {
         || card.faceDown
         || card.position === 'defense'
         || card.cannotAttack
+        || isMonsterEquippedWithNibelung(state, card)
         || (opponentHasGravityBind && Number(card.level ?? card.lv) >= 4)
         || card.cannotAttackTurn === state.turnCount
-        || card.flipSummonedTurn === state.turnCount
         || (state.attacked[player] || []).includes(attackerIndex)
       ) return;
       if (opposingMonsters.length) {
-        opponent.mon.forEach((target, targetIndex) => {
-          if (target) legal.push({ type: 'attack', attackerIndex, targetIndex });
-        });
+        const attackableTargets = opponent.mon
+          .map((target, targetIndex) => (
+            target && !isMonsterEquippedWithNibelung(state, target)
+              ? targetIndex
+              : -1
+          ))
+          .filter((targetIndex) => targetIndex >= 0);
+        if (attackableTargets.length) {
+          attackableTargets.forEach((targetIndex) => {
+            legal.push({ type: 'attack', attackerIndex, targetIndex });
+          });
+        } else if (canDirectAttackThroughNibelung(state, player)) {
+          legal.push({ type: 'attack', attackerIndex, targetIndex: null, direct: true });
+        }
       } else {
         legal.push({ type: 'attack', attackerIndex, targetIndex: null, direct: true });
       }
@@ -293,116 +364,25 @@ export function getLegalActions(state, player = state?.turn) {
   return legal;
 }
 
-export function calculateBattle(attacker, defender, defenderPosition) {
-  const attack = numericStat(attacker?.atk, 'ATK');
-  const defensePosition = defenderPosition === 'defense'
-    || defenderPosition === 'def'
-    || defender?.faceDown
-    || defender?.position === 'defense';
-  const opponentStat = numericStat(
-    defensePosition ? defender?.def : defender?.atk,
-    defensePosition ? 'DEF' : 'ATK'
+export function canSummonLavaGolemFromHand(game, card) {
+  if (
+    !card
+    || card.id !== 'm-lava-golem'
+    || !game
+    || game.turn !== 'me'
+    || ![2, 4].includes(game.phaseIndex)
+    || game.busy
+    || game.over
+    || game.pendingBattle?.awaitingResolution
+    || game.pendingDecision
+    || game.pendingEffect
+    || game.chain?.status !== 'closed'
+  ) {
+    return false;
+  }
+  const inHand = (game.hand?.me || []).some(
+    (handCard) => handCard?.instance_id === card.instance_id
   );
-  // m-marshmallon and m-celtic-guardian — apply their battle-destruction immunity.
-  const attackerProtected = attacker?.id === 'm-marshmallon'
-    || (attacker?.id === 'm-celtic-guardian' && numericStat(defender?.atk, 'ATK') >= 1900);
-  const defenderProtected = defender?.id === 'm-marshmallon'
-    || (defender?.id === 'm-celtic-guardian' && attack >= 1900);
-  // m-lancer-lindwurm — inflicts piercing damage when it attacks Defense Position.
-  const piercing = attacker?.id === 'm-lancer-lindwurm';
-
-  if (defensePosition) {
-    if (attack > opponentStat) {
-      return {
-        destroyed: defenderProtected ? [] : ['defender'],
-        damage: { attacker: 0, defender: piercing ? attack - opponentStat : 0 }
-      };
-    }
-    if (attack < opponentStat) {
-      return { destroyed: [], damage: { attacker: opponentStat - attack, defender: 0 } };
-    }
-    return { destroyed: [], damage: { attacker: 0, defender: 0 } };
-  }
-
-  if (attack > opponentStat) {
-    return {
-      destroyed: defenderProtected ? [] : ['defender'],
-      damage: { attacker: 0, defender: attack - opponentStat }
-    };
-  }
-  if (attack < opponentStat) {
-    return {
-      destroyed: attackerProtected ? [] : ['attacker'],
-      damage: { attacker: opponentStat - attack, defender: 0 }
-    };
-  }
-  return {
-    destroyed: [
-      ...(attackerProtected ? [] : ['attacker']),
-      ...(defenderProtected ? [] : ['defender'])
-    ],
-    damage: { attacker: 0, defender: 0 }
-  };
-}
-
-export function calculateDirectAttack(attacker, opposingMonsters) {
-  if (opposingMonsters.some(Boolean)) {
-    return { legal: false, damage: 0 };
-  }
-  return { legal: true, damage: numericStat(attacker?.atk, 'ATK') };
-}
-
-export function getSliferStats(card, handSize) {
-  if (card?.id !== 'm-slifer-the-sky-dragon') return null;
-  if (!Number.isInteger(handSize) || handSize < 0) {
-    throw new TypeError('handSize must be a non-negative integer.');
-  }
-  return { atk: handSize * 1000, def: handSize * 1000 };
-}
-
-export function applySliferSummonEffect(monster, position) {
-  const defensePosition = position === 'defense' || position === 'def' || monster?.faceDown;
-  const stat = defensePosition ? 'def' : 'atk';
-  const current = numericStat(monster?.[stat], stat.toUpperCase());
-  const reduced = Math.max(0, current - 2000);
-  return {
-    monster: { ...monster, [stat]: reduced },
-    destroyed: reduced === 0,
-    stat
-  };
-}
-
-export function calculateRaTributeStats(tributes) {
-  if (!Array.isArray(tributes) || tributes.length !== 3) {
-    throw new TypeError('Ra requires exactly three tribute monsters.');
-  }
-  return tributes.reduce((stats, card) => ({
-    atk: stats.atk + numericStat(card?.atk, 'ATK'),
-    def: stats.def + numericStat(card?.def, 'DEF')
-  }), { atk: 0, def: 0 });
-}
-
-export function calculateRaLifePointBoost(currentLP) {
-  if (!Number.isInteger(currentLP) || currentLP <= 100) {
-    throw new RangeError('Ra requires more than 100 LP to pay for the boost.');
-  }
-  const paid = currentLP - 100;
-  return { remainingLP: 100, atkBoost: paid, defBoost: paid };
-}
-
-export function applyLifePointChange(state, player, amount) {
-  if (!state?.lp || !Object.prototype.hasOwnProperty.call(state.lp, player)) {
-    throw new TypeError('A valid duel state and player are required.');
-  }
-  if (!Number.isInteger(amount) || amount < 0) {
-    throw new TypeError('LP damage must be a non-negative integer.');
-  }
-  const nextLP = Math.max(0, state.lp[player] - amount);
-  const lp = { ...state.lp, [player]: nextLP };
-  return {
-    ...state,
-    lp,
-    over: nextLP === 0,
-    winner: nextLP === 0 ? (player === 'me' ? 'opp' : 'me') : state.winner
-  };
+  if (!inHand) return false;
+  return (game.field?.opp?.mon || []).filter(Boolean).length >= 2;
 }

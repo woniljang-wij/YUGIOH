@@ -35,8 +35,9 @@
   --bg-lobby:url("/assets/images/backgrounds/bg-lobby.jpg");
   --bg-duel:url("/assets/images/backgrounds/backgroundduel.png");
 
-  --f-title:"Trebuchet MS","Segoe UI",system-ui,sans-serif;
-  --f-body:"Segoe UI",system-ui,-apple-system,Roboto,"Noto Sans",sans-serif;
+  --f-title:"Chakra Petch","Be Vietnam Pro","Segoe UI",system-ui,sans-serif;
+  --f-ui:"Be Vietnam Pro","Chakra Petch","Segoe UI",system-ui,sans-serif;
+  --f-body:"Be Vietnam Pro","Segoe UI",system-ui,sans-serif;
 }
 
 *{box-sizing:border-box}

@@ -12,6 +12,7 @@ from typing import Any, Callable, Mapping
 PLAYER_IDS = ("player", "ai")
 CRUSH_CARD_VIRUS_GY_LOCK = "crush_card_virus_no_special_summon_from_graveyard"
 CLONE_DRAGON_ID = "m-clone-dragon"
+NIBELUNGS_RING_ID = "s-nibelungs-ring"
 UNION_MONSTER_IDS = frozenset({"m-y-dragon-head", "m-z-metal-tank"})
 EQUIP_SPELL_IDS = frozenset(
     {
@@ -20,6 +21,7 @@ EQUIP_SPELL_IDS = frozenset(
         "s-butterfly-dagger-elma",
         "s-mask-of-the-accursed",
         "s-sword-of-deep-seated",
+        NIBELUNGS_RING_ID,
     }
 )
 QUICK_SPELL_IDS = frozenset(
@@ -84,6 +86,24 @@ DYNAMIC_STAT_CARD_IDS = frozenset(
 )
 
 
+SKILLED_MAGICIAN_TARGETS = {
+    "m-skilled-white-magician": "m-buster-blader",
+    "m-skilled-dark-magician": "m-dark-magician",
+}
+
+
+def assign_field_summon_seq(state: dict[str, Any], card: dict[str, Any]) -> None:
+    """Assign a monotonic summon sequence number and initialize Spell Counters if needed."""
+    if not card or card.get("face_down", False):
+        return
+    if "summon_seq" not in card:
+        seq = int(state.get("field_summon_seq") or 0) + 1
+        state["field_summon_seq"] = seq
+        card["summon_seq"] = seq
+    if card.get("card_id") in SKILLED_MAGICIAN_TARGETS:
+        card.setdefault("spell_counters", 0)
+
+
 def is_dragon_card(card: Mapping[str, Any]) -> bool:
     race = str(card.get("race") or card.get("monsterType") or "").lower()
     return "dragon" in race or "rồng" in race
@@ -114,6 +134,10 @@ def opponent_of(player: str) -> str:
     if player == "ai":
         return "player"
     raise DuelRuleError("Người chơi không hợp lệ.")
+
+
+def is_ai_controlled(state: Mapping[str, Any], side: str) -> bool:
+    return state.get("mode", "ai") != "pvp" and side == "ai"
 
 
 # Bậc Thầy Hủy Diệt Jinzo: khóa kích hoạt Bẫy khi có Jinzo ngửa trên sân.
@@ -232,16 +256,21 @@ def create_duel_state(
     player_extra_deck: list[Mapping[str, Any]] | None = None,
     ai_extra_deck: list[Mapping[str, Any]] | None = None,
     first_player: str = "player",
+    mode: str = "ai",
     shuffle: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> dict[str, Any]:
     """Create a fresh match from server-verified card definitions."""
     if first_player not in PLAYER_IDS:
         raise DuelRuleError("Người chơi đi trước không hợp lệ.")
+    if mode not in {"ai", "pvp"}:
+        raise DuelRuleError("Chế độ Duel không hợp lệ.")
     shuffle_cards = shuffle or random.SystemRandom().shuffle
     player_extra = [] if player_extra_deck is None else player_extra_deck
     ai_extra = [] if ai_extra_deck is None else ai_extra_deck
     state = {
         "match_id": str(uuid.uuid4()),
+        "mode": mode,
+        "version": 1,
         "turn": 1,
         "turn_player": first_player,
         "first_player": first_player,
@@ -263,11 +292,41 @@ def create_duel_state(
             "priority_player": None,
             "consecutive_passes": 0,
         },
+        "duel_uses": {},
         "stat_modifiers": [],
+        "field_summon_seq": 0,
+        "kuriboh_life_shield": {"player": 0, "ai": 0},
+        "kuriboh_life_shield_seq": 0,
+        "last_kuriboh_life_shield_events": [],
+        "life_shield_break_seq": 0,
+        "last_life_shield_break_events": [],
+        "spell_counter_seq": 0,
+        "last_spell_counter_events": [],
+        "reborn_event_seq": 0,
+        "last_reborn_events": [],
+        "mobius_trigger_seq": 0,
+        "last_mobius_triggers": [],
+        "black_luster_trigger_seq": 0,
+        "last_black_luster_triggers": [],
+        "chaos_emperor_trigger_seq": 0,
+        "last_chaos_emperor_triggers": [],
         "slifer_trigger_seq": 0,
         "last_slifer_triggers": [],
+        "cyber_jar_seq": 0,
+        "last_cyber_jar_events": [],
+        "catapult_fireball_seq": 0,
+        "last_catapult_fireballs": [],
+        "scarecrow_event_seq": 0,
+        "last_scarecrow_events": [],
+        "ring_of_defense_seq": 0,
+        "last_ring_of_defense_events": [],
+        "lacooda_event_seq": 0,
+        "last_lacooda_events": [],
+        "nibelung_draw_event_seq": 0,
+        "last_nibelung_draw_events": [],
         "effect_protection": {},
         "card_effect_protection": {},
+        "battle_destruction_protection": {},
         "pending_decision": None,
         "over": False,
         "winner": None,
@@ -307,19 +366,74 @@ def check_win_by_exodia(state: dict[str, Any], player: str) -> bool:
     return True
 
 
-def change_life_points(state: dict[str, Any], player: str, amount: int) -> None:
-    """Apply signed LP change and record the winner at zero LP."""
+def change_life_points(
+    state: dict[str, Any],
+    player: str,
+    amount: int,
+    *,
+    is_cost: bool = False,
+) -> int:
+    """Apply signed LP change, auto-triggering Ring of Defense on damage, and record winner at zero LP."""
     if player not in PLAYER_IDS:
         raise DuelRuleError("Người chơi không hợp lệ.")
     if isinstance(amount, bool) or not isinstance(amount, int):
         raise DuelRuleError("Lượng thay đổi LP phải là số nguyên.")
     if state.get("over"):
         raise DuelRuleError("Duel đã kết thúc.")
-    next_lp = max(0, state["players"][player]["lp"] + amount)
+    if amount < 0 and not is_cost:
+        current_turn = state.get("turn", 1)
+        battle_state = state.get("battle", {})
+        if (
+            battle_state.get("damage_negated_player") == player
+            and battle_state.get("turn") == current_turn
+        ):
+            battle_state.pop("damage_negated_player", None)
+            return 0
+        spell_trap_zone = state.get("players", {}).get(player, {}).get("spell_trap_zone", [])
+        ring_match = next(
+            (
+                (idx, card)
+                for idx, card in enumerate(spell_trap_zone)
+                if card
+                and card.get("card_id") == "s-ring-of-defense"
+                and card.get("face_down", False)
+                and card.get("set_turn", 0) < current_turn
+            ),
+            None,
+        )
+        if ring_match is not None:
+            ring_index, ring_card = ring_match
+            ring_card["face_down"] = False
+            ring_card["activated_turn"] = current_turn
+            seq = int(state.get("ring_of_defense_seq") or 0) + 1
+            state["ring_of_defense_seq"] = seq
+            events = state.setdefault("last_ring_of_defense_events", [])
+            events.append(
+                {
+                    "seq": seq,
+                    "player": player,
+                    "source_instance_id": ring_card["instance_id"],
+                    "zone_index": ring_index,
+                    "card": deepcopy(ring_card),
+                    "negated_damage": -amount,
+                }
+            )
+            if len(events) > 8:
+                del events[:-8]
+            move_card(
+                state,
+                ring_card["instance_id"],
+                ring_card.get("owner", player),
+                "graveyard",
+            )
+            return 0
+    prev_lp = state["players"][player]["lp"]
+    next_lp = max(0, prev_lp + amount)
     state["players"][player]["lp"] = next_lp
     if next_lp == 0:
         state["over"] = True
         state["winner"] = opponent_of(player)
+    return next_lp - prev_lp
 
 
 def move_card(
@@ -360,18 +474,13 @@ def move_card(
                 ):
                     continue
                 if trap.get("card_id") in {
-                    "s-horn-of-the-unicorn",
-                    "s-magic-formula",
-                    "s-butterfly-dagger-elma",
-                    "s-mask-of-the-accursed",
-                    "s-sword-of-deep-seated",
+                    *EQUIP_SPELL_IDS,
                     *UNION_MONSTER_IDS,
+                    "t-spellbinding-circle",
                     "t-nightmare-wheel",
                     "t-call-of-the-haunted",
                     "t-shadow-spell",
-                } or (
-                    destroyed and trap.get("card_id") == "t-spellbinding-circle"
-                ):
+                }:
                     attached_traps_to_destroy.append(trap["instance_id"])
     if (
         source_zone == "spell_trap_zone"
@@ -462,6 +571,9 @@ def move_card(
         card.pop("cannot_attack_until_turn", None)
         card.pop("cannot_change_position_until_turn", None)
         card.pop("cannot_be_destroyed_by_battle", None)
+        card.pop("spell_counters", None)
+        card.pop("summon_seq", None)
+        card.pop("nibelung_activator", None)
 
     if (
         source_zone == "monster_zone"
@@ -550,6 +662,65 @@ def move_card(
     return card
 
 
+def is_protected_from_harmful_effect(
+    state: dict[str, Any],
+    instance_id: str,
+    *,
+    by_player: str | None = None,
+    by_battle: bool = False,
+    consume_replacement: bool = False,
+) -> bool:
+    """Return True if an on-field card is immune/protected from destruction or harmful removal."""
+    found = find_card(state, instance_id)
+    if not found or found[1] not in FIELD_ZONES:
+        return False
+    controller, _zone, _index, card = found
+    if (
+        card.get("card_id") == "s-the-seal-of-orichalcos"
+        and not card.get("face_down", False)
+        and not by_battle
+    ):
+        return True
+    if card.get("category") in {"monster", "fusion"}:
+        if not by_battle and is_equipped_with_nibelungs_ring(state, instance_id):
+            return True
+        if (
+            not by_battle
+            and not card.get("face_down", False)
+            and is_spellcaster_card(card)
+            and any(
+                monster
+                and monster.get("card_id") == "m-palladium-oracle-mana"
+                and not monster.get("face_down", False)
+                and not monster.get("monster_effects_negated", False)
+                for monster in state["players"][controller]["monster_zone"]
+            )
+        ):
+            return True
+        if state.get("effect_protection", {}).get(controller) == state["turn"]:
+            return True
+        if state.get("card_effect_protection", {}).get(instance_id) == state["turn"]:
+            return True
+        race = str(card.get("race") or card.get("monsterType") or "").lower()
+        if (
+            not card.get("face_down", False)
+            and ("dragon" in race or "rồng" in race)
+        ):
+            replacement = next(
+                (
+                    candidate
+                    for candidate in state["players"][controller]["graveyard"]
+                    if candidate.get("card_id") == "s-return-of-the-dragon-lords"
+                ),
+                None,
+            )
+            if replacement:
+                if consume_replacement:
+                    move_card(state, replacement["instance_id"], controller, "banished")
+                return True
+    return False
+
+
 def destroy_card(
     state: dict[str, Any],
     instance_id: str,
@@ -565,51 +736,14 @@ def destroy_card(
         raise DuelRuleError("Người chơi gây phá hủy không hợp lệ.")
     if destination_zone not in {"graveyard", "banished"}:
         raise DuelRuleError("Khu vực nhận lá bài bị phá hủy không hợp lệ.")
-    controller, _zone, _index, card = found
-    if (
-        card.get("card_id") == "s-the-seal-of-orichalcos"
-        and not card.get("face_down", False)
-        and not by_battle
+    if is_protected_from_harmful_effect(
+        state,
+        instance_id,
+        by_player=by_player,
+        by_battle=by_battle,
+        consume_replacement=True,
     ):
         return None
-    if card.get("category") in {"monster", "fusion"}:
-        if (
-            not by_battle
-            and is_spellcaster_card(card)
-            and any(
-                monster
-                and monster.get("card_id") == "m-palladium-oracle-mana"
-                and not monster.get("face_down", False)
-                and not monster.get("monster_effects_negated", False)
-                for monster in state["players"][controller]["monster_zone"]
-            )
-        ):
-            return None
-        if (
-            by_player is not None
-            and by_player != controller
-            and state.get("effect_protection", {}).get(controller) == state["turn"]
-        ):
-            return None
-        if (
-            by_player is not None
-            and by_player != controller
-            and state.get("card_effect_protection", {}).get(instance_id) == state["turn"]
-        ):
-            return None
-        race = str(card.get("race") or card.get("monsterType") or "").lower()
-        if "dragon" in race or "rồng" in race:
-            replacement = next(
-                (
-                    candidate
-                    for candidate in state["players"][controller]["graveyard"]
-                    if candidate.get("card_id") == "s-return-of-the-dragon-lords"
-                ),
-                None,
-            )
-            if replacement:
-                move_card(state, replacement["instance_id"], controller, "banished")
-                return None
     union_protection = next(
         (
             candidate
@@ -721,25 +855,32 @@ def destroy_card(
                 "player": destroyed_card["owner"],
             }
         )
-    if destroyed_card and destination_zone == "graveyard" and destroyed_in_graveyard:
-        clone_token_ids = [
-            card["instance_id"]
-            for player in PLAYER_IDS
-            for card in state["players"][player]["monster_zone"]
-            if card
-            and card.get("is_token")
-            and card.get("token_source_instance_id") == instance_id
-        ]
-        for token_id in clone_token_ids:
-            token = find_card(state, token_id)
-            if token and token[1] == "monster_zone":
-                move_card(
-                    state,
-                    token_id,
-                    token[0],
-                    "graveyard",
-                    destroyed=True,
-                )
+    if (
+        destroyed_card
+        and destroyed_card.get("card_id") == "m-needle-worm"
+        and destination_zone == "graveyard"
+        and destroyed_in_graveyard
+    ):
+        state.setdefault("pending_card_triggers", []).append(
+            {
+                "card_id": "m-needle-worm",
+                "source_instance_id": instance_id,
+                "player": destroyed_card["owner"],
+            }
+        )
+    if (
+        destroyed_card
+        and destroyed_card.get("card_id") == "m-cyber-jar"
+        and destination_zone == "graveyard"
+        and destroyed_in_graveyard
+    ):
+        state.setdefault("pending_card_triggers", []).append(
+            {
+                "card_id": "m-cyber-jar",
+                "source_instance_id": instance_id,
+                "player": destroyed_card["owner"],
+            }
+        )
     return destroyed_card
 
 
@@ -784,6 +925,69 @@ def find_card(
     return None
 
 
+def active_nibelungs_ring_for_monster(
+    state: Mapping[str, Any], monster_instance_id: Any
+) -> tuple[str, int, dict[str, Any]] | None:
+    """Return (controller, slot_index, card) for an active Nibelung's Ring equipping this monster."""
+    if not isinstance(monster_instance_id, str) or not monster_instance_id:
+        return None
+    for side in PLAYER_IDS:
+        for idx, card in enumerate(state.get("players", {}).get(side, {}).get("spell_trap_zone", [])):
+            if (
+                isinstance(card, dict)
+                and card.get("card_id") == NIBELUNGS_RING_ID
+                and not card.get("face_down", False)
+                and card.get("target_instance_id") == monster_instance_id
+            ):
+                return side, idx, card
+    return None
+
+
+def is_equipped_with_nibelungs_ring(
+    state: Mapping[str, Any], monster_instance_id: Any
+) -> bool:
+    return active_nibelungs_ring_for_monster(state, monster_instance_id) is not None
+
+
+def has_active_nibelungs_ring_curse(
+    state: Mapping[str, Any], player: str
+) -> str | None:
+    """Return the instance_id of an active Nibelung's Ring equipping a monster controlled by player."""
+    if player not in PLAYER_IDS:
+        return None
+    for monster in state.get("players", {}).get(player, {}).get("monster_zone", []):
+        if not isinstance(monster, Mapping):
+            continue
+        ring = active_nibelungs_ring_for_monster(state, monster.get("instance_id"))
+        if ring is not None:
+            return ring[2]["instance_id"]
+    return None
+
+
+def can_direct_attack_through_nibelungs_ring(
+    state: Mapping[str, Any], attacker_player: str
+) -> bool:
+    """Allow direct attacks when every opposing monster is bound by attacker's Nibelung's Ring."""
+    if attacker_player not in PLAYER_IDS:
+        return False
+    opponent = opponent_of(attacker_player)
+    opposing_monsters = [
+        monster
+        for monster in state.get("players", {}).get(opponent, {}).get("monster_zone", [])
+        if monster is not None
+    ]
+    if not opposing_monsters:
+        return False
+    for monster in opposing_monsters:
+        ring = active_nibelungs_ring_for_monster(state, monster.get("instance_id"))
+        if not ring:
+            return False
+        activator = ring[2].get("nibelung_activator") or ring[2].get("owner")
+        if activator != attacker_player:
+            return False
+    return True
+
+
 def monster_effects_are_negated(
     state: Mapping[str, Any], instance_id: str
 ) -> bool:
@@ -826,6 +1030,12 @@ def _valid_duration(
         return {"type": kind, "source_instance_id": source_instance_id}
     if kind in {"card_destroyed", "target_leaves_field"}:
         return {"type": kind, "target_instance_id": target_instance_id}
+    if kind == "source_or_target_leaves_field":
+        return {
+            "type": kind,
+            "source_instance_id": source_instance_id,
+            "target_instance_id": target_instance_id,
+        }
     if kind == "permanent":
         return {"type": kind}
     raise DuelRuleError("Loại thời hạn hiệu ứng chưa được hỗ trợ.")
@@ -956,10 +1166,15 @@ def current_stats(state: Mapping[str, Any], instance_id: str) -> dict[str, int]:
             )
         )
         stats["atk"] += magician_count * 300
+    equipped_nibelung = (
+        found[1] == "monster_zone"
+        and is_equipped_with_nibelungs_ring(state, instance_id)
+    )
     # Phong Ấn Orichalcos: tăng 500 ATK cho tất cả quái thú của người điều khiển.
     if (
         found[1] == "monster_zone"
         and not card.get("face_down")
+        and not equipped_nibelung
     ):
         controller = card.get("controller", found[0])
         if any(
@@ -975,6 +1190,8 @@ def current_stats(state: Mapping[str, Any], instance_id: str) -> dict[str, int]:
             or modifier.get("negated")
         ):
             continue
+        if equipped_nibelung and modifier.get("source_card_id") != NIBELUNGS_RING_ID:
+            continue
         if modifier.get("source_card_id") in EQUIP_SPELL_IDS:
             source = find_card(state, modifier.get("source_instance_id"))
             if (
@@ -983,7 +1200,11 @@ def current_stats(state: Mapping[str, Any], instance_id: str) -> dict[str, int]:
             ):
                 continue
         duration = modifier["duration"]
-        if duration["type"] in {"continuous", "source_leaves_field"}:
+        if duration["type"] in {
+            "continuous",
+            "source_leaves_field",
+            "source_or_target_leaves_field",
+        }:
             source = find_card(state, duration["source_instance_id"])
             if (
                 not source
@@ -1054,6 +1275,15 @@ def expire_effects(
         ):
             return False
         if (
+            event == "card_left_field"
+            and kind == "source_or_target_leaves_field"
+            and (
+                duration["source_instance_id"] == instance_id
+                or duration["target_instance_id"] == instance_id
+            )
+        ):
+            return False
+        if (
             event == "card_destroyed"
             and kind == "card_destroyed"
             and duration["target_instance_id"] == instance_id
@@ -1103,6 +1333,7 @@ class EffectDefinition:
     phases: frozenset[str] = frozenset(PHASES)
     requires_target: bool = False
     can_chain: bool = False
+    auto_chain: bool = True
     move_source_on_activation: bool = False
     discard_source_after_resolution: bool = False
     destination_zone: str = "spell_trap_zone"
@@ -1152,8 +1383,14 @@ class EffectRegistry:
 class DuelEffectEngine:
     """Validate activations, manage response priority, and resolve chains."""
 
-    def __init__(self, registry: EffectRegistry) -> None:
+    def __init__(
+        self,
+        registry: EffectRegistry,
+        *,
+        on_spell_resolved: Callable[[dict[str, Any], Mapping[str, Any]], None] | None = None,
+    ) -> None:
         self.registry = registry
+        self.on_spell_resolved = on_spell_resolved
 
     def clone_dragon_copyable_effects(
         self, card_id: str
@@ -1278,6 +1515,7 @@ class DuelEffectEngine:
             or source[1] != "monster_zone"
             or source[3].get("face_down", False)
             or source[3].get("monster_effects_negated", False)
+            or is_equipped_with_nibelungs_ring(state, source_instance_id)
             or not isinstance(source[3].get("clone_dragon_original_values"), Mapping)
         ):
             return []
@@ -1293,6 +1531,7 @@ class DuelEffectEngine:
                 "hand",
                 "monster_zone",
                 "spell_trap_zone",
+                "field_zone",
                 "graveyard",
                 "banished",
             )
@@ -1476,7 +1715,10 @@ class DuelEffectEngine:
         )
         if (
             source[3].get("category") in {"monster", "fusion"}
-            and source[3].get("monster_effects_negated", False)
+            and (
+                source[3].get("monster_effects_negated", False)
+                or is_equipped_with_nibelungs_ring(state, source_instance_id)
+            )
         ):
             raise DuelRuleError("Hiệu ứng quái thú này đang bị vô hiệu hóa.")
         effect = self.registry.get(card_id, effect_id)
@@ -1549,7 +1791,17 @@ class DuelEffectEngine:
 
         next_state = deepcopy(dict(state))
         if effect.move_source_on_activation:
-            if source[1] == "hand":
+            if card_id == NIBELUNGS_RING_ID and source[1] in {"hand", "spell_trap_zone"}:
+                activated_source = move_card(
+                    next_state,
+                    source_instance_id,
+                    opponent_of(player),
+                    "spell_trap_zone",
+                )
+                activated_source["face_down"] = False
+                activated_source["activated_turn"] = next_state["turn"]
+                activated_source["nibelung_activator"] = player
+            elif source[1] == "hand":
                 target_zone = effect.destination_zone or "spell_trap_zone"
                 activated_source = move_card(
                     next_state,
@@ -1589,7 +1841,9 @@ class DuelEffectEngine:
                 raise DuelRuleError("Người chơi hiện không có quyền phản hồi Chain.")
             if not effect.can_chain:
                 raise DuelRuleError("Hiệu ứng này không thể phản hồi Chain.")
-            if effect.speed < max(link["speed"] for link in next_chain["links"]):
+            if next_chain["links"] and effect.speed < max(
+                link["speed"] for link in next_chain["links"]
+            ):
                 raise DuelRuleError("Tốc độ hiệu ứng không cho phép phản hồi Chain này.")
 
         if source[1] == "spell_trap_zone" and source[3].get("category") == "trap":
@@ -1710,11 +1964,11 @@ class DuelEffectEngine:
             player not in PLAYER_IDS
             or chain.get("status") != "open"
             or chain.get("priority_player") != player
-            or not links
+            or (not links and not state.get("pending_battle"))
         ):
             return []
 
-        minimum_speed = max(link["speed"] for link in links)
+        minimum_speed = max((link["speed"] for link in links), default=1)
         used_sources = {
             link["source_instance_id"]
             for link in links
@@ -1727,6 +1981,7 @@ class DuelEffectEngine:
                 "hand",
                 "monster_zone",
                 "spell_trap_zone",
+                "field_zone",
                 "graveyard",
                 "banished",
             )
@@ -1740,6 +1995,11 @@ class DuelEffectEngine:
         for zone in PLAYER_ZONES:
             for source in state["players"][player].get(zone, []):
                 if not source or source.get("instance_id") in used_sources:
+                    continue
+                if (
+                    source.get("category") in {"monster", "fusion"}
+                    and is_equipped_with_nibelungs_ring(state, source.get("instance_id"))
+                ):
                     continue
                 if zone == "hand" and source.get("category") == "spell":
                     continue
@@ -1764,6 +2024,10 @@ class DuelEffectEngine:
                     if (
                         not effect.can_chain
                         or effect.effect_type == "trigger"
+                        or (
+                            not links
+                            and card_id not in {"m-kuriboh", "m-electromagnetic-turtle"}
+                        )
                         or zone not in effect.source_zones
                         or state.get("phase") not in effect.phases
                         or effect.speed < minimum_speed
@@ -1899,6 +2163,20 @@ class DuelEffectEngine:
             )
             if effect.requires_target and not targets:
                 self._discard_activated_source(state, link, effect)
+                if link["card_id"] in {
+                    "t-spellbinding-circle",
+                    "t-shadow-spell",
+                    "t-nightmare-wheel",
+                    "t-call-of-the-haunted",
+                }:
+                    orphan_source = find_card(state, link["source_instance_id"])
+                    if orphan_source and orphan_source[1] == "spell_trap_zone":
+                        move_card(
+                            state,
+                            orphan_source[3]["instance_id"],
+                            orphan_source[3]["owner"],
+                            "graveyard",
+                        )
                 return
             context = self._context(
                 link["player"],
@@ -1908,9 +2186,68 @@ class DuelEffectEngine:
                 targets,
                 link["payload"],
             )
-            effect.resolve(state, context)
+            is_spell_resolution = bool(
+                str(link.get("card_id") or "").startswith("s-")
+                or (source and source[3].get("category") == "spell")
+            )
+            pre_resolved_spell_counter_ids: list[str] | None = None
+            if is_spell_resolution and not state.get("over"):
+                pre_resolved_spell_counter_ids = [
+                    field_card["instance_id"]
+                    for side in PLAYER_IDS
+                    for field_card in state["players"][side]["monster_zone"]
+                    if field_card
+                    and field_card.get("card_id") in SKILLED_MAGICIAN_TARGETS
+                    and not field_card.get("face_down", False)
+                    and not monster_effects_are_negated(state, field_card["instance_id"])
+                ]
+            negated_by_lacooda = try_negate_opponent_effect_with_lacooda(
+                state,
+                link["player"],
+                lambda target_state: effect.resolve(target_state, context),
+                target_instance_ids=targets,
+                source_card_id=link["card_id"],
+                source_instance_id=link["source_instance_id"],
+            )
+            if negated_by_lacooda:
+                self._discard_activated_source(state, link, effect)
+                if (
+                    link["card_id"]
+                    in {
+                        "t-spellbinding-circle",
+                        "t-shadow-spell",
+                        "t-nightmare-wheel",
+                        "t-call-of-the-haunted",
+                    }
+                    or link["card_id"] in EQUIP_SPELL_IDS
+                ):
+                    orphan_source = find_card(state, link["source_instance_id"])
+                    if orphan_source and orphan_source[1] == "spell_trap_zone":
+                        move_card(
+                            state,
+                            orphan_source[3]["instance_id"],
+                            orphan_source[3]["owner"],
+                            "graveyard",
+                        )
+                return
             if effect.discard_source_after_resolution:
                 self._discard_activated_source(state, link, effect)
+            if is_spell_resolution and not state.get("over"):
+                if state.get("pending_decision"):
+                    state["_pending_spell_counter_link"] = {
+                        "player": link["player"],
+                        "card_id": link["card_id"],
+                        "source_instance_id": link["source_instance_id"],
+                        "eligible_instance_ids": pre_resolved_spell_counter_ids,
+                    }
+                elif self.on_spell_resolved:
+                    self.on_spell_resolved(
+                        state,
+                        {
+                            **link,
+                            "eligible_instance_ids": pre_resolved_spell_counter_ids,
+                        },
+                    )
         finally:
             if is_clone_dragon_copy:
                 current_source = find_card(state, link["source_instance_id"])
@@ -1931,6 +2268,161 @@ class DuelEffectEngine:
         source = find_card(state, link["source_instance_id"])
         if source and source[1] == "spell_trap_zone":
             move_card(state, source[3]["instance_id"], source[3]["owner"], "graveyard")
+
+
+def find_eligible_lacooda_for_player(
+    state: Mapping[str, Any],
+    player: str,
+    *,
+    allow_face_down: bool = False,
+) -> tuple[int, dict[str, Any]] | None:
+    """Return (zone_index, card) for the first eligible, once-per-turn-unused 3-Hump Lacooda."""
+    if player not in PLAYER_IDS:
+        return None
+    effect_uses = state.get("effect_uses", {})
+    current_turn = state.get("turn")
+    for idx, card in enumerate(state["players"][player]["monster_zone"]):
+        if not card or card.get("card_id") != "m-3-hump-lacooda":
+            continue
+        if not allow_face_down and card.get("face_down", False):
+            continue
+        instance_id = card.get("instance_id")
+        if not instance_id or monster_effects_are_negated(state, instance_id):
+            continue
+        if f"{instance_id}:lacooda:{current_turn}" in effect_uses:
+            continue
+        return idx, card
+    return None
+
+
+def _field_effect_snapshot(state: Mapping[str, Any], player: str) -> dict[str, Any]:
+    player_state = state["players"][player]
+    zones: dict[str, Any] = {}
+    field_ids: set[str] = set()
+    for zone_name in FIELD_ZONES:
+        entries = []
+        for card in player_state.get(zone_name, ()):
+            if not card:
+                entries.append(None)
+                continue
+            instance_id = card.get("instance_id")
+            if instance_id:
+                field_ids.add(instance_id)
+            entries.append(deepcopy(card))
+        zones[zone_name] = entries
+    field_stat_modifiers = [
+        deepcopy(modifier)
+        for modifier in state.get("stat_modifiers", [])
+        if modifier.get("target_instance_id") in field_ids
+    ]
+    return {"zones": zones, "stat_modifiers": field_stat_modifiers}
+
+
+def trigger_lacooda_negation(
+    state: dict[str, Any],
+    defender_player: str,
+    lacooda_card: Mapping[str, Any],
+    lacooda_zone_index: int,
+    *,
+    negated_card_id: str | None = None,
+    negated_source_instance_id: str | None = None,
+    kind: str = "effect",
+) -> None:
+    """Consume Lacooda's once-per-turn negation, draw 3 cards, trigger Solemn Wishes, and emit event."""
+    lacooda_instance = lacooda_card["instance_id"]
+    state.setdefault("lacooda", {})[defender_player] = lacooda_instance
+    state.setdefault("effect_uses", {})[
+        f"{lacooda_instance}:lacooda:{state['turn']}"
+    ] = state["turn"]
+
+    seq = int(state.get("lacooda_event_seq") or 0) + 1
+    state["lacooda_event_seq"] = seq
+    events = state.setdefault("last_lacooda_events", [])
+    events.append(
+        {
+            "seq": seq,
+            "player": defender_player,
+            "source_instance_id": lacooda_instance,
+            "zone_index": lacooda_zone_index,
+            "kind": kind,
+            "negated_card_id": negated_card_id,
+            "negated_source_instance_id": negated_source_instance_id,
+        }
+    )
+    if len(events) > 8:
+        del events[:-8]
+
+    next_state, drawn = draw_cards(state, defender_player, 3)
+    state.clear()
+    state.update(next_state)
+    if drawn and not state.get("over"):
+        has_solemn_wishes = any(
+            card
+            and card.get("card_id") == "t-solemn-wishes"
+            and not card.get("face_down", False)
+            and not trap_effect_is_negated(state, defender_player)
+            for card in state["players"][defender_player]["spell_trap_zone"]
+        )
+        if has_solemn_wishes:
+            change_life_points(state, defender_player, 500)
+
+
+def try_negate_opponent_effect_with_lacooda(
+    state: dict[str, Any],
+    acting_player: str,
+    apply_fn: Callable[[dict[str, Any]], Any],
+    *,
+    target_instance_ids: tuple[str, ...] | list[str] = (),
+    source_card_id: str | None = None,
+    source_instance_id: str | None = None,
+) -> bool:
+    """Resolve an effect unless it targets or affects opponent's field while opponent controls an eligible Lacooda.
+
+    Returns True if negated by Lacooda, False if the effect resolved normally.
+    """
+    defender_player = opponent_of(acting_player)
+    lacooda = find_eligible_lacooda_for_player(state, defender_player)
+    if not lacooda or state.get("over"):
+        apply_fn(state)
+        return False
+
+    targets_defender_field = any(
+        (found := find_card(state, target_id)) is not None
+        and found[0] == defender_player
+        and found[1] in FIELD_ZONES
+        for target_id in target_instance_ids
+    )
+    if targets_defender_field:
+        lacooda_idx, lacooda_card = lacooda
+        trigger_lacooda_negation(
+            state,
+            defender_player,
+            lacooda_card,
+            lacooda_idx,
+            negated_card_id=source_card_id,
+            negated_source_instance_id=source_instance_id,
+        )
+        return True
+
+    before_snap = _field_effect_snapshot(state, defender_player)
+    probe_state = deepcopy(state)
+    apply_fn(probe_state)
+    after_snap = _field_effect_snapshot(probe_state, defender_player)
+    if after_snap == before_snap:
+        state.clear()
+        state.update(probe_state)
+        return False
+
+    lacooda_idx, lacooda_card = lacooda
+    trigger_lacooda_negation(
+        state,
+        defender_player,
+        lacooda_card,
+        lacooda_idx,
+        negated_card_id=source_card_id,
+        negated_source_instance_id=source_instance_id,
+    )
+    return True
 
 
 def negate_chain_link(state: dict[str, Any], link_index: int) -> None:

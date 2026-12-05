@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CardFace } from './CardFace.jsx';
+import GameTopBar from './GameTopBar.jsx';
 import { moveDeckEntry, sortMainDeckEntries } from './deckOrdering.js';
 
 const PAGE_SIZE = 10;
@@ -1192,30 +1193,15 @@ function DeckBuilder({
           }
         }}
       >
-        <header className="deck-builder__header">
-          <button className="deck-builder__back" type="button" onClick={onClose} aria-label="Quay lại sảnh">← <span>Quay lại</span></button>
-          <div className="deck-builder__heading">
-            <h1 id="deckBuilderTitle">{selectionMode ? 'CHỌN BỘ BÀI' : 'BỘ BÀI'}</h1>
-          </div>
-          <div className="deck-builder__wallet" aria-label="Số dư tài khoản">
-            {['gold', 'gem'].map((currency) => {
-              const isGold = currency === 'gold';
-              const amount = isGold ? wallet?.gold : wallet?.gems;
-              return (
-                <div className={`currency__item currency__item--${currency}`} key={currency}>
-                  <img className="currency__icon" src={`/assets/images/currency/${currency}.png`} alt="" aria-hidden="true" />
-                  <span>{Number(amount || 0).toLocaleString('vi-VN')}</span>
-                  <button
-                    className="currency__plus"
-                    type="button"
-                    data-gem-exchange-open
-                    aria-label={isGold ? 'Mở đổi gem sang vàng' : 'Mở cửa hàng gem'}
-                  >+</button>
-                </div>
-              );
-            })}
-          </div>
-        </header>
+        <GameTopBar
+          title={selectionMode ? 'Chọn Bộ Bài' : 'Bộ Bài'}
+          titleId="deckBuilderTitle"
+          onBack={onClose}
+          backClassName="deck-builder__back"
+          backAriaLabel="Quay lại sảnh"
+          wallet={wallet}
+          active={open}
+        />
 
         {error && <p className="deck-builder__message is-error" role="alert">{error}</p>}
         {notice && <p className="deck-builder__message" role="status">{notice}</p>}
@@ -1417,7 +1403,7 @@ function DeckBuilder({
                         : selectedDuelDeckError || 'Bộ bài đủ điều kiện đấu.'}
                     </p>
                   )}
-                  <div className="deck-builder__summary-actions">
+                  <div className={`deck-builder__summary-actions${selectionMode ? ' has-selection' : ''}`}>
                     <button type="button" onClick={() => setDeckManagerOpen(true)}>Quản lý bộ bài</button>
                     {selectionMode && (
                       <button

@@ -213,20 +213,29 @@
   grid-column: 1 / -1;
   grid-row: 2;
 }
-.card-detail__preview > .card-detail__card .card-detail__attribute {
+.card-detail__preview > .card-detail__card .card-detail__attribute,
+.card-detail__preview > .card-detail__card .card-detail__type-badge {
   position: static;
   grid-column: 2;
   grid-row: 1;
+  width: 11cqi;
+  height: 11cqi;
   align-self: center;
   justify-self: end;
+  margin: 0;
   transform: none;
 }
 .card-detail__preview > .card-detail__card .card-detail__card-type {
   position: relative;
+  z-index: 3;
   display: grid;
   place-items: center;
   text-align: center;
   font-weight: 800;
+}
+.card-detail__preview > .card-detail__card .card-detail__stats {
+  position: relative;
+  z-index: 3;
 }
 .card-detail__preview > .card-detail__card .card-detail__card-type-label {
   top: 50%;
@@ -246,53 +255,8 @@
 }
 .card-detail__preview .card-detail__attribute {
   flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  border: 2px solid #d5d9e4;
-  border-radius: 50%;
-  color: #fff;
-  background: radial-gradient(circle at 35% 28%, #c9d3e7, #58627b 68%, #252a3b);
-  box-shadow: 0 0 0 1px #1b1229, inset 0 0 3px rgba(255, 255, 255, 0.55), 0 0 5px rgba(235, 242, 255, 0.4);
-  font-family: "Yu Gothic", "Noto Sans JP", sans-serif;
-  font-weight: 900;
-}
-.card-detail__preview .card-detail__attribute--dark {
-  border-color: #d5a5ff;
-  background: radial-gradient(circle at 35% 28%, #e187ff, #812bb8 55%, #35104f);
-  box-shadow: 0 0 0 1px #1b1229, inset 0 0 4px rgba(255, 222, 255, 0.65), 0 0 6px rgba(192, 89, 255, 0.72);
-}
-.card-detail__preview .card-detail__attribute--light {
-  border-color: #fff2a3;
-  color: #fffdf0;
-  background: radial-gradient(circle at 35% 28%, #fff9cb, #f4d54c 52%, #a97915);
-  box-shadow: 0 0 0 1px #35270d, inset 0 0 4px rgba(255, 255, 226, 0.85), 0 0 6px rgba(255, 220, 77, 0.68);
-  text-shadow: 0 1px 2px #705014;
-}
-.card-detail__preview .card-detail__attribute--earth {
-  border-color: #a9a9b3;
-  background: radial-gradient(circle at 35% 28%, #55555d, #1d1d23 54%, #050506);
-  box-shadow: 0 0 0 1px #08080a, inset 0 0 4px rgba(255, 255, 255, 0.38), 0 0 6px rgba(210, 210, 225, 0.28);
-  text-shadow: 0 1px 2px #000;
-}
-.card-detail__preview .card-detail__attribute--water {
-  border-color: #a5eaff;
-  background: radial-gradient(circle at 35% 28%, #9ceaff, #258aca 54%, #123d7e);
-  box-shadow: 0 0 0 1px #0b1a32, inset 0 0 4px rgba(222, 250, 255, 0.68), 0 0 6px rgba(70, 190, 255, 0.68);
-}
-.card-detail__preview .card-detail__attribute--fire {
-  border-color: #ffc09d;
-  background: radial-gradient(circle at 35% 28%, #ffb15c, #e44826 53%, #781718);
-  box-shadow: 0 0 0 1px #32110c, inset 0 0 4px rgba(255, 232, 190, 0.64), 0 0 6px rgba(255, 75, 39, 0.7);
-}
-.card-detail__preview .card-detail__attribute--wind {
-  border-color: #b6f5a4;
-  background: radial-gradient(circle at 35% 28%, #d5ff9a, #61b642 53%, #1c6638);
-  box-shadow: 0 0 0 1px #102414, inset 0 0 4px rgba(240, 255, 209, 0.7), 0 0 6px rgba(114, 232, 102, 0.66);
-}
-.card-detail__preview .card-detail__attribute--divine {
-  border-color: #fff6a6;
-  background: radial-gradient(circle at 35% 28%, #fffce0, #f5ce38 48%, #b04a18 78%, #562111);
-  box-shadow: 0 0 0 1px #37200b, inset 0 0 4px rgba(255, 255, 229, 0.85), 0 0 7px rgba(255, 215, 73, 0.8);
+  display: block;
+  background: transparent;
 }
 .card-detail__stats {
   display: grid;
@@ -389,7 +353,7 @@
 }
 .card-detail__preview .card-detail__card-art {
   z-index: 2;
-  overflow: visible;
+  overflow: hidden;
 }
 .card-detail__preview .card-detail__card-art img {
   transform-origin: center 75%;

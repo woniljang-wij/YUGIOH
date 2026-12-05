@@ -515,12 +515,21 @@ const FRAME_WIDTH = 300;
     });
   }
 
-  function renderTypeOrnament(canvas) {
+  function measureCanvasLayoutSize(canvas) {
     const bounds = canvas.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
-    const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, bounds.width < 220 ? 2 : 1), 3);
-    const width = Math.max(1, Math.round(bounds.width * pixelRatio));
-    const height = Math.max(1, Math.round(bounds.height * pixelRatio));
+    // Use CSS layout dimensions when available so transient transform scales
+    // (such as draw-from-deck WAAPI animations) never cache low-res bitmaps.
+    const width = canvas.clientWidth || bounds.width;
+    const height = canvas.clientHeight || bounds.height;
+    return { width, height, bounds };
+  }
+
+  function renderTypeOrnament(canvas) {
+    const { width: cssWidth, height: cssHeight } = measureCanvasLayoutSize(canvas);
+    if (!cssWidth || !cssHeight) return;
+    const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, cssWidth < 220 ? 3 : 2), 4);
+    const width = Math.max(1, Math.round(cssWidth * pixelRatio));
+    const height = Math.max(1, Math.round(cssHeight * pixelRatio));
     const renderKey = 'ornament:' + canvas.dataset.cardTypePalette + ':' + width + 'x' + height;
     if (renderedCanvasSizes.get(canvas) === renderKey) return;
     if (canvas.width !== width) canvas.width = width;
@@ -528,8 +537,8 @@ const FRAME_WIDTH = 300;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Canvas 2D is not available for card type ornaments.');
     context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-    context.clearRect(0, 0, bounds.width, bounds.height);
-    drawGoldTypeOrnaments(context, bounds.width, bounds.height);
+    context.clearRect(0, 0, cssWidth, cssHeight);
+    drawGoldTypeOrnaments(context, cssWidth, cssHeight);
     renderedCanvasSizes.set(canvas, renderKey);
   }
 
@@ -599,11 +608,11 @@ const FRAME_WIDTH = 300;
   }
 
   function render(canvas, palette) {
-    const bounds = canvas.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-    const width = Math.round(bounds.width * pixelRatio);
-    const height = Math.round(bounds.height * pixelRatio);
+    const { width: cssWidth, height: cssHeight } = measureCanvasLayoutSize(canvas);
+    if (!cssWidth || !cssHeight) return;
+    const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, cssWidth < 180 ? 2.5 : 1.5), 3);
+    const width = Math.round(cssWidth * pixelRatio);
+    const height = Math.round(cssHeight * pixelRatio);
     const renderKey = 'frame:' + canvas.dataset.cardFramePalette + ':' + width + 'x' + height;
     if (renderedCanvasSizes.get(canvas) === renderKey) return;
     if (canvas.width !== width) canvas.width = width;
@@ -616,6 +625,653 @@ const FRAME_WIDTH = 300;
   }
 
 const renderedCanvasSizes = new WeakMap();
+
+const CARD_ORB_DEFS = {
+  WIND: {
+    label: '風',
+    highlight: '#82faa5',
+    bright: '#1aa84c',
+    mid: '#0b7a30',
+    deep: '#043c17',
+    shadow: '#011909',
+    rim: '#12260d',
+    textShadow: 'rgba(1, 32, 10, 0.9)'
+  },
+  FIRE: {
+    label: '炎',
+    highlight: '#ff7d66',
+    bright: '#eb1b0f',
+    mid: '#c90e08',
+    deep: '#6a0504',
+    shadow: '#270101',
+    rim: '#260705',
+    textShadow: 'rgba(65, 3, 2, 0.92)'
+  },
+  DARK: {
+    label: '闇',
+    highlight: '#ea62d2',
+    bright: '#a61c96',
+    mid: '#760e74',
+    deep: '#2f033d',
+    shadow: '#12011a',
+    rim: '#1f0524',
+    topTint: 'rgba(218, 42, 108, 0.34)',
+    textShadow: 'rgba(22, 2, 34, 0.92)'
+  },
+  EARTH: {
+    label: '地',
+    highlight: '#594c3d',
+    bright: '#231e18',
+    mid: '#120f0c',
+    deep: '#050505',
+    shadow: '#000000',
+    rim: '#24140a',
+    textShadow: 'rgba(0, 0, 0, 0.95)'
+  },
+  WATER: {
+    label: '水',
+    highlight: '#7ee1ff',
+    bright: '#1c96e8',
+    mid: '#0a6ec2',
+    deep: '#043370',
+    shadow: '#021536',
+    rim: '#071b30',
+    textShadow: 'rgba(3, 24, 62, 0.9)'
+  },
+  LIGHT: {
+    label: '光',
+    highlight: '#fff4c7',
+    bright: '#e3bb6d',
+    mid: '#bf8e42',
+    deep: '#664317',
+    shadow: '#281705',
+    rim: '#2a1b08',
+    textShadow: 'rgba(68, 40, 8, 0.92)'
+  },
+  DIVINE: {
+    label: '神',
+    highlight: '#ffeaa8',
+    bright: '#d49d4a',
+    mid: '#ab742c',
+    deep: '#53300b',
+    shadow: '#221103',
+    rim: '#261606',
+    textShadow: 'rgba(56, 28, 4, 0.92)'
+  },
+  SPELL: {
+    label: '魔',
+    highlight: '#9af4ff',
+    bright: '#14a6de',
+    mid: '#0673b0',
+    deep: '#032f57',
+    shadow: '#011224',
+    rim: '#041c2c',
+    spellSwirls: true,
+    textShadow: 'rgba(2, 26, 52, 0.92)'
+  },
+  TRAP: {
+    label: '罠',
+    highlight: '#ff668c',
+    bright: '#e01d52',
+    mid: '#a1124b',
+    deep: '#380959',
+    shadow: '#150328',
+    rim: '#210524',
+    trapGradient: true,
+    textShadow: 'rgba(36, 4, 38, 0.92)'
+  }
+};
+
+function drawAttributeOrb(context, size, def) {
+  context.clearRect(0, 0, size, size);
+  const cx = size / 2;
+  const cy = size / 2;
+  const radius = size * 0.465;
+
+  context.save();
+  context.beginPath();
+  context.arc(cx, cy, radius, 0, Math.PI * 2);
+  context.clip();
+
+  if (def.trapGradient) {
+    const trapBase = context.createLinearGradient(0, cy - radius, size * 0.25, cy + radius);
+    trapBase.addColorStop(0, def.bright);
+    trapBase.addColorStop(0.45, def.mid);
+    trapBase.addColorStop(0.78, def.deep);
+    trapBase.addColorStop(1, def.shadow);
+    context.fillStyle = trapBase;
+    context.fillRect(0, 0, size, size);
+
+    const trapGlow = context.createRadialGradient(
+      cx - radius * 0.28,
+      cy - radius * 0.28,
+      radius * 0.04,
+      cx - radius * 0.14,
+      cy - radius * 0.14,
+      radius * 0.95
+    );
+    trapGlow.addColorStop(0, def.highlight);
+    trapGlow.addColorStop(0.35, 'rgba(232, 34, 88, 0.72)');
+    trapGlow.addColorStop(0.72, 'rgba(130, 14, 78, 0.15)');
+    trapGlow.addColorStop(1, 'rgba(21, 3, 40, 0)');
+    context.fillStyle = trapGlow;
+    context.fillRect(0, 0, size, size);
+  } else {
+    const body = context.createRadialGradient(
+      cx - radius * 0.28,
+      cy - radius * 0.3,
+      radius * 0.04,
+      cx + radius * 0.08,
+      cy + radius * 0.08,
+      radius * 1.15
+    );
+    body.addColorStop(0, def.highlight);
+    body.addColorStop(0.28, def.bright);
+    body.addColorStop(0.6, def.mid);
+    body.addColorStop(0.86, def.deep);
+    body.addColorStop(1, def.shadow);
+    context.fillStyle = body;
+    context.fillRect(0, 0, size, size);
+  }
+
+  if (def.topTint) {
+    const tint = context.createRadialGradient(
+      cx + radius * 0.34,
+      cy - radius * 0.42,
+      radius * 0.04,
+      cx + radius * 0.25,
+      cy - radius * 0.3,
+      radius * 0.72
+    );
+    tint.addColorStop(0, def.topTint);
+    tint.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    context.fillStyle = tint;
+    context.fillRect(0, 0, size, size);
+  }
+
+  if (def.spellSwirls) {
+    context.strokeStyle = 'rgba(1, 14, 30, 0.56)';
+    context.lineCap = 'round';
+    for (let idx = 0; idx < 4; idx += 1) {
+      context.beginPath();
+      context.lineWidth = Math.max(0.8, radius * (0.16 - idx * 0.02));
+      const startAngle = -0.15 + idx * 0.28;
+      const endAngle = 1.15 + idx * 0.22;
+      context.arc(
+        cx + radius * (0.36 - idx * 0.05),
+        cy + radius * (0.14 + idx * 0.14),
+        radius * (0.72 - idx * 0.08),
+        startAngle,
+        endAngle
+      );
+      context.stroke();
+    }
+  }
+
+  // Lower-right spherical shadow depth
+  const lowerShadow = context.createRadialGradient(
+    cx - radius * 0.12,
+    cy - radius * 0.12,
+    radius * 0.52,
+    cx,
+    cy,
+    radius * 1.02
+  );
+  lowerShadow.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  lowerShadow.addColorStop(0.82, 'rgba(0, 0, 0, 0.22)');
+  lowerShadow.addColorStop(1, 'rgba(0, 0, 0, 0.62)');
+  context.fillStyle = lowerShadow;
+  context.fillRect(0, 0, size, size);
+
+  // Subtle upper-left specular glass reflection
+  context.save();
+  context.translate(cx - radius * 0.34, cy - radius * 0.36);
+  context.rotate(-0.62);
+  const spec = context.createRadialGradient(0, 0, 0, 0, 0, radius * 0.42);
+  spec.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
+  spec.addColorStop(0.55, 'rgba(255, 255, 255, 0.16)');
+  spec.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  context.fillStyle = spec;
+  context.scale(1.15, 0.58);
+  context.beginPath();
+  context.arc(0, 0, radius * 0.4, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+
+  // Crisp centered Kanji character
+  const fontSize = size * 0.66;
+  context.font = `900 ${fontSize}px "Yu Gothic", "Noto Sans JP", "Meiryo", sans-serif`;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.lineJoin = 'round';
+  context.lineWidth = Math.max(0.7, size * 0.055);
+  context.strokeStyle = def.textShadow;
+  context.shadowColor = def.textShadow;
+  context.shadowBlur = Math.max(1, size * 0.08);
+  context.shadowOffsetY = Math.max(0.4, size * 0.03);
+  context.strokeText(def.label, cx, cy + size * 0.035);
+  context.shadowBlur = 0;
+  context.shadowOffsetY = 0;
+  context.fillStyle = '#ffffff';
+  context.fillText(def.label, cx, cy + size * 0.035);
+
+  context.restore();
+
+  // Crisp dark outer ring matching physical Yu-Gi-Oh! attribute orbs
+  context.beginPath();
+  context.arc(cx, cy, radius, 0, Math.PI * 2);
+  context.lineWidth = Math.max(0.9, size * 0.055);
+  context.strokeStyle = def.rim;
+  context.stroke();
+
+  context.beginPath();
+  context.arc(cx, cy, Math.max(1, radius - size * 0.03), 0, Math.PI * 2);
+  context.lineWidth = Math.max(0.4, size * 0.02);
+  context.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  context.stroke();
+}
+
+function measureOrbLayoutSize(canvas) {
+  const bounds = canvas.getBoundingClientRect();
+  const width = canvas.clientWidth || bounds.width;
+  const height = canvas.clientHeight || bounds.height;
+  return Math.min(width, height) || width || height;
+}
+
+function renderOrb(canvas) {
+  const key = String(canvas.dataset.cardOrb || '').toUpperCase();
+  const def = CARD_ORB_DEFS[key];
+  if (!def) return;
+  const cssSize = measureOrbLayoutSize(canvas);
+  if (!cssSize) return;
+  const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, cssSize < 40 ? 4 : 3), 4);
+  const pixelSize = Math.max(16, Math.round(cssSize * pixelRatio));
+  const renderKey = `orb:${key}:${pixelSize}`;
+  if (renderedCanvasSizes.get(canvas) === renderKey) return;
+  if (canvas.width !== pixelSize) canvas.width = pixelSize;
+  if (canvas.height !== pixelSize) canvas.height = pixelSize;
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  drawAttributeOrb(context, cssSize, def);
+  renderedCanvasSizes.set(canvas, renderKey);
+}
+
+export function drawCardAttributeOrb(canvas, orbKey) {
+  const normalized = String(orbKey || '').toUpperCase();
+  if (!CARD_ORB_DEFS[normalized]) {
+    throw new Error('Unsupported card attribute orb: ' + orbKey);
+  }
+  canvas.dataset.cardOrb = normalized;
+  renderOrb(canvas);
+}
+
+const VALID_SUBTYPE_ICONS = new Set([
+  'equip',
+  'field',
+  'quickplay',
+  'ritual',
+  'continuous',
+  'counter'
+]);
+
+let cachedDarkStoneCanvas = null;
+let cachedSilverMarbleCanvas = null;
+
+function createTextureTile(baseColor, palette) {
+  if (typeof document === 'undefined') return null;
+  const tile = document.createElement('canvas');
+  tile.width = 48;
+  tile.height = 48;
+  const ctx = tile.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = baseColor;
+  ctx.fillRect(0, 0, 48, 48);
+  let seed = 1337;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let idx = 0; idx < 110; idx += 1) {
+    const x = nextRand() * 48;
+    const y = nextRand() * 48;
+    const rx = 1.6 + nextRand() * 5.2;
+    const ry = 1.2 + nextRand() * 4.4;
+    const rot = nextRand() * Math.PI;
+    const color = palette[idx % palette.length];
+    for (const ox of [-48, 0, 48]) {
+      for (const oy of [-48, 0, 48]) {
+        ctx.save();
+        ctx.translate(x + ox, y + oy);
+        ctx.rotate(rot);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+  return tile;
+}
+
+function getDarkStoneFill(context, size) {
+  if (typeof context.createPattern === 'function' && typeof document !== 'undefined') {
+    if (!cachedDarkStoneCanvas) {
+      cachedDarkStoneCanvas = createTextureTile('#070504', [
+        'rgba(142, 78, 36, 0.56)',
+        'rgba(96, 50, 22, 0.62)',
+        'rgba(178, 108, 54, 0.42)',
+        'rgba(5, 4, 3, 0.82)',
+        'rgba(116, 62, 28, 0.52)'
+      ]);
+    }
+    if (cachedDarkStoneCanvas) {
+      const pattern = context.createPattern(cachedDarkStoneCanvas, 'repeat');
+      if (pattern) {
+        if (typeof pattern.setTransform === 'function' && typeof DOMMatrix !== 'undefined') {
+          const scale = Math.max(0.28, size / 46);
+          pattern.setTransform(new DOMMatrix().scale(scale, scale));
+        }
+        return pattern;
+      }
+    }
+  }
+  return '#160d08';
+}
+
+function getSilverMarbleFill(context, size) {
+  if (typeof context.createPattern === 'function' && typeof document !== 'undefined') {
+    if (!cachedSilverMarbleCanvas) {
+      cachedSilverMarbleCanvas = createTextureTile('#e5e8ec', [
+        'rgba(255, 255, 255, 0.72)',
+        'rgba(176, 182, 192, 0.52)',
+        'rgba(146, 152, 162, 0.44)',
+        'rgba(196, 188, 178, 0.46)',
+        'rgba(246, 248, 250, 0.68)'
+      ]);
+    }
+    if (cachedSilverMarbleCanvas) {
+      const pattern = context.createPattern(cachedSilverMarbleCanvas, 'repeat');
+      if (pattern) {
+        if (typeof pattern.setTransform === 'function' && typeof DOMMatrix !== 'undefined') {
+          const scale = Math.max(0.28, size / 46);
+          pattern.setTransform(new DOMMatrix().scale(scale, scale));
+        }
+        return pattern;
+      }
+    }
+  }
+  const grad = context.createLinearGradient(0, 0, size, size);
+  grad.addColorStop(0, '#f4f6f8');
+  grad.addColorStop(0.5, '#dde1e6');
+  grad.addColorStop(1, '#c0c6cf');
+  return grad;
+}
+
+function drawBeveledSilverShape(context, size, drawPath, fillStyle, fillRule = 'nonzero') {
+  const outerShadowWidth = Math.max(0.8, size * 0.042);
+  context.save();
+  context.lineJoin = 'round';
+  context.lineCap = 'round';
+
+  // Stroke dark border FIRST so fill sits crisply on top without eating shape thickness
+  drawPath();
+  context.lineWidth = outerShadowWidth;
+  context.strokeStyle = '#070605';
+  context.stroke();
+
+  drawPath();
+  context.fillStyle = fillStyle;
+  context.fill(fillRule);
+  context.restore();
+}
+
+function drawSubtypeBadge(context, size, subtype) {
+  context.clearRect(0, 0, size, size);
+  const cx = size / 2;
+  const cy = size / 2;
+  const outerR = size * 0.485;
+  const silverOuterR = size * 0.448;
+  const silverInnerR = size * 0.365;
+  const darkFill = getDarkStoneFill(context, size);
+  const silverFill = getSilverMarbleFill(context, size);
+  const cutoutStroke = Math.max(0.55, size * 0.025);
+
+  // Dark obsidian rim backing
+  context.beginPath();
+  context.arc(cx, cy, outerR, 0, Math.PI * 2);
+  context.fillStyle = '#070605';
+  context.fill();
+
+  // Clip inside silverOuterR for seamless ring + connected emblems
+  context.save();
+  context.beginPath();
+  context.arc(cx, cy, silverOuterR, 0, Math.PI * 2);
+  context.clip();
+
+  if (subtype === 'equip') {
+    context.fillStyle = silverFill;
+    context.fillRect(0, 0, size, size);
+
+    const arm = size * 0.092;
+    const cutoutR = silverInnerR;
+    for (let idx = 0; idx < 4; idx += 1) {
+      const sx = idx === 0 || idx === 3 ? 1 : -1;
+      const sy = idx === 0 || idx === 1 ? 1 : -1;
+      const ix = cx + sx * arm;
+      const iy = cy + sy * arm;
+      const dx = Math.sqrt(Math.max(0, cutoutR * cutoutR - arm * arm));
+      const ang1 = Math.atan2(sy * arm, sx * dx);
+      const ang2 = Math.atan2(sy * dx, sx * arm);
+      const anticlockwise = (sx * sy) < 0;
+
+      context.beginPath();
+      context.moveTo(ix, iy);
+      context.lineTo(cx + sx * dx, iy);
+      context.arc(cx, cy, cutoutR, ang1, ang2, anticlockwise);
+      context.lineTo(ix, cy + sy * dx);
+      context.closePath();
+      context.fillStyle = darkFill;
+      context.fill();
+      context.lineWidth = cutoutStroke;
+      context.strokeStyle = '#070605';
+      context.stroke();
+    }
+  } else if (subtype === 'quickplay') {
+    context.fillStyle = silverFill;
+    context.fillRect(0, 0, size, size);
+
+    const r = silverInnerR;
+    const drawLeftCutout = () => {
+      context.beginPath();
+      context.moveTo(cx - r * 0.14, cy - r * 0.99);
+      context.lineTo(cx - r * 0.56, cy + r * 0.06);
+      context.lineTo(cx - r * 0.04, cy + r * 0.2);
+      context.lineTo(cx - r * 0.42, cy + r * 0.91);
+      context.arc(cx, cy, r, Math.PI * 0.64, Math.PI * 1.45, false);
+      context.closePath();
+    };
+    const drawRightCutout = () => {
+      context.beginPath();
+      context.moveTo(cx + r * 0.4, cy - r * 0.91);
+      context.lineTo(cx - r * 0.04, cy - r * 0.22);
+      context.lineTo(cx + r * 0.54, cy - r * 0.04);
+      context.lineTo(cx + r * 0.12, cy + r * 0.99);
+      context.arc(cx, cy, r, Math.PI * 0.46, -Math.PI * 0.37, true);
+      context.closePath();
+    };
+    [drawLeftCutout, drawRightCutout].forEach((drawCutout) => {
+      drawCutout();
+      context.fillStyle = darkFill;
+      context.fill();
+      context.lineWidth = cutoutStroke;
+      context.strokeStyle = '#070605';
+      context.stroke();
+    });
+  } else {
+    // Silver ring + dark stone interior for Field, Ritual, Continuous, Counter
+    context.fillStyle = silverFill;
+    context.fillRect(0, 0, size, size);
+
+    context.beginPath();
+    context.arc(cx, cy, silverInnerR, 0, Math.PI * 2);
+    context.fillStyle = darkFill;
+    context.fill();
+    context.lineWidth = cutoutStroke;
+    context.strokeStyle = '#070605';
+    context.stroke();
+
+    if (subtype === 'field') {
+      const tip = size * 0.405;
+      const shoulder = size * 0.138;
+      const bar = Math.max(0.85, size * 0.036);
+      const drawCompassOutline = () => {
+        context.beginPath();
+        context.moveTo(cx, cy - tip);
+        context.lineTo(cx + shoulder, cy - shoulder);
+        context.lineTo(cx + tip, cy);
+        context.lineTo(cx + shoulder, cy + shoulder);
+        context.lineTo(cx, cy + tip);
+        context.lineTo(cx - shoulder, cy + shoulder);
+        context.lineTo(cx - tip, cy);
+        context.lineTo(cx - shoulder, cy - shoulder);
+        context.closePath();
+      };
+      drawCompassOutline();
+      context.fillStyle = silverFill;
+      context.fill();
+      context.lineWidth = cutoutStroke;
+      context.strokeStyle = '#070605';
+      context.stroke();
+
+      const innerTip = tip * 0.72;
+      const innerShoulder = shoulder * 0.76;
+      const darkTriangles = [
+        [[bar, -innerShoulder], [bar, -innerTip], [innerShoulder, -innerShoulder]],
+        [[innerShoulder, -bar], [innerTip, -bar], [innerShoulder, -innerShoulder]],
+        [[innerShoulder, bar], [innerTip, bar], [innerShoulder, innerShoulder]],
+        [[bar, innerShoulder], [bar, innerTip], [innerShoulder, innerShoulder]],
+        [[-bar, innerShoulder], [-bar, innerTip], [-innerShoulder, innerShoulder]],
+        [[-innerShoulder, bar], [-innerTip, bar], [-innerShoulder, innerShoulder]],
+        [[-innerShoulder, -bar], [-innerTip, -bar], [-innerShoulder, -innerShoulder]],
+        [[-bar, -innerShoulder], [-bar, -innerTip], [-innerShoulder, -innerShoulder]]
+      ];
+      darkTriangles.forEach(([p1, p2, p3]) => {
+        context.beginPath();
+        context.moveTo(cx + p1[0], cy + p1[1]);
+        context.lineTo(cx + p2[0], cy + p2[1]);
+        context.lineTo(cx + p3[0], cy + p3[1]);
+        context.closePath();
+        context.fillStyle = darkFill;
+        context.fill();
+        context.lineWidth = Math.max(0.4, size * 0.018);
+        context.strokeStyle = '#070605';
+        context.stroke();
+      });
+    } else if (subtype === 'continuous') {
+      // Bold solid two-loop infinity ribbon using thick stroke-first dark border then thick silver fill
+      const loopX = size * 0.142;
+      const rx = size * 0.146;
+      const ry = size * 0.122;
+      const traceInfinityLoops = () => {
+        context.beginPath();
+        context.ellipse(cx - loopX, cy, rx, ry, -0.18, 0, Math.PI * 2);
+        context.moveTo(cx + loopX + Math.cos(0.18) * rx, cy + Math.sin(0.18) * rx);
+        context.ellipse(cx + loopX, cy, rx, ry, 0.18, 0, Math.PI * 2);
+      };
+
+      context.lineJoin = 'round';
+      context.lineCap = 'round';
+      traceInfinityLoops();
+      context.lineWidth = size * 0.126;
+      context.strokeStyle = '#070605';
+      context.stroke();
+
+      traceInfinityLoops();
+      context.lineWidth = size * 0.092;
+      context.strokeStyle = silverFill;
+      context.stroke();
+    } else if (subtype === 'ritual') {
+      const r = silverInnerR * 0.9;
+      const drawBowl = () => {
+        context.beginPath();
+        context.moveTo(cx - r * 0.8, cy + r * 0.42);
+        context.quadraticCurveTo(cx, cy + r * 0.66, cx + r * 0.8, cy + r * 0.42);
+        context.quadraticCurveTo(cx + r * 0.56, cy + r * 0.86, cx, cy + r * 0.88);
+        context.quadraticCurveTo(cx - r * 0.56, cy + r * 0.86, cx - r * 0.8, cy + r * 0.42);
+        context.closePath();
+      };
+      const drawFlame = () => {
+        context.beginPath();
+        context.moveTo(cx, cy + r * 0.48);
+        context.bezierCurveTo(cx - r * 0.66, cy + r * 0.42, cx - r * 0.74, cy + r * 0.02, cx - r * 0.52, cy - r * 0.28);
+        context.bezierCurveTo(cx - r * 0.36, cy - r * 0.02, cx - r * 0.28, cy + r * 0.02, cx - r * 0.26, cy - r * 0.2);
+        context.bezierCurveTo(cx - r * 0.28, cy - r * 0.62, cx - r * 0.02, cy - r * 0.86, cx + r * 0.04, cy - r * 0.98);
+        context.bezierCurveTo(cx + r * 0.28, cy - r * 0.66, cx + r * 0.26, cy - r * 0.32, cx + r * 0.22, cy - r * 0.08);
+        context.bezierCurveTo(cx + r * 0.34, cy - r * 0.16, cx + r * 0.42, cy - r * 0.34, cx + r * 0.48, cy - r * 0.48);
+        context.bezierCurveTo(cx + r * 0.72, cy - r * 0.08, cx + r * 0.62, cy + r * 0.42, cx, cy + r * 0.48);
+        context.closePath();
+      };
+      drawBeveledSilverShape(context, size, drawBowl, silverFill);
+      drawBeveledSilverShape(context, size, drawFlame, silverFill);
+    } else {
+      const r = silverInnerR * 0.92;
+      const drawCounter = () => {
+        context.beginPath();
+        context.moveTo(cx + r * 0.84, cy + r * 0.52);
+        context.bezierCurveTo(cx + r * 0.78, cy - r * 0.48, cx + r * 0.16, cy - r * 0.78, cx - r * 0.3, cy - r * 0.4);
+        context.lineTo(cx - r * 0.48, cy - r * 0.72);
+        context.lineTo(cx - r * 0.92, cy + r * 0.18);
+        context.lineTo(cx - r * 0.04, cy + r * 0.58);
+        context.lineTo(cx - r * 0.18, cy + r * 0.22);
+        context.bezierCurveTo(cx + r * 0.24, cy + r * 0.06, cx + r * 0.5, cy + r * 0.26, cx + r * 0.54, cy + r * 0.58);
+        context.closePath();
+      };
+      drawBeveledSilverShape(context, size, drawCounter, silverFill);
+    }
+  }
+  context.restore();
+
+  context.beginPath();
+  context.arc(cx, cy, silverOuterR, 0, Math.PI * 2);
+  context.lineWidth = Math.max(0.55, size * 0.025);
+  context.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  context.stroke();
+
+  context.beginPath();
+  context.arc(cx, cy, outerR, 0, Math.PI * 2);
+  context.lineWidth = Math.max(0.85, size * 0.048);
+  context.strokeStyle = '#070605';
+  context.stroke();
+}
+
+function renderSubtypeIcon(canvas) {
+  const subtype = String(canvas.dataset.cardSubtypeIcon || '').toLowerCase();
+  if (!VALID_SUBTYPE_ICONS.has(subtype)) return;
+  const cssSize = measureOrbLayoutSize(canvas);
+  if (!cssSize) return;
+  const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, cssSize < 40 ? 4 : 3), 4);
+  const pixelSize = Math.max(16, Math.round(cssSize * pixelRatio));
+  const renderKey = `subtype:${subtype}:${pixelSize}`;
+  if (renderedCanvasSizes.get(canvas) === renderKey) return;
+  if (canvas.width !== pixelSize) canvas.width = pixelSize;
+  if (canvas.height !== pixelSize) canvas.height = pixelSize;
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  drawSubtypeBadge(context, cssSize, subtype);
+  renderedCanvasSizes.set(canvas, renderKey);
+}
+
+export function drawCardSubtypeIcon(canvas, subtype) {
+  const normalized = String(subtype || '').toLowerCase();
+  if (!VALID_SUBTYPE_ICONS.has(normalized)) {
+    throw new Error('Unsupported card subtype icon: ' + subtype);
+  }
+  canvas.dataset.cardSubtypeIcon = normalized;
+  renderSubtypeIcon(canvas);
+}
 
 export function drawCardFrame(canvas, category, monsterType) {
   const paletteName = category === 'fusion'
@@ -649,5 +1305,11 @@ export function redrawCardFaceCanvases(root) {
     if (canvas.dataset.cardTypePalette === 'spell' || canvas.dataset.cardTypePalette === 'trap') {
       renderTypeOrnament(canvas);
     }
+  });
+  root.querySelectorAll('[data-card-orb]').forEach((canvas) => {
+    renderOrb(canvas);
+  });
+  root.querySelectorAll('[data-card-subtype-icon]').forEach((canvas) => {
+    renderSubtypeIcon(canvas);
   });
 }

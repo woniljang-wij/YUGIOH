@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ArenaModeCanvas from '../components/ArenaModeCanvas.jsx';
+import { ArenaMatchmakingModal } from '../components/ArenaMatchmakingModal.jsx';
+import { BattleReportModal, RoomCodeModal } from '../components/ArenaModals.jsx';
+import {
+  ArenaRoomPanelCanvas,
+  ArenaRoomStageCanvas
+} from '../components/ArenaRoomCanvas.jsx';
 import { CardFace } from '../components/CardFace.jsx';
 import AttendanceConfirmDialog from '../components/AttendanceConfirmDialog.jsx';
 import AttendanceModal from '../components/AttendanceModal.jsx';
@@ -10,11 +16,16 @@ import CardDismantleDialog from '../components/CardDismantleDialog.jsx';
 import DeckBuilder from '../components/DeckBuilder.jsx';
 import CurrencyBar from '../components/CurrencyBar.jsx';
 import FragmentFusion from '../components/FragmentFusion.jsx';
+import GameTopBar from '../components/GameTopBar.jsx';
 import ItemShop from '../components/ItemShop.jsx';
 import LibraryBackdrop from '../components/LibraryBackdrop.jsx';
 import MagicBoxCanvas from '../components/MagicBoxCanvas.jsx';
 import MissionModal from '../components/MissionModal.jsx';
+import ProfileCard from '../components/ProfileCard.jsx';
+import ProfileModalCanvas from '../components/ProfileModalCanvas.jsx';
+import RenameModalCanvas from '../components/RenameModalCanvas.jsx';
 import { redrawCardFaceCanvases } from '../renderers/cardFrameRenderer.js';
+import { createRealtimeSocket } from '../realtimeSocket.js';
 import { useOnlinePresence } from '../useOnlinePresence.js';
 
 const characters = {
@@ -49,8 +60,6 @@ const normalizeCardSearch = (value) => String(value || '')
   .normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '')
   .toLocaleLowerCase('vi');
-const GOLD_PER_PACK = 500;
-const GEMS_PER_PACK = 700;
 const getShopPageSize = () => (
   window.matchMedia('(max-width: 940px) and (max-height: 500px)').matches
     ? 4
@@ -254,7 +263,30 @@ function LobbyPage() {
   const [deckOpen, setDeckOpen] = useState(false);
   const [deckSnapshot, setDeckSnapshot] = useState(null);
   const [deckSelectionMode, setDeckSelectionMode] = useState(false);
-  const [arenaView, setArenaView] = useState('closed');
+  const [arenaView, setArenaView] = useState(() => {
+    const arenaParam = new URLSearchParams(window.location.search).get('arena');
+    return arenaParam === 'pvp' || arenaParam === 'pve' || arenaParam === 'room' ? arenaParam : 'closed';
+  });
+  const [arenaRoomEntered, setArenaRoomEntered] = useState(false);
+
+  useEffect(() => {
+    const currentUrl = new URL(window.location.href);
+    if (currentUrl.searchParams.has('arena')) {
+      currentUrl.searchParams.delete('arena');
+      const nextSearch = currentUrl.searchParams.toString();
+      window.history.replaceState({}, '', `${currentUrl.pathname}${nextSearch ? `?${nextSearch}` : ''}${currentUrl.hash}`);
+    }
+  }, []);
+  const [arenaRoomCode, setArenaRoomCode] = useState('103002');
+  const [arenaRoom, setArenaRoom] = useState(null);
+  const [arenaRoomBusy, setArenaRoomBusy] = useState(false);
+  const [roomCodeModalOpen, setRoomCodeModalOpen] = useState(false);
+  const [matchmakingStatus, setMatchmakingStatus] = useState('idle');
+  const [matchmakingElapsed, setMatchmakingElapsed] = useState(0);
+  const [matchmakingCanceling, setMatchmakingCanceling] = useState(false);
+  const roomNavigatingRef = useRef(false);
+  const matchmakingNavigatingRef = useRef(false);
+  const [battleReportOpen, setBattleReportOpen] = useState(false);
   const [selectingDuelDeck, setSelectingDuelDeck] = useState(false);
   const [startingDuel, setStartingDuel] = useState(false);
   const [toast, setToast] = useState('');
@@ -288,6 +320,7 @@ function LobbyPage() {
   const [revealIndex, setRevealIndex] = useState(0);
   const [reveal3DReady, setReveal3DReady] = useState(false);
   const [quickConfirm, setQuickConfirm] = useState(false);
+  const [exchangeOpen, setExchangeOpen] = useState(false);
   const [exchangeMessage, setExchangeMessage] = useState('');
   const [exchangeState, setExchangeState] = useState('');
   const [exchanging, setExchanging] = useState(false);
@@ -297,12 +330,14 @@ function LobbyPage() {
   const lobbyVideoRef = useRef(null);
   const toastTimer = useRef(0);
   const previousFocus = useRef(null);
-  const exchangeReturnPanel = useRef('');
+  const exchangeOpenerRef = useRef(null);
   const detailReturnPanel = useRef('');
   const revealCardFace = useRef(null);
   const revealTimers = useRef({});
   const stateRef = useRef(null);
   const renameRequest = useRef(null);
+  const profilePanelRef = useRef(null);
+  const renamePanelRef = useRef(null);
 
   useOnlinePresence(setOnlinePresence);
 
@@ -660,7 +695,7 @@ function LobbyPage() {
         const draw = () => {
           animationFrame = 0;
           if (disposed) return;
-          const bounds = group.getBoundingClientRect();
+          const bounds = canvas.getBoundingClientRect();
           if (!bounds.width || !bounds.height) return;
           renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
           renderer.setSize(bounds.width, bounds.height, false);
@@ -680,6 +715,7 @@ function LobbyPage() {
         };
         observer = new ResizeObserver(schedule);
         observer.observe(group);
+        observer.observe(canvas);
         buttons.forEach((button) => observer.observe(button));
         window.addEventListener('resize', schedule);
         draw();
@@ -702,6 +738,11 @@ function LobbyPage() {
   }, []);
 
   useEffect(() => {
+    if (!exchangeOpen) return;
+    window.requestAnimationFrame(() => document.querySelector('.gem-exchange__close')?.focus());
+  }, [exchangeOpen]);
+
+  useEffect(() => {
     if (!panel) return;
     const focusTarget = panel === 'profile'
       ? document.getElementById('profileNicknameButton')
@@ -711,17 +752,22 @@ function LobbyPage() {
         ? document.querySelector('[data-library-tab].is-selected')
         : panel === 'characters'
           ? document.querySelector('[data-js="characters-back"]')
-          : panel === 'exchange'
-            ? document.querySelector('.gem-exchange__close')
-            : panel === 'shop'
-              ? document.querySelector('[data-js="shop-back"]')
-              : document.querySelector('[data-reveal-pack]');
+          : panel === 'shop'
+            ? document.querySelector('[data-js="shop-back"]')
+            : document.querySelector('[data-reveal-pack]');
     window.requestAnimationFrame(() => focusTarget?.focus());
   }, [panel]);
 
   const closePanel = () => {
     const opener = previousFocus.current;
-    setPanel((current) => current === 'exchange' ? exchangeReturnPanel.current : '');
+    setPanel('');
+    if (opener && document.contains(opener)) opener.focus();
+  };
+
+  const closeExchange = () => {
+    setExchangeOpen(false);
+    const opener = exchangeOpenerRef.current;
+    exchangeOpenerRef.current = null;
     if (opener && document.contains(opener)) opener.focus();
   };
 
@@ -742,6 +788,154 @@ function LobbyPage() {
     setDeckSelectionMode(false);
     const opener = previousFocus.current;
     if (opener && document.contains(opener)) opener.focus();
+  };
+
+  const leaveArenaRoom = async (codeOverride = '') => {
+    const code = codeOverride || arenaRoom?.code || '';
+    setArenaRoomEntered(false);
+    setArenaRoom(null);
+    if (!code) return;
+    try {
+      await requestJson(`/api/arena/rooms/${encodeURIComponent(code)}/leave`, {
+        method: 'POST'
+      });
+    } catch {
+      // Ignore cleanup errors when leaving room.
+    }
+  };
+
+  const cancelPvpMatchmaking = async () => {
+    if (matchmakingCanceling || matchmakingStatus === 'idle') return;
+    setMatchmakingCanceling(true);
+    try {
+      await requestJson('/api/arena/matchmaking/cancel', { method: 'POST' });
+    } catch {
+      // Ignore cancel cleanup failures
+    } finally {
+      setMatchmakingStatus('idle');
+      setMatchmakingElapsed(0);
+      setMatchmakingCanceling(false);
+    }
+  };
+
+  const openArenaTab = (tab) => {
+    if (matchmakingStatus === 'searching') {
+      cancelPvpMatchmaking();
+    }
+    if (arenaRoomEntered && arenaRoom?.code) {
+      leaveArenaRoom(arenaRoom.code);
+    } else {
+      setArenaRoomEntered(false);
+      setArenaRoom(null);
+    }
+    setArenaView(tab);
+  };
+
+  const enterArenaCustomRoom = async () => {
+    if (arenaRoomBusy) return;
+    setArenaRoomBusy(true);
+    try {
+      const result = await requestJson('/api/arena/rooms', { method: 'POST' });
+      roomNavigatingRef.current = false;
+      setArenaRoom(result.room);
+      setArenaRoomCode(result.room.code);
+      setArenaRoomEntered(true);
+    } catch (error) {
+      notify(error.message || 'Không thể tạo phòng đấu.', 'error');
+    } finally {
+      setArenaRoomBusy(false);
+    }
+  };
+
+  const joinArenaCustomRoom = async (digits) => {
+    if (arenaRoomBusy) return;
+    setArenaRoomBusy(true);
+    try {
+      const result = await requestJson('/api/arena/rooms/join', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: digits })
+      });
+      roomNavigatingRef.current = false;
+      setRoomCodeModalOpen(false);
+      setArenaView('room');
+      setArenaRoom(result.room);
+      setArenaRoomCode(result.room.code);
+      setArenaRoomEntered(true);
+    } catch (error) {
+      notify(error.message || `Không thể vào phòng ${digits}.`, 'error');
+    } finally {
+      setArenaRoomBusy(false);
+    }
+  };
+
+  const toggleArenaRoomSeat = async () => {
+    if (!arenaRoom?.code || arenaRoomBusy) return;
+    setArenaRoomBusy(true);
+    try {
+      const result = await requestJson(`/api/arena/rooms/${encodeURIComponent(arenaRoom.code)}/seat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'toggle' })
+      });
+      setArenaRoom(result.room);
+    } catch (error) {
+      notify(error.message || 'Không thể đổi vị trí trong phòng.', 'error');
+    } finally {
+      setArenaRoomBusy(false);
+    }
+  };
+
+  const startArenaCustomRoom = async () => {
+    if (!arenaRoom?.code || arenaRoomBusy || roomNavigatingRef.current) return;
+    if (!arenaRoom.is_host) {
+      notify('Chỉ chủ phòng mới có thể bắt đầu trận đấu.');
+      return;
+    }
+    const leftMember = arenaRoom.slots?.left;
+    const rightMember = arenaRoom.slots?.right;
+    if (!leftMember || !rightMember) {
+      notify('Đang chờ đủ 2 đấu thủ ở vị trí Trái và Phải!');
+      return;
+    }
+    if (leftMember.deck_error) {
+      notify(`${leftMember.player_name}: ${leftMember.deck_error}`, 'error');
+      return;
+    }
+    if (rightMember.deck_error) {
+      notify(`${rightMember.player_name}: ${rightMember.deck_error}`, 'error');
+      return;
+    }
+    setArenaRoomBusy(true);
+    try {
+      const result = await requestJson(`/api/arena/rooms/${encodeURIComponent(arenaRoom.code)}/start`, {
+        method: 'POST'
+      });
+      setArenaRoom(result.room);
+      const matchId = result.match_id || result.room?.match_id;
+      if (matchId) {
+        roomNavigatingRef.current = true;
+        window.location.href = `/duel.html?mode=pvp&match_id=${encodeURIComponent(matchId)}&arena=room`;
+      }
+    } catch (error) {
+      notify(error.message || 'Không thể bắt đầu trận PvP.', 'error');
+    } finally {
+      setArenaRoomBusy(false);
+    }
+  };
+
+  const handleArenaBack = () => {
+    if (matchmakingStatus === 'searching') {
+      cancelPvpMatchmaking();
+      return;
+    }
+    if (arenaView === 'room' && arenaRoomEntered) {
+      leaveArenaRoom();
+      return;
+    }
+    setArenaRoomEntered(false);
+    setArenaRoom(null);
+    setArenaView('closed');
   };
 
   const openArenaDeckBuilder = () => {
@@ -768,6 +962,16 @@ function LobbyPage() {
       syncWallet(result.snapshot.wallet);
       setDeckOpen(false);
       setDeckSelectionMode(false);
+      if (arenaView === 'room' && arenaRoomEntered && arenaRoom?.code) {
+        try {
+          const syncResult = await requestJson(`/api/arena/rooms/${encodeURIComponent(arenaRoom.code)}/sync-deck`, {
+            method: 'POST'
+          });
+          if (syncResult?.room) setArenaRoom(syncResult.room);
+        } catch (syncError) {
+          console.error('Sync room deck failed:', syncError);
+        }
+      }
       const deckName = result.snapshot.decks.find((deck) => deck.number === deckNumber)?.name || `Bộ Bài ${deckNumber}`;
       notify(`${deckName} đã được chọn.`);
       window.requestAnimationFrame(() => previousFocus.current?.focus());
@@ -779,38 +983,78 @@ function LobbyPage() {
     }
   };
 
+  const validateSelectedArenaDeck = async () => {
+    const result = await requestJson('/api/decks');
+    const snapshot = result.snapshot;
+    if (!snapshot || !Array.isArray(snapshot.decks)) {
+      throw new Error('Dữ liệu bộ bài chưa được đồng bộ đầy đủ.');
+    }
+    setDeckSnapshot(snapshot);
+    syncWallet(snapshot.wallet);
+    const selectedNumber = snapshot.selected_deck_number;
+    if (!selectedNumber) {
+      notify('Vui lòng chọn bộ bài trước khi bắt đầu trận đấu!', 'error');
+      openArenaDeckBuilder();
+      return null;
+    }
+    const selectedDeck = snapshot.decks.find((deck) => deck.number === selectedNumber);
+    if (!selectedDeck) {
+      notify('Bộ bài đã chọn không còn tồn tại. Vui lòng chọn lại bộ bài.', 'error');
+      openArenaDeckBuilder();
+      return null;
+    }
+    if (selectedDeck.duel_error) {
+      notify(`Bộ bài chưa hợp lệ: ${selectedDeck.duel_error}`, 'error');
+      openArenaDeckBuilder();
+      return null;
+    }
+    return selectedNumber;
+  };
+
   const startArenaDuel = async () => {
     if (startingDuel) return;
     setStartingDuel(true);
     try {
-      const result = await requestJson('/api/decks');
-      const snapshot = result.snapshot;
-      if (!snapshot || !Array.isArray(snapshot.decks)) {
-        throw new Error('Dữ liệu bộ bài chưa được đồng bộ đầy đủ.');
-      }
-      setDeckSnapshot(snapshot);
-      syncWallet(snapshot.wallet);
-      const selectedNumber = snapshot.selected_deck_number;
-      if (!selectedNumber) {
-        notify('Vui lòng chọn bộ bài trước khi bắt đầu trận đấu!', 'error');
-        openArenaDeckBuilder();
-        return;
-      }
-      const selectedDeck = snapshot.decks.find((deck) => deck.number === selectedNumber);
-      if (!selectedDeck) {
-        notify('Bộ bài đã chọn không còn tồn tại. Vui lòng chọn lại bộ bài.', 'error');
-        openArenaDeckBuilder();
-        return;
-      }
-      if (selectedDeck.duel_error) {
-        notify(`Bộ bài chưa hợp lệ: ${selectedDeck.duel_error}`, 'error');
-        openArenaDeckBuilder();
-        return;
-      }
-      window.location.href = `/duel.html?mode=ai&deck=${encodeURIComponent(selectedNumber)}`;
+      const selectedNumber = await validateSelectedArenaDeck();
+      if (!selectedNumber) return;
+      window.location.href = `/duel.html?mode=ai&deck=${encodeURIComponent(selectedNumber)}&arena=pve`;
     } catch (error) {
       console.error('Could not validate the duel deck:', error);
       notify(error.message || 'Không thể kiểm tra bộ bài trước trận đấu.', 'error');
+    } finally {
+      setStartingDuel(false);
+    }
+  };
+
+  const navigateToMatchedPvp = (matchId) => {
+    if (!matchId || matchmakingNavigatingRef.current) return;
+    matchmakingNavigatingRef.current = true;
+    setMatchmakingStatus('matched');
+    window.setTimeout(() => {
+      window.location.href = `/duel.html?mode=pvp&match_id=${encodeURIComponent(matchId)}&arena=pvp`;
+    }, 550);
+  };
+
+  const startPvpMatchmaking = async () => {
+    if (startingDuel || matchmakingStatus !== 'idle') return;
+    setStartingDuel(true);
+    try {
+      const selectedNumber = await validateSelectedArenaDeck();
+      if (!selectedNumber) return;
+      matchmakingNavigatingRef.current = false;
+      setMatchmakingElapsed(0);
+      setMatchmakingCanceling(false);
+      setMatchmakingStatus('searching');
+
+      const result = await requestJson('/api/arena/matchmaking/join', {
+        method: 'POST'
+      });
+      if (result.status === 'matched' && result.match_id) {
+        navigateToMatchedPvp(result.match_id);
+      }
+    } catch (error) {
+      setMatchmakingStatus('idle');
+      notify(error.message || 'Không thể bắt đầu ghép trận PvP.', 'error');
     } finally {
       setStartingDuel(false);
     }
@@ -858,7 +1102,7 @@ function LobbyPage() {
       return;
     }
     if (match('[data-js="btn-duel"]')) {
-      setArenaView('modes');
+      openArenaTab('pvp');
       return;
     }
     if (match('[data-js="btn-item-shop"]')) {
@@ -1068,10 +1312,10 @@ function LobbyPage() {
       return;
     }
     if (match('[data-gem-exchange-open]')) {
-      previousFocus.current = button;
-      exchangeReturnPanel.current = panel === 'shop' || panel === 'inventory' || panel === 'item-shop' ? panel : '';
+      exchangeOpenerRef.current = button;
       setExchangeMessage('Đang tải số dư…');
-      setPanel('exchange');
+      setExchangeState('');
+      setExchangeOpen(true);
       try {
         const result = await requestJson('/api/wallet');
         setWallet(result.wallet);
@@ -1082,7 +1326,7 @@ function LobbyPage() {
       }
       return;
     }
-    if (match('[data-gem-exchange-close]')) { closePanel(); return; }
+    if (match('[data-gem-exchange-close]')) { closeExchange(); return; }
     if (match('[data-exchange-gems]')) {
       const gems = Number(match('[data-exchange-gems]').dataset.exchangeGems);
       setExchanging(true);
@@ -1334,7 +1578,9 @@ function LobbyPage() {
     const submit = (event) => stateRef.current.handleSubmit(event);
     const keydown = (event) => {
       if (event.key !== 'Escape') return;
-      if (godPackCelebration) {
+      if (exchangeOpen) {
+        closeExchange();
+      } else if (godPackCelebration) {
         setGodPackCelebration(null);
       } else if (godPackCardPending) {
         if (buying) return;
@@ -1359,11 +1605,17 @@ function LobbyPage() {
           setPanel(detailReturnPanel.current);
         }
         detailReturnPanel.current = '';
+      } else if (matchmakingStatus === 'searching') {
+        cancelPvpMatchmaking();
+      } else if (roomCodeModalOpen) {
+        setRoomCodeModalOpen(false);
+      } else if (battleReportOpen) {
+        setBattleReportOpen(false);
       } else if (deckOpen) {
         closeDeck();
-      } else if (arenaView === 'ai') {
-        setArenaView('modes');
-      } else if (arenaView === 'modes') {
+      } else if (arenaView === 'room' && arenaRoomEntered) {
+        leaveArenaRoom();
+      } else if (arenaView !== 'closed') {
         setArenaView('closed');
       } else if (resetOpen) setResetOpen(false);
       else if (panel === 'reveal') {
@@ -1382,10 +1634,162 @@ function LobbyPage() {
       document.removeEventListener('submit', submit);
       document.removeEventListener('keydown', keydown);
     };
-  }, [attendanceOpen, fragmentFusionOpen, fragmentMergePending, missionOpen, detailCard, deckOpen, arenaView, resetOpen, panel, needsCharacterSelection, selectedItem, renameOpen, dismantleConfirmCard, godPackCardPending, godPackCelebration, buying]);
+  }, [attendanceOpen, exchangeOpen, fragmentFusionOpen, fragmentMergePending, missionOpen, detailCard, deckOpen, arenaView, arenaRoomEntered, roomCodeModalOpen, battleReportOpen, matchmakingStatus, resetOpen, panel, needsCharacterSelection, selectedItem, renameOpen, dismantleConfirmCard, godPackCardPending, godPackCelebration, buying]);
 
   const selectedCharacter = characters[activeCharacter] || characters['jonouchi-katsuya'];
   const previewCharacter = characters[pendingCharacter] || selectedCharacter;
+
+  useEffect(() => {
+    if (matchmakingStatus !== 'searching') return undefined;
+    let cancelled = false;
+    let pollTimer = null;
+
+    const elapsedInterval = window.setInterval(() => {
+      if (!cancelled) {
+        setMatchmakingElapsed((prev) => prev + 1);
+      }
+    }, 1000);
+
+    const socket = createRealtimeSocket({
+      params: { matchmaking: '1' },
+      onMessage: (msg) => {
+        if (cancelled || matchmakingNavigatingRef.current) return;
+        if (msg?.type === 'matchmaking_matched' && msg.match_id) {
+          navigateToMatchedPvp(msg.match_id);
+        }
+      }
+    });
+
+    const pollMatchmaking = async () => {
+      if (cancelled || matchmakingNavigatingRef.current) return;
+      try {
+        const result = await requestJson('/api/arena/matchmaking/status');
+        if (cancelled) return;
+        if (result?.status === 'matched' && result.match_id) {
+          navigateToMatchedPvp(result.match_id);
+          return;
+        }
+        if (result?.status === 'idle') {
+          setMatchmakingStatus('idle');
+          return;
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setMatchmakingStatus('idle');
+          notify(error.message || 'Mất kết nối hàng chờ ghép trận.', 'error');
+        }
+        return;
+      }
+      if (!cancelled) {
+        pollTimer = window.setTimeout(pollMatchmaking, socket.isOpen() ? 4000 : 700);
+      }
+    };
+
+    pollTimer = window.setTimeout(pollMatchmaking, 1200);
+    return () => {
+      cancelled = true;
+      window.clearInterval(elapsedInterval);
+      if (pollTimer) window.clearTimeout(pollTimer);
+      socket.close();
+    };
+  }, [matchmakingStatus]);
+
+  useEffect(() => {
+    if (arenaView !== 'room' || !arenaRoomEntered || !arenaRoomCode) return undefined;
+    let cancelled = false;
+    let pollTimer = null;
+
+    const applyRoomSnapshot = (room) => {
+      if (cancelled || !room) return;
+      setArenaRoom(room);
+      if (room.status === 'playing' && room.match_id && !roomNavigatingRef.current) {
+        roomNavigatingRef.current = true;
+        window.location.href = `/duel.html?mode=pvp&match_id=${encodeURIComponent(room.match_id)}&arena=room`;
+      }
+    };
+
+    const socket = createRealtimeSocket({
+      params: { code: arenaRoomCode },
+      onMessage: (msg) => {
+        if (cancelled || roomNavigatingRef.current) return;
+        if (msg?.type === 'room_update' && msg.room) {
+          applyRoomSnapshot(msg.room);
+        } else if (msg?.type === 'room_closed') {
+          setArenaRoomEntered(false);
+          setArenaRoom(null);
+          notify('Phòng đấu không còn tồn tại.', 'error');
+        }
+      }
+    });
+
+    const pollRoom = async () => {
+      if (cancelled || roomNavigatingRef.current) return;
+      try {
+        const result = await requestJson(`/api/arena/rooms/${encodeURIComponent(arenaRoomCode)}`);
+        if (cancelled || !result?.room) return;
+        applyRoomSnapshot(result.room);
+        if (roomNavigatingRef.current) return;
+      } catch (error) {
+        if (!cancelled) {
+          setArenaRoomEntered(false);
+          setArenaRoom(null);
+          notify(error.message || 'Phòng đấu không còn tồn tại.', 'error');
+        }
+        return;
+      }
+      if (!cancelled) {
+        pollTimer = window.setTimeout(pollRoom, socket.isOpen() ? 4000 : 1000);
+      }
+    };
+
+    pollTimer = window.setTimeout(pollRoom, 1400);
+    return () => {
+      cancelled = true;
+      if (pollTimer) window.clearTimeout(pollTimer);
+      socket.close();
+    };
+  }, [arenaView, arenaRoomEntered, arenaRoomCode]);
+
+  const getRoomMemberVisuals = (member) => {
+    if (!member) return null;
+    const characterImage = (characters[member.selected_character_id] || selectedCharacter).image;
+    const xp = Number(member.xp || 0);
+    const xpToNext = Math.max(1, Number(member.xp_to_next || 100));
+    const memberProgress = Math.max(0, Math.min(100, Math.round((xp / xpToNext) * 100)));
+    const isHostMember = arenaRoom?.host_user_id === member.user_id;
+    return {
+      characterImage,
+      memberProgress,
+      isHostMember
+    };
+  };
+
+  const renderRoomWingMember = (member) => {
+    const visuals = getRoomMemberVisuals(member);
+    if (!visuals) return <span className="arena-room__qmark" aria-label="Chờ đối thủ">?</span>;
+    return (
+      <div className="arena-room__wing-duelist">
+        <div className="arena-room__wing-meta">
+          <span className="arena-room__wins">Thắng {Number(member.duel_wins || 0)}</span>
+          <span className="arena-room__host-tag">
+            {visuals.isHostMember ? 'Người tạo phòng' : 'Đấu thủ'}
+          </span>
+        </div>
+        <ProfileCard
+          userName={member.player_name}
+          characterImage={visuals.characterImage}
+          level={Number(member.level || 1)}
+          progressPercent={visuals.memberProgress}
+          active={arenaView === 'room' && arenaRoomEntered}
+          className="pcard--room pcard--room-wing"
+          interactive={false}
+        />
+        <span className="arena-room__online">
+          {member.deck_error ? `(${member.deck_error})` : '(Online)'}
+        </span>
+      </div>
+    );
+  };
   const selectedDuelDeckNumber = Number(deckSnapshot?.selected_deck_number) || null;
   const selectedDuelDeck = deckSnapshot?.decks?.find((deck) => deck.number === selectedDuelDeckNumber) || null;
   const selectedDuelDeckError = selectedDuelDeck
@@ -1396,16 +1800,27 @@ function LobbyPage() {
   const activePack = getActivePack();
   const activeVoidPack = voidPacks.find((pack) => pack.id === activeVoidPackId) || null;
   const isPackUnlocked = (packId) => shopState?.packs?.find((pack) => pack.id === packId)?.unlocked === true;
-  const shopPricingReady = shopState?.purchase_options?.gold_per_pack === GOLD_PER_PACK
-    && shopState?.purchase_options?.gem_per_pack === GEMS_PER_PACK
-    && shopState?.purchase_options?.pack_counts?.join(',') === '1,10,50';
+  const goldPerPack = Number(shopState?.purchase_options?.gold_per_pack);
+  const gemPerPack = Number(shopState?.purchase_options?.gem_per_pack);
+  const packCounts = Array.isArray(shopState?.purchase_options?.pack_counts)
+    && shopState.purchase_options.pack_counts.length
+    ? shopState.purchase_options.pack_counts
+    : [1, 10, 50];
+  const shopPricingReady = Number.isFinite(goldPerPack)
+    && goldPerPack > 0
+    && Number.isFinite(gemPerPack)
+    && gemPerPack > 0
+    && packCounts.length > 0;
   const getPackPayment = (count) => {
     const tokens = Number(shopState?.character_cards) || 0;
     const tokensUsed = Math.min(count, tokens);
     const remaining = count - tokensUsed;
-    const goldCost = remaining * GOLD_PER_PACK;
-    const gemCost = remaining * GEMS_PER_PACK;
+    const goldCost = shopPricingReady ? remaining * goldPerPack : 0;
+    const gemCost = shopPricingReady ? remaining * gemPerPack : 0;
     if (!remaining) return { tokensUsed, currency: null, cost: 0, canAfford: true };
+    if (!shopPricingReady) {
+      return { tokensUsed, currency: 'gold', cost: 0, canAfford: false };
+    }
     if (Number(wallet.gold) >= goldCost) {
       return { tokensUsed, currency: 'gold', cost: goldCost, canAfford: true };
     }
@@ -1666,31 +2081,22 @@ function LobbyPage() {
 </div>
 
 {/* ============================================================
-     THẺ NGƯỜI CHƠI  (VIP · avatar · tên · cấp)
+     THẺ NGƯỜI CHƠI  (Canvas 2D + Three.js · avatar · tên · cấp)
      ============================================================ */}
-<button className="pcard" type="button" data-js="profile-open" aria-haspopup="dialog" aria-controls="profileModal" aria-label="Mở hồ sơ người chơi">
-  <span className="pcard__vip">VIP<b>1</b></span>
-  <span className="pcard__avatar">
-    <img id="profileCardAvatar" src={selectedCharacter.image} alt="" />
-  </span>
-  <span className="pcard__body">
-    <span className="pcard__name">{userName}</span>
-    <span className="pcard__bar">
-      <i style={{ width: `${progressPercent}%` }}></i>
-      <span className="pcard__lv">{currentProgress.level}</span>
-    </span>
-  </span>
-</button>
-
-{/* badge thư bên trái */}
-<button className="side-badge" data-soon="Thư">
-  <span className="side-badge__num">40</span>
-  <svg viewBox="0 0 24 24" className="ico"><path d="M4 4h16a2 2 0 012 2v12a2 2 0 01-2 2H4a2 2 0 01-2-2V6a2 2 0 012-2zm0 2v12h16V6H4zm8 6L5.5 7.5h13L12 12z" fill="currentColor"/></svg>
-</button>
+<ProfileCard
+  userName={userName}
+  characterImage={selectedCharacter.image}
+  level={currentProgress.level}
+  progressPercent={progressPercent}
+  active={!panel && !deckOpen && arenaView === 'closed' && !attendanceOpen && !missionOpen && !fragmentFusionOpen}
+/>
 {/* ============================================================
      TIỀN TỆ (góc trên phải)
      ============================================================ */}
-<CurrencyBar wallet={wallet} />
+<CurrencyBar
+  wallet={wallet}
+  active={!panel && !deckOpen && arenaView === 'closed' && !attendanceOpen && !missionOpen && !fragmentFusionOpen}
+/>
 
 {/* ============================================================
      HÀNG ICON TRÒN (Vương miện · Nhiệm vụ · Thư viện · Xếp hạng · Thư · Điểm danh)
@@ -1727,18 +2133,6 @@ function LobbyPage() {
   <button className="rbtn" data-soon="Thư"><span>✉️</span><i className="rbtn__dot">4</i></button>
   <button className="rbtn rbtn--attendance" type="button" data-js="btn-attendance" data-label="Điểm danh" aria-haspopup="dialog" aria-controls="attendanceModal" aria-label="Điểm danh" title="Điểm danh"><span>🖊️</span></button>
 </nav>
-
-{/* ============================================================
-     ICON TRÁI
-     ============================================================ */}
-<div className="left-icons">
-  <button className="bigicon" data-soon="Hoạt Động">
-    <span className="bigicon__art">🎁</span><span className="bigicon__label">Hoạt Động</span>
-  </button>
-  <button className="bigicon" data-soon="Quà Nạp Lần Đầu">
-    <span className="bigicon__art">🎀</span><span className="bigicon__label">Quà Nạp Lần Đầu</span>
-  </button>
-</div>
 
 {/* ============================================================
      CỤM LỤC GIÁC (menu chính giữa-phải)
@@ -1814,7 +2208,7 @@ function LobbyPage() {
 
 <div className={`toast${toast ? ' is-show' : ''}${exchangeState ? ` gem-exchange-toast--${exchangeState}` : ''}`} id="toast" role="status" aria-live="polite">{toast}</div>
 
-<section className={`gem-exchange${panel === 'exchange' ? ' is-open' : ''}`} id="gemExchange" hidden={panel !== 'exchange'}>
+<section className={`gem-exchange${exchangeOpen ? ' is-open' : ''}`} id="gemExchange" hidden={!exchangeOpen}>
   <button className="gem-exchange__scrim" type="button" data-gem-exchange-close aria-label="Đóng đổi gem"></button>
   <div className="gem-exchange__panel" role="dialog" aria-modal="true" aria-labelledby="gemExchangeTitle" tabIndex="-1">
     <header className="gem-exchange__header">
@@ -1831,7 +2225,7 @@ function LobbyPage() {
       <span>Gem hiện có</span>
       <span className="gem-exchange__balance-value">
         <img src="assets/images/currency/gem.png" alt="" aria-hidden="true" />
-        <strong data-exchange-balance>{panel === 'exchange' ? formatCurrency(wallet.gems) : '—'}</strong>
+        <strong data-exchange-balance>{exchangeOpen ? formatCurrency(wallet.gems) : '—'}</strong>
       </span>
     </p>
     <div className="gem-exchange__options" aria-label="Chọn mức đổi">
@@ -1854,11 +2248,20 @@ function LobbyPage() {
 
 <section className="profile-modal" id="profileModal" hidden={panel !== 'profile'} aria-labelledby="profileTitle">
   <button className="profile-modal__scrim" type="button" data-profile-close aria-label="Đóng hồ sơ"></button>
-  <div className="profile-modal__panel" role="dialog" aria-modal="true">
+  <div className="profile-modal__panel" ref={profilePanelRef} role="dialog" aria-modal="true">
+    <ProfileModalCanvas
+      panelRef={profilePanelRef}
+      active={panel === 'profile'}
+      progressPercent={progressPercent}
+      soundEnabled={soundEnabled}
+    />
     <header className="profile-modal__header">
-      <div>
-        <span className="profile-modal__eyebrow">DUELIST ACCOUNT</span>
-        <h2 id="profileTitle">Hồ sơ người chơi</h2>
+      <div className="profile-modal__header-left">
+        <span className="profile-modal__crest-slot" aria-hidden="true"></span>
+        <div>
+          <span className="profile-modal__eyebrow">TÀI KHOẢN BÀI THỦ</span>
+          <h2 id="profileTitle">Hồ sơ người chơi</h2>
+        </div>
       </div>
       <button className="profile-modal__close" type="button" data-profile-close aria-label="Đóng">×</button>
     </header>
@@ -1866,19 +2269,18 @@ function LobbyPage() {
     <div className="profile-modal__identity">
       <div className="profile-modal__portrait">
         <img id="profileAvatar" src={selectedCharacter.image} alt="Nhân vật đại diện" />
-        <span>VIP 1</span>
       </div>
       <div className="profile-modal__identity-info">
-        <span className="profile-modal__section-label">PLAYER NAME</span>
+        <span className="profile-modal__section-label">THÔNG TIN BÀI THỦ</span>
         <div className="profile-name-display">
           <span>Tên người chơi</span>
           <strong>{userName || 'Duelist'}</strong>
         </div>
       </div>
       <div className="profile-modal__level">
-        <div>
-          <span>CẤP</span><b>{currentProgress.level}</b>
-          <img className="profile-modal__exp-icon" src="assets/images/items/exp.png" alt="EXP" />
+        <div className="profile-modal__level-top">
+          <span className="profile-modal__laurel-slot"><span>CẤP</span></span>
+          <b>{currentProgress.level}</b>
           <strong>
             {currentProgress.max_level
               ? `${formatCurrency(currentProgress.experience)} / ${formatCurrency(nextLevelExperience)} EXP · Tối đa`
@@ -1892,9 +2294,7 @@ function LobbyPage() {
           aria-valuemin={0}
           aria-valuemax={currentProgress.max_level ? 100 : nextLevelExperience}
           aria-valuenow={currentProgress.max_level ? 100 : Math.min(nextLevelExperience, Number(currentProgress.experience))}
-        >
-          <i style={{ width: `${progressPercent}%` }}></i>
-        </div>
+        />
         <small className="profile-modal__xp-remaining">
           {currentProgress.max_level
             ? 'Đã đạt cấp tối đa'
@@ -1904,17 +2304,43 @@ function LobbyPage() {
     </div>
 
     <div className="profile-modal__actions" aria-label="Tùy chọn hồ sơ">
-      <button className="profile-action" id="profileNicknameButton" type="button" data-profile-action="nickname"><span>✎</span>Đổi nickname</button>
-      <button className="profile-action" type="button" data-profile-action="avatar"><span>◉</span>Đổi hình đại diện</button>
-      <button className="profile-action" type="button" data-profile-action="frame"><span>▣</span>Đổi khung đại diện</button>
-      <button className="profile-action" type="button" data-profile-action="cardback"><span>▤</span>Đổi mặt sau bài</button>
+      <button className="profile-action" id="profileNicknameButton" type="button" data-profile-action="nickname">
+        <svg className="profile-action__icon" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M13.5 3.2a1.8 1.8 0 0 1 2.5 2.5l-9.2 9.2-3.6.9.9-3.6 9.4-9Z" fill="currentColor" />
+        </svg>
+        <span>Đổi nickname</span>
+      </button>
+      <button className="profile-action" type="button" data-profile-action="avatar">
+        <svg className="profile-action__icon" viewBox="0 0 20 20" aria-hidden="true">
+          <circle cx="10" cy="6.6" r="3.4" fill="currentColor" />
+          <path d="M4 17c0-3.2 2.7-5.4 6-5.4s6 2.2 6 5.4" fill="currentColor" />
+        </svg>
+        <span>Đổi hình đại diện</span>
+      </button>
+      <button className="profile-action" type="button" data-profile-action="frame">
+        <svg className="profile-action__icon" viewBox="0 0 20 20" aria-hidden="true">
+          <rect x="3.5" y="3.5" width="13" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="2.2" />
+          <path d="M2 5V2h3M15 2h3v3M18 15v3h-3M5 18H2v-3" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+        <span>Đổi khung đại diện</span>
+      </button>
+      <button className="profile-action" type="button" data-profile-action="cardback">
+        <svg className="profile-action__icon" viewBox="0 0 20 20" aria-hidden="true">
+          <rect x="4.5" y="2.2" width="11" height="15.6" rx="1.4" fill="none" stroke="currentColor" strokeWidth="2" />
+          <ellipse cx="10" cy="10" rx="2.8" ry="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+        <span>Đổi mặt sau bài</span>
+      </button>
     </div>
 
     <div className="profile-modal__settings">
-      <span className="profile-modal__section-label">CÀI ĐẶT ÂM THANH</span>
+      <div className="profile-modal__audio-heading">
+        <span className="profile-modal__audio-emblem" aria-hidden="true">♫</span>
+        <span className="profile-modal__section-label">CÀI ĐẶT ÂM THANH</span>
+      </div>
       <div className="profile-modal__toggles">
         <button className={`profile-toggle${soundEnabled ? '' : ' is-off'}`} id="soundEffectsBtn" type="button" aria-pressed={soundEnabled}>
-          <span className="profile-toggle__symbol">♫</span>
+          <span className="profile-toggle__symbol" aria-hidden="true">♫</span>
           <span className="profile-toggle__text"><strong>Âm thanh</strong><small data-sound-state>{soundEnabled ? 'Đang bật' : 'Đang tắt'}</small></span>
           <span className="profile-toggle__switch" aria-hidden="true"></span>
         </button>
@@ -1922,19 +2348,28 @@ function LobbyPage() {
     </div>
 
     <footer className="profile-modal__footer">
-      <span>Tài khoản đăng nhập · thông tin tài khoản lưu trên máy chủ</span>
-      <button className="profile-modal__logout" id="profileLogout" type="button"><span>↪</span> Đăng xuất</button>
+      <span className="profile-modal__footer-note"><i aria-hidden="true">i</i>Tài khoản đăng nhập · thông tin tài khoản lưu trên máy chủ</span>
+      <button className="profile-modal__logout" id="profileLogout" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M11 4H5.5A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H11M8.5 10h8m0 0-2.8-2.8M16.5 10l-2.8 2.8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span>Đăng xuất</span>
+      </button>
     </footer>
   </div>
 </section>
 
 <section className={`rename-modal${renameOpen ? ' is-open' : ''}`} hidden={!renameOpen} aria-labelledby="renamePlayerTitle">
   <button className="rename-modal__scrim" type="button" data-rename-close aria-label="Đóng đổi tên"></button>
-  <form className="rename-modal__panel" id="renamePlayerForm" role="dialog" aria-modal="true" aria-labelledby="renamePlayerTitle">
+  <form className="rename-modal__panel" ref={renamePanelRef} id="renamePlayerForm" role="dialog" aria-modal="true" aria-labelledby="renamePlayerTitle">
+    <RenameModalCanvas panelRef={renamePanelRef} active={renameOpen} />
     <header className="rename-modal__header">
-      <div>
-        <span className="rename-modal__eyebrow">DUELIST ACCOUNT</span>
-        <h2 id="renamePlayerTitle">Đổi tên người chơi</h2>
+      <div className="rename-modal__header-left">
+        <span className="rename-modal__crest-slot" aria-hidden="true"></span>
+        <div>
+          <span className="rename-modal__eyebrow">TÀI KHOẢN BÀI THỦ</span>
+          <h2 id="renamePlayerTitle">Đổi tên người chơi</h2>
+        </div>
       </div>
       <button className="rename-modal__close" type="button" data-rename-close aria-label="Đóng">×</button>
     </header>
@@ -1981,25 +2416,14 @@ function LobbyPage() {
     selectedItemId={selectedItem?.id}
     visible={panel === 'inventory'}
   />
-  <header className="inventory-screen__topbar">
-    <button className="inventory-screen__back" type="button" data-inventory-close aria-label="Quay về sảnh">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M14 4 2 16l12 12v-7h16V11H14z" fill="currentColor"/></svg>
-      <span>Quay lại</span>
-    </button>
-    <h1 id="inventoryTitle">Hộp Ma Thuật</h1>
-    <div className="inventory-screen__currencies" aria-label="Số dư tài khoản">
-      <div className="currency__item currency__item--gold">
-        <img className="currency__icon" src="assets/images/currency/gold.png" alt="" aria-hidden="true" />
-        <span>{formatCurrency(wallet.gold)}</span>
-        <button className="currency__plus" type="button" data-gem-exchange-open aria-label="Mở đổi gem sang vàng">+</button>
-      </div>
-      <div className="currency__item currency__item--gem">
-        <img className="currency__icon" src="assets/images/currency/gem.png" alt="" aria-hidden="true" />
-        <span>{formatCurrency(wallet.gems)}</span>
-        <button className="currency__plus" type="button" data-gem-exchange-open aria-label="Mở đổi gem sang vàng">+</button>
-      </div>
-    </div>
-  </header>
+  <GameTopBar
+    title="Hộp Ma Thuật"
+    titleId="inventoryTitle"
+    backProps={{ 'data-inventory-close': '' }}
+    backAriaLabel="Quay về sảnh"
+    wallet={wallet}
+    active={panel === 'inventory'}
+  />
   <div className="inventory-screen__body">
     <aside className="inventory-screen__sidebar" aria-label="Loại vật phẩm">
       <h2>Danh mục</h2>
@@ -2085,23 +2509,15 @@ function LobbyPage() {
 
 <section className="library-screen" id="libraryModal" aria-label="Thư viện bài" hidden={panel !== 'library'}>
   <LibraryBackdrop active={panel === 'library'} />
-  <header className="library-screen__topbar">
-    <button className="library-screen__back" type="button" data-library-close aria-label="Quay về sảnh">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M14 4 2 16l12 12v-7h16V11H14z" fill="currentColor"/></svg>
-      <span>Về sảnh</span>
-    </button>
-    <h1 id="libraryTitle">Thư Viện</h1>
-    <span className="library-screen__eye" aria-hidden="true">
-      <svg viewBox="0 0 100 72" focusable="false">
-        <path d="M5 36 25 8h50l20 28-20 28H25L5 36Z" />
-        <path d="M15 36 30 16h40l15 20-15 20H30L15 36Z" />
-        <circle cx="50" cy="36" r="17" />
-        <circle cx="50" cy="36" r="8" />
-        <path d="M50 3v9M50 60v9M3 36h9M88 36h9" />
-      </svg>
-    </span>
-    <span className="library-screen__topbar-caption" aria-hidden="true">DUELIST ARCHIVE</span>
-  </header>
+  <GameTopBar
+    title="Thư Viện"
+    titleId="libraryTitle"
+    backProps={{ 'data-library-close': '' }}
+    backAriaLabel="Quay về sảnh"
+    wallet={wallet}
+    className="game-topbar--overlay"
+    active={panel === 'library'}
+  />
 
   <aside className="library-screen__sidebar" aria-label="Phân loại bài">
     <h2>Danh mục</h2>
@@ -2286,14 +2702,15 @@ function LobbyPage() {
 </section>
 
 <section className={`card-shop${activePack || activeVoidPack ? ' has-pack-detail' : ''}`} id="cardShop" aria-label="Tiệm Bài" hidden={panel !== 'shop' && panel !== 'reveal'} inert={panel === 'reveal'}>
-  <header className="card-shop__topbar">
-    <button className="card-shop__back" type="button" data-js="shop-back" aria-label="Quay lại">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M14 4 2 16l12 12v-7h16V11H14z" fill="currentColor"/></svg>
-      <span>Quay lại</span>
-    </button>
-    <h1 className="card-shop__title">Tiệm Bài</h1>
-    {activePack?.id === 'god' ? (
-      <div className="card-shop__wallet card-shop__material-bar" aria-label="Mảnh vật phẩm">
+  <GameTopBar
+    title="Tiệm Bài"
+    backProps={{ 'data-js': 'shop-back' }}
+    backAriaLabel="Quay lại"
+    wallet={wallet}
+    className="game-topbar--overlay"
+    active={panel === 'shop' || panel === 'reveal'}
+    rightContent={activePack?.id === 'god' ? (
+      <div className="card-shop__material-bar" aria-label="Mảnh vật phẩm">
         {godPackMaterials.map((item) => (
           <div
             className="card-shop__material-entry"
@@ -2306,21 +2723,8 @@ function LobbyPage() {
           </div>
         ))}
       </div>
-    ) : (
-      <div className="card-shop__wallet" aria-label="Tài nguyên">
-        <div className="currency__item currency__item--gold">
-          <img className="currency__icon" src="assets/images/currency/gold.png" alt="" aria-hidden="true" />
-          <b data-wallet-gold>{formatCurrency(wallet.gold)}</b>
-          <button className="currency__plus" type="button" data-gem-exchange-open aria-label="Mở đổi gem sang vàng">+</button>
-        </div>
-        <div className="currency__item currency__item--gem">
-          <img className="currency__icon" src="assets/images/currency/gem.png" alt="" aria-hidden="true" />
-          <b data-wallet-gems>{formatCurrency(wallet.gems)}</b>
-          <button className="currency__plus" type="button" data-gem-exchange-open aria-label="Mở đổi gem sang vàng">+</button>
-        </div>
-      </div>
-    )}
-  </header>
+    ) : null}
+  />
 
   <aside className={`card-shop__sidebar${activePack || activeVoidPack ? ' is-pack-detail' : ''}`}>
     <button
@@ -2511,10 +2915,10 @@ function LobbyPage() {
         <footer className="shop-detail__purchase">
           <span data-shop-collection-count>
             {activePack ? `Đã sở hữu ${ownedShopKinds}/${activePack.cards.length} loại · ${ownedShopCopies} bản` : ''}
-            {!shopPricingReady && ' · Khởi động lại máy chủ để áp dụng giá 500 vàng / 700 gem mỗi gói'}
+            {!shopPricingReady && ' · Đang đồng bộ bảng giá từ máy chủ...'}
           </span>
           <div className="shop-detail__buy-buttons" aria-label="Mua gói bài">
-            {[1, 10, 50].map((packCount) => {
+            {packCounts.map((packCount) => {
               const payment = getPackPayment(packCount);
               return (
                 <button
@@ -2648,12 +3052,15 @@ function LobbyPage() {
 </section>
 
 <section className="character-select" id="characterSelect" aria-label="Đổi nhân vật" hidden={panel !== 'characters'}>
-  <header className="character-select__topbar">
-    <button className="character-select__back" type="button" data-js="characters-back" aria-label="Quay về sảnh" hidden={needsCharacterSelection}>
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M14 4 2 16l12 12v-7h16V11H14z" fill="currentColor"/></svg>
-    </button>
-    <h1>{needsCharacterSelection ? 'Chọn nhân vật khởi đầu' : 'Đổi nhân vật'}</h1>
-  </header>
+  <GameTopBar
+    title={needsCharacterSelection ? 'Chọn Nhân Vật Khởi Đầu' : 'Đổi Nhân Vật'}
+    showBack={!needsCharacterSelection}
+    backProps={{ 'data-js': 'characters-back' }}
+    backAriaLabel="Quay về sảnh"
+    wallet={wallet}
+    className="game-topbar--overlay"
+    active={panel === 'characters'}
+  />
 
   <aside className="character-select__sidebar" aria-label="Chọn nhân vật">
     <h2>Chọn</h2>
@@ -2691,6 +3098,7 @@ function LobbyPage() {
 <AttendanceModal
   open={attendanceOpen}
   onClose={closeAttendance}
+  wallet={wallet}
   onWalletChange={setWallet}
   onMissionsChange={refreshMissionSnapshot}
   presence={onlinePresence}
@@ -2724,87 +3132,327 @@ function LobbyPage() {
   wallet={wallet}
   onWalletChange={syncWallet}
 />
-{arenaView === 'modes' && (
-  <section className="arena-screen arena-screen--modes" aria-labelledby="arenaModeTitle">
+{arenaView !== 'closed' && (
+  <section
+    className={`arena-screen arena-screen--${arenaView}`}
+    aria-labelledby="arenaTitle"
+  >
     <ArenaModeCanvas variant="screen" className="arena-screen__canvas" />
-    <header className="arena-screen__header">
-      <button className="arena-back" type="button" onClick={() => setArenaView('closed')}>← <span>QUAY LẠI</span></button>
-      <h1 id="arenaModeTitle">CHỌN CHẾ ĐỘ ĐẤU</h1>
-      <span className="arena-screen__header-space" aria-hidden="true"></span>
-    </header>
-    <div className="arena-mode-grid">
-      <button className="arena-mode-card arena-mode-card--pvp" type="button" disabled aria-disabled="true">
-        <ArenaModeCanvas variant="pvp" className="arena-mode-card__canvas" />
-        <span className="arena-mode-card__art" aria-hidden="true">
-          <ArenaModeCanvas variant="pvp-icon" className="arena-mode-card__icon" />
-        </span>
-        <span className="arena-mode-card__eyebrow">ĐẤU TRỰC TUYẾN</span>
-        <strong>ĐẤU NGƯỜI VỚI NGƯỜI</strong>
-        <span className="arena-mode-card__divider" aria-hidden="true"></span>
-        <span className="arena-mode-card__description">Đấu trực tiếp với các pháp sư bài khác.</span>
-        <span className="arena-mode-card__status">CHƯA KHẢ DỤNG</span>
-      </button>
-      <button className="arena-mode-card arena-mode-card--ai" type="button" onClick={() => setArenaView('ai')}>
-        <ArenaModeCanvas variant="ai" className="arena-mode-card__canvas" />
-        <span className="arena-mode-card__art" aria-hidden="true">
-          <ArenaModeCanvas variant="ai-icon" className="arena-mode-card__icon" />
-        </span>
-        <span className="arena-mode-card__eyebrow">ĐỐI THỦ ĐIỀU KHIỂN BỞI AI</span>
-        <strong>ĐẤU NGƯỜI VỚI MÁY</strong>
-        <span className="arena-mode-card__divider" aria-hidden="true"></span>
-        <span className="arena-mode-card__description">Chọn bộ bài của bạn và bước vào trận đấu.</span>
-        <span className="arena-mode-card__action">VÀO ĐẤU TRƯỜNG <b aria-hidden="true">→</b></span>
-      </button>
+    <GameTopBar
+      title={
+        arenaView === 'pvp'
+          ? 'Quyết đấu'
+          : arenaView === 'pve'
+            ? 'Đấu máy'
+            : arenaRoomEntered
+              ? 'Tạo phòng'
+              : 'Đấu tự chọn'
+      }
+      titleId="arenaTitle"
+      onBack={handleArenaBack}
+      backAriaLabel={arenaView === 'room' && arenaRoomEntered ? 'Quay lại đấu tự chọn' : 'Quay lại sảnh'}
+      wallet={wallet}
+      walletStatus={walletLoaded ? null : (walletLoadError || 'ĐANG TẢI SỐ DƯ…')}
+      active={arenaView !== 'closed'}
+    />
+    <div className="arena-shell">
+      <aside className="arena-sidebar" aria-label="Danh mục đấu trường">
+        <button
+          type="button"
+          className={`arena-sidebar__item${arenaView === 'pvp' ? ' is-active' : ''}`}
+          aria-pressed={arenaView === 'pvp'}
+          onClick={() => openArenaTab('pvp')}
+        >
+          <img
+            className="arena-sidebar__img"
+            src="assets/images/sidebar/quyet-dau.png"
+            alt=""
+            draggable="false"
+          />
+          <span className="arena-sidebar__ribbon">
+            <span className="arena-sidebar__label">Quyết đấu</span>
+          </span>
+          {arenaView === 'pvp' && <span className="arena-sidebar__notch" aria-hidden="true" />}
+        </button>
+        <button
+          type="button"
+          className={`arena-sidebar__item${arenaView === 'pve' ? ' is-active' : ''}`}
+          aria-pressed={arenaView === 'pve'}
+          onClick={() => openArenaTab('pve')}
+        >
+          <img
+            className="arena-sidebar__img"
+            src="assets/images/sidebar/dau-may.png"
+            alt=""
+            draggable="false"
+          />
+          <span className="arena-sidebar__ribbon">
+            <span className="arena-sidebar__label">Đấu máy</span>
+          </span>
+          {arenaView === 'pve' && <span className="arena-sidebar__notch" aria-hidden="true" />}
+        </button>
+        <button
+          type="button"
+          className={`arena-sidebar__item${arenaView === 'room' ? ' is-active' : ''}`}
+          aria-pressed={arenaView === 'room'}
+          onClick={() => openArenaTab('room')}
+        >
+          <img
+            className="arena-sidebar__img"
+            src="assets/images/sidebar/dau-tu-chon.png"
+            alt=""
+            draggable="false"
+          />
+          <span className="arena-sidebar__ribbon">
+            <span className="arena-sidebar__label">Đấu tự chọn</span>
+          </span>
+          {arenaView === 'room' && <span className="arena-sidebar__notch" aria-hidden="true" />}
+        </button>
+      </aside>
+
+      <div className="arena-main">
+        {arenaView === 'pvp' && (
+          <div className="arena-main__pvp arena-screen--modes">
+            <div className="arena-main__pvp-body">
+              <div className="arena-mode-grid arena-mode-grid--single">
+                <button
+                  className="arena-mode-card arena-mode-card--pvp"
+                  type="button"
+                  disabled={startingDuel || matchmakingStatus !== 'idle'}
+                  onClick={startPvpMatchmaking}
+                >
+                  <ArenaModeCanvas variant="pvp" className="arena-mode-card__canvas" />
+                  <span className="arena-mode-card__art" aria-hidden="true">
+                    <ArenaModeCanvas variant="pvp-icon" className="arena-mode-card__icon" />
+                  </span>
+                  <span className="arena-mode-card__eyebrow">ĐẤU TRỰC TUYẾN</span>
+                  <strong>ĐẤU NGƯỜI VỚI NGƯỜI</strong>
+                  <span className="arena-mode-card__divider" aria-hidden="true"></span>
+                  <span className="arena-mode-card__description">Đấu trực tiếp với các pháp sư bài khác.</span>
+                  <span className="arena-mode-card__action">
+                    {startingDuel ? 'ĐANG KIỂM TRA...' : 'SẴN SÀNG'}
+                    <b aria-hidden="true">›</b>
+                  </span>
+                </button>
+              </div>
+              <p className="arena-mode-note">Nhấn vào thẻ trên để tự động tìm và ghép cặp với đấu thủ đang online.</p>
+            </div>
+            <footer className="arena-subbar">
+              <div className="arena-subbar__actions">
+                <button
+                  type="button"
+                  className="arena-subbar__btn arena-subbar__btn--deck"
+                  onClick={openArenaDeckBuilder}
+                >
+                  {selectedDuelDeck ? selectedDuelDeck.name : 'Chọn bộ bài'}
+                </button>
+                <button
+                  type="button"
+                  className="arena-subbar__btn arena-subbar__btn--green"
+                  onClick={() => setBattleReportOpen(true)}
+                >
+                  Chiến báo
+                </button>
+              </div>
+            </footer>
+          </div>
+        )}
+
+        {arenaView === 'pve' && (
+          <div className="arena-main__pve arena-screen--ai">
+            <main className="arena-ai-stage">
+              <ArenaModeCanvas variant="ai-stage" className="arena-ai-stage__canvas" />
+              <div className="arena-ai-stage__eyebrow">THỬ THÁCH ĐẤU MÁY</div>
+              <div className="arena-ai-stage__duelists" aria-hidden="true">
+                <div className="arena-ai-stage__duelist arena-ai-stage__duelist--player">
+                  <span>DUELIST</span>
+                  <ArenaModeCanvas variant="duelist-portrait" className="arena-ai-stage__portrait" />
+                </div>
+                <div className="arena-ai-stage__versus">VS</div>
+                <div className="arena-ai-stage__duelist arena-ai-stage__duelist--cpu">
+                  <span>CPU</span>
+                  <ArenaModeCanvas variant="cpu-portrait" className="arena-ai-stage__portrait" />
+                </div>
+              </div>
+              <p className="arena-ai-stage__caption">Sẵn sàng triệu hồi bộ bài và bước vào trận đấu?</p>
+            </main>
+            <footer className="arena-controls">
+              <ArenaModeCanvas variant="controls" className="arena-controls__canvas" />
+              <div className="arena-controls__deck">
+                <span className="arena-controls__label">BỘ BÀI ĐANG CHỌN</span>
+                <button className="arena-controls__deck-button" type="button" onClick={openArenaDeckBuilder}>
+                  {selectedDuelDeck ? selectedDuelDeck.name.toUpperCase() : 'CHỌN BỘ BÀI'}
+                  <span aria-hidden="true">⌄</span>
+                </button>
+                <span className={`arena-controls__deck-status${selectedDuelDeckError ? ' is-error' : ''}`} role="status">
+                  {selectedDuelDeckError || 'Bộ bài hợp lệ · Dữ liệu đã đồng bộ'}
+                </span>
+              </div>
+              <div className="arena-controls__actions">
+                <button className="arena-controls__edit" type="button" onClick={openArenaDeckBuilder}>CHỈNH SỬA BỘ BÀI</button>
+                <button className="arena-controls__start" type="button" disabled={startingDuel} onClick={() => void startArenaDuel()}>
+                  {startingDuel ? 'ĐANG KIỂM TRA…' : 'BẮT ĐẦU ĐẤU'}
+                </button>
+              </div>
+            </footer>
+          </div>
+        )}
+
+        {arenaView === 'room' && !arenaRoomEntered && (
+          <div className="arena-main__pvp arena-screen--modes">
+            <div className="arena-main__pvp-body">
+              <div className="arena-mode-grid arena-mode-grid--single">
+                <button
+                  className="arena-mode-card arena-mode-card--room"
+                  type="button"
+                  onClick={enterArenaCustomRoom}
+                >
+                  <ArenaModeCanvas variant="room" className="arena-mode-card__canvas" />
+                  <span className="arena-mode-card__art" aria-hidden="true">
+                    <ArenaModeCanvas variant="room-icon" className="arena-mode-card__icon" />
+                  </span>
+                  <span className="arena-mode-card__eyebrow">PHÒNG ĐẤU RIÊNG</span>
+                  <strong>ĐẤU TỰ CHỌN</strong>
+                  <span className="arena-mode-card__divider" aria-hidden="true"></span>
+                  <span className="arena-mode-card__description">Tạo phòng riêng hoặc nhập mã phòng để đấu cùng bạn bè.</span>
+                  <span className="arena-mode-card__action">TẠO PHÒNG <b aria-hidden="true">→</b></span>
+                </button>
+              </div>
+            </div>
+            <footer className="arena-subbar">
+              <div className="arena-subbar__actions">
+                <button
+                  type="button"
+                  className="arena-subbar__btn arena-subbar__btn--green"
+                  onClick={() => setRoomCodeModalOpen(true)}
+                >
+                  Nhập mã phòng
+                </button>
+                <button
+                  type="button"
+                  className="arena-subbar__btn arena-subbar__btn--green"
+                  onClick={() => setBattleReportOpen(true)}
+                >
+                  Chiến báo
+                </button>
+              </div>
+            </footer>
+          </div>
+        )}
+
+        {arenaView === 'room' && arenaRoomEntered && (() => {
+          const topMember = arenaRoom?.slots?.top || null;
+          const leftMember = arenaRoom?.slots?.left || null;
+          const rightMember = arenaRoom?.slots?.right || null;
+          const topVisuals = getRoomMemberVisuals(topMember);
+          const isInBattleSeat = arenaRoom?.viewer_slot === 'left' || arenaRoom?.viewer_slot === 'right';
+          const statusMessage = !leftMember || !rightMember
+            ? 'Chờ đấu thủ vào'
+            : (leftMember.deck_error || rightMember.deck_error)
+              ? 'Cần hoàn thiện bộ bài trước khi bắt đầu'
+              : arenaRoom?.is_host
+                ? 'Đủ đấu thủ · Nhấn Bắt Đầu'
+                : 'Đủ đấu thủ · Chờ chủ phòng Bắt Đầu';
+          return (
+            <div className="arena-room">
+              <ArenaRoomStageCanvas active={arenaView === 'room' && arenaRoomEntered} />
+              <div className="arena-room__content">
+                <div className="arena-room__top">
+                  <ArenaRoomPanelCanvas variant="top-slot" active={arenaView === 'room' && arenaRoomEntered} />
+                  <div className="arena-room__top-header">
+                    <span className="arena-room__hp">HP 8000</span>
+                    <span className="arena-room__code">Số phòng {arenaRoom?.code || arenaRoomCode}</span>
+                  </div>
+                  <div className="arena-room__top-body">
+                    {topMember && topVisuals ? (
+                      <>
+                        <ProfileCard
+                          userName={topMember.player_name}
+                          characterImage={topVisuals.characterImage}
+                          level={Number(topMember.level || 1)}
+                          progressPercent={topVisuals.memberProgress}
+                          active={arenaView === 'room' && arenaRoomEntered}
+                          className="pcard--room"
+                          interactive={false}
+                        />
+                        <span className="arena-room__online">(Online)</span>
+                        <span className="arena-room__host-tag">
+                          {topVisuals.isHostMember ? 'Người tạo phòng' : 'Người xem'}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="arena-room__qmark arena-room__qmark--top" aria-label="Vị trí chờ">?</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="arena-room__arena">
+                  <div className="arena-room__wing arena-room__wing--left">
+                    <ArenaRoomPanelCanvas variant="left-wing" active={arenaView === 'room' && arenaRoomEntered} />
+                    {renderRoomWingMember(leftMember)}
+                  </div>
+
+                  <div className="arena-room__vs" aria-hidden="true">
+                    <ArenaRoomPanelCanvas variant="vs-emblem" active={arenaView === 'room' && arenaRoomEntered} />
+                  </div>
+
+                  <div className="arena-room__wing arena-room__wing--right">
+                    <ArenaRoomPanelCanvas variant="right-wing" active={arenaView === 'room' && arenaRoomEntered} />
+                    {renderRoomWingMember(rightMember)}
+                  </div>
+                </div>
+
+                <footer className="arena-room__footer">
+                  <p className="arena-room__status">{statusMessage}</p>
+                  <div className="arena-room__actions">
+                    <button
+                      type="button"
+                      className="arena-room__btn"
+                      disabled={arenaRoomBusy}
+                      onClick={toggleArenaRoomSeat}
+                    >
+                      {isInBattleSeat ? 'Xem đấu' : 'Vào chiến đấu'}
+                    </button>
+                    <button
+                      type="button"
+                      className="arena-room__btn"
+                      disabled={arenaRoomBusy || !arenaRoom?.is_host}
+                      onClick={startArenaCustomRoom}
+                    >
+                      Bắt Đầu
+                    </button>
+                  </div>
+                </footer>
+              </div>
+            </div>
+          );
+        })()}
+      </div>
     </div>
-    <p className="arena-mode-note">Chế độ đấu trực tuyến chưa được triển khai.</p>
   </section>
 )}
-{arenaView === 'ai' && (
-  <section className="arena-screen arena-screen--ai" aria-labelledby="arenaTitle">
-    <header className="arena-screen__header arena-screen__header--ai">
-      <button className="arena-back" type="button" onClick={() => setArenaView('modes')}>← <span>CHỌN CHẾ ĐỘ</span></button>
-      <h1 id="arenaTitle">ĐẤU TRƯỜNG</h1>
-      {walletLoaded
-        ? <CurrencyBar wallet={wallet} className="currency arena-currency" />
-        : <span className="arena-currency-state" role="status">{walletLoadError || 'ĐANG TẢI SỐ DƯ…'}</span>}
-    </header>
-    <main className="arena-ai-stage">
-      <ArenaModeCanvas variant="ai-stage" className="arena-ai-stage__canvas" />
-      <div className="arena-ai-stage__eyebrow">THỬ THÁCH ĐẤU MÁY</div>
-      <div className="arena-ai-stage__duelists" aria-hidden="true">
-        <div className="arena-ai-stage__duelist arena-ai-stage__duelist--player">
-          <span>DUELIST</span>
-          <ArenaModeCanvas variant="duelist-portrait" className="arena-ai-stage__portrait" />
-        </div>
-        <div className="arena-ai-stage__versus">VS</div>
-        <div className="arena-ai-stage__duelist arena-ai-stage__duelist--cpu">
-          <span>CPU</span>
-          <ArenaModeCanvas variant="cpu-portrait" className="arena-ai-stage__portrait" />
-        </div>
-      </div>
-      <p className="arena-ai-stage__caption">Sẵn sàng triệu hồi bộ bài và bước vào trận đấu?</p>
-    </main>
-    <footer className="arena-controls">
-      <ArenaModeCanvas variant="controls" className="arena-controls__canvas" />
-      <div className="arena-controls__deck">
-        <span className="arena-controls__label">BỘ BÀI ĐANG CHỌN</span>
-        <button className="arena-controls__deck-button" type="button" onClick={openArenaDeckBuilder}>
-          {selectedDuelDeck ? selectedDuelDeck.name.toUpperCase() : 'CHỌN BỘ BÀI'}
-          <span aria-hidden="true">⌄</span>
-        </button>
-        <span className={`arena-controls__deck-status${selectedDuelDeckError ? ' is-error' : ''}`} role="status">
-          {selectedDuelDeckError || 'Bộ bài hợp lệ · Dữ liệu đã đồng bộ'}
-        </span>
-      </div>
-      <div className="arena-controls__actions">
-        <button className="arena-controls__edit" type="button" onClick={openArenaDeckBuilder}>CHỈNH SỬA BỘ BÀI</button>
-        <button className="arena-controls__start" type="button" disabled={startingDuel} onClick={() => void startArenaDuel()}>
-          {startingDuel ? 'ĐANG KIỂM TRA…' : 'BẮT ĐẦU ĐẤU'}
-        </button>
-      </div>
-    </footer>
-  </section>
-)}
+<RoomCodeModal
+  open={arenaView !== 'closed' && roomCodeModalOpen}
+  onClose={() => setRoomCodeModalOpen(false)}
+  onConfirm={(digits) => {
+    if (digits.length < 6) {
+      notify('Vui lòng nhập đủ 6 chữ số mã phòng.', 'error');
+      return;
+    }
+    joinArenaCustomRoom(digits);
+  }}
+/>
+<BattleReportModal
+  open={arenaView !== 'closed' && battleReportOpen}
+  onClose={() => setBattleReportOpen(false)}
+/>
+<ArenaMatchmakingModal
+  open={arenaView !== 'closed' && matchmakingStatus !== 'idle'}
+  status={matchmakingStatus}
+  elapsedSeconds={matchmakingElapsed}
+  canceling={matchmakingCanceling}
+  onCancel={cancelPvpMatchmaking}
+/>
 <MissionModal
   open={missionOpen}
   initialSnapshot={missionSnapshot}
@@ -2825,6 +3473,7 @@ function LobbyPage() {
   open={panel === 'item-shop'}
   wallet={wallet}
   inventory={inventory}
+  itemShopCatalog={shopState?.item_shop}
   onWalletChange={setWallet}
   onInventoryChange={setInventory}
   onClose={closePanel}

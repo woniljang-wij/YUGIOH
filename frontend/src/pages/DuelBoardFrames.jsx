@@ -352,7 +352,7 @@ function drawExCapsule(ctx, cx, cy, boxW, boxH, variant) {
 
   // Crisp "E X" text
   ctx.fillStyle = '#f4fbff';
-  ctx.font = `900 ${Math.round(boxH * 0.48)}px "Segoe UI", system-ui, sans-serif`;
+  ctx.font = `700 ${Math.round(boxH * 0.48)}px "Chakra Petch", "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';

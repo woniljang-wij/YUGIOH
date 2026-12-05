@@ -46,7 +46,7 @@ function AuthPage() {
 
   useEffect(() => {
     document.body.className = 'auth-page';
-    document.title = 'Đăng nhập · Yu-Gi-Oh!';
+    document.title = 'Yugioh! DuelMonster';
   }, []);
 
   function selectView(nextView) {

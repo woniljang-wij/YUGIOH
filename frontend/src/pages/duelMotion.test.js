@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  createDuelHandDiscardMotion,
   playDuelDestructionMotion,
   playDuelCardMotion,
   playDuelSurrenderExplosion,
+  playDuelTrapActivationMotion,
   playSequentialDestructionTargets
 } from './duelMotion.js';
 import {
@@ -49,9 +51,16 @@ test('keeps a destroyed field card hidden after its fragments finish', async () 
     remove() {}
   });
   const visual = createElement();
+  const visual2 = createElement();
+  const startedTargets = [];
   const zone = {
     querySelector() {
       return visual;
+    }
+  };
+  const zone2 = {
+    querySelector() {
+      return visual2;
     }
   };
   globalThis.window = {
@@ -63,8 +72,13 @@ test('keeps a destroyed field card hidden after its fragments finish', async () 
   };
 
   try {
-    await playDuelDestructionMotion({ destroyedZones: [zone] });
+    await playDuelDestructionMotion({
+      destroyedZones: [zone, zone2],
+      onTargetStart: (target) => startedTargets.push(target)
+    });
+    assert.deepEqual(startedTargets, [visual, visual2]);
     assert.equal(visual.style.visibility, 'hidden');
+    assert.equal(visual2.style.visibility, 'hidden');
     assert.ok(animations.length > 0);
   } finally {
     if (previousWindow === undefined) delete globalThis.window;
@@ -422,6 +436,214 @@ test('Slifer lightning triggers screen shake only once the bolt reaches the targ
     assert.equal(shakeCalls[0].at < duration, true);
   } finally {
     performance.now = previousPerformanceNow;
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
+test('playDuelTrapActivationMotion uses green spell frame class for spell cards and trap frame for traps', async () => {
+  const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
+  const createdOverlays = [];
+
+  const createElement = () => {
+    const el = {
+      className: '',
+      style: {},
+      children: [],
+      setAttribute() {},
+      appendChild(child) {
+        this.children.push(child);
+      },
+      append(...nodes) {
+        this.children.push(...nodes);
+      },
+      getContext: () => ({
+        setTransform() {},
+        fillRect() {},
+        strokeRect() {},
+        beginPath() {},
+        ellipse() {},
+        fill() {},
+        stroke() {}
+      }),
+      animate: () => ({ finished: Promise.resolve(), cancel() {} }),
+      remove() {}
+    };
+    createdOverlays.push(el);
+    return el;
+  };
+  const sourceZone = {
+    style: { opacity: '' },
+    parentElement: null,
+    getBoundingClientRect: () => ({ left: 100, top: 200, width: 60, height: 86 })
+  };
+
+  globalThis.window = {
+    devicePixelRatio: 1,
+    matchMedia: () => ({ matches: false })
+  };
+  globalThis.document = {
+    body: { appendChild() {} },
+    createElement
+  };
+
+  try {
+    await playDuelTrapActivationMotion({
+      card: { id: 's-divine-shield', category: 'spell', type: 'spell', image: '' },
+      sourceZone,
+      flipDuration: 1,
+      glowDuration: 1
+    });
+    const spellOverlay = createdOverlays.find((el) => el.className.includes('duel-trap-flip'));
+    assert.ok(spellOverlay);
+    assert.equal(spellOverlay.className, 'duel-trap-flip duel-trap-flip--spell');
+
+    createdOverlays.length = 0;
+    await playDuelTrapActivationMotion({
+      card: { id: 't-mirror-force', category: 'trap', type: 'trap', image: '' },
+      sourceZone,
+      flipDuration: 1,
+      glowDuration: 1
+    });
+    const trapOverlay = createdOverlays.find((el) => el.className.includes('duel-trap-flip'));
+    assert.ok(trapOverlay);
+    assert.equal(trapOverlay.className, 'duel-trap-flip');
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
+test('createDuelHandDiscardMotion preserves face-down canvas pixels and jumps downward for opponent', async () => {
+  const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
+  const drawCalls = [];
+  const animateCalls = [];
+
+  const sourceCanvas = {
+    tagName: 'CANVAS',
+    width: 120,
+    height: 174
+  };
+  const makeClonedCanvas = () => ({
+    tagName: 'CANVAS',
+    width: 0,
+    height: 0,
+    getContext: () => ({
+      drawImage(src, x, y) {
+        drawCalls.push({ src, x, y });
+      }
+    })
+  });
+  const makeClonedCard = () => {
+    const clonedCanvas = makeClonedCanvas();
+    return {
+      style: {},
+      removeAttribute() {},
+      setAttribute() {},
+      querySelectorAll(selector) {
+        return selector === 'canvas' ? [clonedCanvas] : [];
+      },
+      animate(keyframes, options) {
+        animateCalls.push({ keyframes, options });
+        return { finished: Promise.resolve(), cancel() {} };
+      },
+      remove() {}
+    };
+  };
+  const sourceCard = {
+    style: {},
+    getBoundingClientRect: () => ({ left: 200, top: 4, width: 60, height: 87 }),
+    querySelectorAll(selector) {
+      return selector === 'canvas' ? [sourceCanvas] : [];
+    },
+    cloneNode: () => makeClonedCard()
+  };
+  const graveEl = {
+    getBoundingClientRect: () => ({ left: 80, top: 180, width: 52, height: 76 })
+  };
+
+  globalThis.window = {
+    matchMedia: () => ({ matches: false })
+  };
+  globalThis.document = {
+    body: { appendChild() {} },
+    querySelector: (selector) => (selector === '[data-js="grave-opp"]' ? graveEl : null)
+  };
+
+  try {
+    const runDiscard = createDuelHandDiscardMotion([sourceCard], 'opp', {
+      jumpDuration: 1000,
+      flightDuration: 700
+    });
+    await runDiscard();
+    assert.equal(drawCalls.length, 1);
+    assert.equal(drawCalls[0].src, sourceCanvas);
+    assert.equal(animateCalls.length, 2);
+    assert.equal(animateCalls[0].keyframes[1].transform, 'translate3d(0, 72px, 0) scale(1.08)');
+    assert.equal(animateCalls[1].keyframes[0].transform, 'translate3d(0, 62px, 0) scale(1.04)');
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
+test('createDuelHandDiscardMotion with direct=true animates the hand card itself without cloning', async () => {
+  const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
+  const animateCalls = [];
+  let cloneCount = 0;
+  let appendCount = 0;
+  const hudBottom = { style: { zIndex: '' } };
+  const sourceCard = {
+    style: { zIndex: '', pointerEvents: '', transformOrigin: '' },
+    isConnected: false,
+    closest: (selector) => (selector === '.hud--bottom' ? hudBottom : null),
+    getBoundingClientRect: () => ({ left: 200, top: 600, width: 70, height: 102 }),
+    cloneNode: () => {
+      cloneCount += 1;
+      return sourceCard;
+    },
+    animate(keyframes, options) {
+      animateCalls.push({ keyframes, options });
+      return { finished: Promise.resolve(), cancel() {} };
+    }
+  };
+  const graveEl = {
+    getBoundingClientRect: () => ({ left: 680, top: 440, width: 64, height: 92 })
+  };
+
+  globalThis.window = {
+    matchMedia: () => ({ matches: false })
+  };
+  globalThis.document = {
+    body: {
+      appendChild() {
+        appendCount += 1;
+      }
+    },
+    querySelector: (selector) => (selector === '[data-js="grave-me"]' ? graveEl : null)
+  };
+
+  try {
+    const runDirect = createDuelHandDiscardMotion([sourceCard], 'me', {
+      flightDuration: 420,
+      direct: true
+    });
+    await runDirect();
+    assert.equal(cloneCount, 0);
+    assert.equal(appendCount, 0);
+    assert.equal(animateCalls.length, 1);
+    assert.equal(animateCalls[0].options.delay, 0);
+    assert.equal(animateCalls[0].options.fill, 'forwards');
+  } finally {
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
     if (previousDocument === undefined) delete globalThis.document;

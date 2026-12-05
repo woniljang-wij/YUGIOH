@@ -1,12 +1,48 @@
 import { useEffect, useRef } from 'react';
 
 const CHEST_TIERS = [
-  { style: 'antique', wood: '#754321', trim: 0xb8783f, darkTrim: 0x58391f, gem: 0xd7a45a },
-  { style: 'ruby', wood: '#762e38', trim: 0xc27b57, darkTrim: 0x62313a, gem: 0xff315c },
-  { style: 'frost', wood: '#477c91', trim: 0xc9f0f7, darkTrim: 0x3c617b, gem: 0x48d9ff },
-  { style: 'dragon', wood: '#a87616', trim: 0xffd66b, darkTrim: 0x704619, gem: 0xff3d31 },
-  { style: 'relic', wood: '#30283e', trim: 0xa88bd2, darkTrim: 0x161522, gem: 0xd74aff }
+  { style: 'antique', wood: '#7b451f', trim: 0xd99b43, darkTrim: 0x4c2912, gem: 0xffcc4d },
+  { style: 'ruby', wood: '#961e28', trim: 0xb76850, darkTrim: 0x4b1218, gem: 0xff2d4e },
+  { style: 'frost', wood: '#487da8', trim: 0xdaf3ff, darkTrim: 0x264866, gem: 0x62e5ff },
+  { style: 'dragon', wood: '#cc8a14', trim: 0xffe06b, darkTrim: 0x70460b, gem: 0xff3b28 },
+  { style: 'relic', wood: '#572794', trim: 0xc2b2f5, darkTrim: 0x241242, gem: 0xde61ff }
 ];
+
+const THRESHOLD_TIER_MAP = {
+  50: 0,
+  100: 1,
+  200: 2,
+  300: 3,
+  500: 4
+};
+
+function resolveChestTierIndex(chest, fallbackIndex) {
+  if (Number.isInteger(chest?.tierIndex)) {
+    return Math.max(0, Math.min(CHEST_TIERS.length - 1, chest.tierIndex));
+  }
+  if (chest?.threshold in THRESHOLD_TIER_MAP) {
+    return THRESHOLD_TIER_MAP[chest.threshold];
+  }
+  return Math.max(0, Math.min(CHEST_TIERS.length - 1, fallbackIndex));
+}
+
+function createInteriorGlowTexture(colorHex) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const r = (colorHex >> 16) & 255;
+  const g = (colorHex >> 8) & 255;
+  const b = colorHex & 255;
+  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
+  grad.addColorStop(0, 'rgba(255, 246, 198, 0.95)');
+  grad.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, 0.65)`);
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  return canvas;
+}
 
 function createWoodTexture(THREE, baseColor, style) {
   const canvas = document.createElement('canvas');
@@ -175,6 +211,16 @@ function createLid(THREE, pivot, tier, wood, metal, darkMetal, index) {
   shell.receiveShadow = true;
   pivot.add(shell);
 
+  // Inner lid lining so opening the chest reveals a finished dark underside
+  const lidLinerMaterial = new THREE.MeshStandardMaterial({
+    color: 0x181022,
+    roughness: 0.78,
+    metalness: 0.22
+  });
+  const lidLiner = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.03, 0.78), lidLinerMaterial);
+  lidLiner.position.set(0, 0.015, 0.43);
+  pivot.add(lidLiner);
+
   for (const z of [0.09, 0.44, 0.79]) {
     const points = [];
     for (let step = 0; step <= 20; step += 1) {
@@ -232,7 +278,8 @@ function createLid(THREE, pivot, tier, wood, metal, darkMetal, index) {
 }
 
 function createChest(THREE, chest, index) {
-  const tier = CHEST_TIERS[Math.min(CHEST_TIERS.length - 1, index)];
+  const tierIndex = resolveChestTierIndex(chest, index);
+  const tier = CHEST_TIERS[tierIndex];
   const group = new THREE.Group();
   const texture = createWoodTexture(THREE, tier.wood, tier.style);
   const wood = new THREE.MeshPhysicalMaterial({
@@ -301,7 +348,40 @@ function createChest(THREE, chest, index) {
   const lidPivot = new THREE.Group();
   lidPivot.position.set(0, 0.39, -0.43);
   group.add(lidPivot);
-  createLid(THREE, lidPivot, tier, frontMaterial, metal, darkMetal, index);
+  createLid(THREE, lidPivot, tier, frontMaterial, metal, darkMetal, tierIndex);
+
+  // Chest opening cavity, velvet bed & warm inner glow visible when opened
+  const interiorRim = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.032, 0.8), metal);
+  interiorRim.position.set(0, 0.405, 0);
+  group.add(interiorRim);
+
+  const velvetBed = new THREE.Mesh(
+    new THREE.BoxGeometry(1.12, 0.038, 0.66),
+    new THREE.MeshStandardMaterial({ color: 0x130b1c, roughness: 0.88, metalness: 0.14 })
+  );
+  velvetBed.position.set(0, 0.412, 0);
+  group.add(velvetBed);
+
+  const glowCanvas = createInteriorGlowTexture(tier.gem);
+  let interiorGlowTexture = null;
+  if (glowCanvas) {
+    interiorGlowTexture = new THREE.CanvasTexture(glowCanvas);
+    interiorGlowTexture.colorSpace = THREE.SRGBColorSpace;
+  }
+  const interiorGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.04, 0.6),
+    new THREE.MeshBasicMaterial({
+      map: interiorGlowTexture,
+      color: 0xffffff,
+      transparent: true,
+      opacity: chest.claimed ? 0.55 : 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    })
+  );
+  interiorGlow.rotation.x = -Math.PI / 2;
+  interiorGlow.position.set(0, 0.436, 0.02);
+  group.add(interiorGlow);
 
   for (const x of [-0.43, 0, 0.43]) {
     const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.2, 12), metal);
@@ -315,7 +395,7 @@ function createChest(THREE, chest, index) {
     group.add(hingePin);
   }
 
-  const bands = index === 0 ? [-0.56, 0, 0.56] : [-0.55, 0.55];
+  const bands = tierIndex === 0 ? [-0.56, 0, 0.56] : [-0.55, 0.55];
   for (const x of bands) {
     makePlate(THREE, group, 0.075, 0.88, 0.065, metal, [x, -0.04, 0.49], 0.012);
     for (const y of [-0.43, -0.19, 0.17, 0.32]) {
@@ -340,14 +420,14 @@ function createChest(THREE, chest, index) {
     for (const y of [-0.39, 0.25]) addRivet(THREE, group, x, y, 0.49, metal, darkMetal, 0.021);
   }
 
-  if (index === 1) {
+  if (tierIndex === 1) {
     for (const side of [-1, 1]) {
       makePlate(THREE, group, 0.14, 0.3, 0.04, metal, [side * 0.32, 0.03, 0.52], 0.025)
         .rotation.z = side * Math.PI / 4;
       addGem(THREE, group, tier, side * 0.32, 0.03, 0.56, 0.42);
     }
   }
-  if (index === 2) {
+  if (tierIndex === 2) {
     const ice = new THREE.MeshPhysicalMaterial({
       color: 0xcaf7ff,
       emissive: 0x48cfff,
@@ -372,7 +452,7 @@ function createChest(THREE, chest, index) {
     fin.position.set(0, 0.37, 0.54);
     group.add(fin);
   }
-  if (index === 3) {
+  if (tierIndex === 3) {
     const dragonMaterial = new THREE.MeshPhysicalMaterial({
       color: 0xffd970,
       metalness: 0.9,
@@ -395,7 +475,7 @@ function createChest(THREE, chest, index) {
       group.add(horn);
     }
   }
-  if (index === 4) {
+  if (tierIndex === 4) {
     const bone = new THREE.MeshPhysicalMaterial({
       color: 0xd9cce8,
       metalness: 0.72,
@@ -463,9 +543,11 @@ function createChest(THREE, chest, index) {
   return {
     id: chest.id,
     threshold: chest.threshold,
+    tierIndex,
     group,
     lidPivot,
     glow,
+    interiorGlow,
     jewelLight,
     particles,
     index,
@@ -551,9 +633,9 @@ function MissionChestsCanvas({ chests, hoveredChestId = '' }) {
         renderer.toneMappingExposure = 1.12;
         scene = new THREE.Scene();
         camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
-        camera.position.set(0, 3.95, 10);
-        camera.lookAt(0, 0.16, 0);
-        scene.add(new THREE.HemisphereLight(0xd8efff, 0x261726, 1.15));
+        camera.position.set(0, 1.55, 10.2);
+        camera.lookAt(0, 0.08, 0);
+        scene.add(new THREE.HemisphereLight(0xd8efff, 0x261726, 1.35));
         const keyLight = new THREE.DirectionalLight(0xffe1c0, 4.1);
         keyLight.position.set(-3, 5, 6);
         keyLight.castShadow = true;
@@ -573,7 +655,7 @@ function MissionChestsCanvas({ chests, hoveredChestId = '' }) {
         rimLight.position.set(2, 3, -5);
         scene.add(rimLight);
 
-        const chestBaseY = 0.04;
+        const chestBaseY = -0.02;
         chestModelsRef.current = chestsRef.current.map((chest, index) => {
           const chestModel = createChest(THREE, chest, index);
           scene.add(chestModel.group);
@@ -585,27 +667,27 @@ function MissionChestsCanvas({ chests, hoveredChestId = '' }) {
           if (!bounds.width || !bounds.height) return;
           renderer.setSize(bounds.width, bounds.height, false);
           camera.aspect = bounds.width / bounds.height;
-          const originalViewHeight = 1.38;
-          const halfViewHeight = originalViewHeight;
+          const totalChests = chestModelsRef.current.length;
+          const halfViewHeight = totalChests <= 1 ? 1.44 : 1.36;
           const centerY = 0.16;
           camera.left = -halfViewHeight * camera.aspect;
           camera.right = halfViewHeight * camera.aspect;
           camera.top = halfViewHeight;
           camera.bottom = -halfViewHeight;
-          camera.position.set(0, 3.95, 10);
+          camera.position.set(0, 1.55, 10.2);
           camera.lookAt(0, centerY, 0);
           camera.updateProjectionMatrix();
           const halfViewWidth = halfViewHeight * camera.aspect;
-          chestModelsRef.current.forEach(({ group, threshold }) => {
-            const position = chestModelsRef.current.length === 1
+          chestModelsRef.current.forEach(({ group, index }) => {
+            const position = totalChests <= 1
               ? 50
-              : 5 + threshold / 500 * 90;
+              : 10 + (index / Math.max(1, totalChests - 1)) * 80;
             group.position.set(
               (position / 50 - 1) * halfViewWidth,
               chestBaseY,
               0
             );
-            group.scale.setScalar(1);
+            group.scale.setScalar(totalChests <= 1 ? 1.08 : 0.96);
           });
         };
         resizeObserver = new ResizeObserver(resize);
@@ -625,29 +707,41 @@ function MissionChestsCanvas({ chests, hoveredChestId = '' }) {
             : 1;
           lastFrameTime = time;
           chestModelsRef.current.forEach((model) => {
-            const { id, group, lidPivot, glow, jewelLight, particles, index } = model;
+            const { id, group, lidPivot, glow, interiorGlow, jewelLight, particles, index, tierIndex } = model;
             const state = chestsRef.current.find((entry) => entry.id === id);
             if (!state) return;
-            const eligible = state.unlocked && !state.claimed;
+            const claimed = Boolean(state.claimed);
+            const eligible = Boolean(state.unlocked) && !claimed;
             const hovered = hoveredChestIdRef.current === id;
-            const targetLidOpen = state.claimed ? 1 : 0;
+            const targetLidOpen = claimed ? 1 : 0;
             model.lidOpen += Math.sign(targetLidOpen - model.lidOpen)
-              * Math.min(Math.abs(targetLidOpen - model.lidOpen), 0.035 * frameScale);
+              * Math.min(Math.abs(targetLidOpen - model.lidOpen), 0.055 * frameScale);
+            const easedOpen = model.lidOpen * (2 - model.lidOpen);
             model.hover += ((hovered ? 1 : 0) - model.hover)
               * (1 - (1 - 0.14) ** frameScale);
             group.position.y = chestBaseY
-              + Math.sin(time * 0.0014 + index * 1.7) * 0.014
-              + model.hover * 0.055
-              + (eligible ? Math.sin(time * 0.002 + index) * 0.018 : 0);
-            group.scale.setScalar(1 + model.hover * 0.035);
-            model.wood.emissive.setRGB(0.035 * model.hover, 0.018 * model.hover, 0.008 * model.hover);
-            model.metal.emissive.setRGB(0.025 * model.hover, 0.03 * model.hover, 0.045 * model.hover);
-            lidPivot.rotation.x = -0.92 * model.lidOpen;
+              + (claimed ? -0.02 : Math.sin(time * 0.0014 + index * 1.7) * 0.014)
+              + model.hover * 0.06
+              + (eligible ? Math.sin(time * 0.002 + index) * 0.022 : 0);
+            const baseScale = chestsRef.current.length <= 1 ? 1.08 : 0.96;
+            group.scale.setScalar(baseScale * (1 + model.hover * 0.06));
+            model.wood.emissive.setRGB(0.04 * model.hover, 0.02 * model.hover, 0.01 * model.hover);
+            model.metal.emissive.setRGB(0.03 * model.hover, 0.035 * model.hover, 0.05 * model.hover);
+            if (easedOpen > 0.001) {
+              lidPivot.rotation.x = -0.84 * easedOpen;
+            } else {
+              lidPivot.rotation.x = eligible ? -0.16 - Math.sin(time * 0.003 + index) * 0.06 : 0;
+            }
+            if (interiorGlow?.material) {
+              interiorGlow.material.opacity = easedOpen * (0.48 + Math.sin(time * 0.002 + index) * 0.08);
+            }
             glow.material.opacity = eligible
-              ? 0.3 + Math.sin(time * 0.003 + index) * 0.12
-              : 0;
-            jewelLight.intensity = (index === 4 ? 0.95 : 0.5)
-              + (eligible ? 0.55 + Math.sin(time * 0.003 + index) * 0.16 : 0);
+              ? 0.4 + Math.sin(time * 0.003 + index) * 0.14
+              : claimed
+                ? 0.14
+                : 0;
+            jewelLight.intensity = (tierIndex === 4 ? 1.05 : 0.55)
+              + (eligible ? 0.65 + Math.sin(time * 0.003 + index) * 0.18 : 0);
             const positions = particles.geometry.getAttribute('position');
             for (let particleIndex = 0; particleIndex < positions.count; particleIndex += 1) {
               const angle = time * 0.0012 + particleIndex * Math.PI * 2 / positions.count + index;
@@ -660,9 +754,10 @@ function MissionChestsCanvas({ chests, hoveredChestId = '' }) {
               );
             }
             positions.needsUpdate = true;
-            particles.material.opacity = eligible ? 0.7 : 0;
-            group.rotation.y = Math.sin(time * 0.0006 + index * 1.3) * 0.012
-              + model.hover * 0.025;
+            particles.material.opacity = eligible ? 0.76 : 0;
+            group.rotation.y = (claimed ? -0.28 : -0.32)
+              + (claimed ? 0 : Math.sin(time * 0.0008 + index * 1.3) * 0.035)
+              + model.hover * 0.09;
           });
           renderer.render(scene, camera);
         };

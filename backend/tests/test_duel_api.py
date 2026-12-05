@@ -11,8 +11,15 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app import (
+    _duel_matches,
     _duel_sessions,
     _duel_sessions_lock,
+    _pvp_matchmaking_lock,
+    _pvp_matchmaking_queue,
+    _pvp_matchmaking_results,
+    _pvp_rooms,
+    _pvp_rooms_lock,
+    _user_room_codes,
     _build_duel_ai_deck,
     _load_card_catalog,
     _public_duel_state,
@@ -48,6 +55,13 @@ class DuelApiTests(unittest.TestCase):
     def setUp(self):
         with _duel_sessions_lock:
             _duel_sessions.clear()
+            _duel_matches.clear()
+        with _pvp_rooms_lock:
+            _pvp_rooms.clear()
+            _user_room_codes.clear()
+        with _pvp_matchmaking_lock:
+            _pvp_matchmaking_queue.clear()
+            _pvp_matchmaking_results.clear()
         self.user = {
             "id": 71,
             "username": "player",
@@ -1349,13 +1363,14 @@ class DuelApiTests(unittest.TestCase):
             )
 
             self.assertTrue(ai._ai_activate_best_main_spell(state), card_id)
+            st_owner = "player" if card_id == "s-nibelungs-ring" else "ai"
             equipped_card = next(
-                card for card in state["players"]["ai"]["spell_trap_zone"]
+                card for card in state["players"][st_owner]["spell_trap_zone"]
                 if card and card["card_id"] == card_id
             )
             expected_target = (
                 opponent_monster["instance_id"]
-                if card_id == "s-mask-of-the-accursed"
+                if card_id in {"s-mask-of-the-accursed", "s-nibelungs-ring"}
                 else ai_monster["instance_id"]
             )
             self.assertEqual(
@@ -1434,6 +1449,373 @@ class DuelApiTests(unittest.TestCase):
         self.assertEqual(summoned["card_id"], self.low_level_monster["id"])
         self.assertEqual(summoned["position"], "defense")
         self.assertFalse(summoned["face_down"])
+
+    def test_pvp_room_flow_dual_perspective_and_turn_handoff(self):
+        guest_user = {
+            "id": 88,
+            "username": "guest",
+            "player_name": "Đối thủ PvP",
+            "selected_character_id": "yugi-muto",
+        }
+        p1_member = {
+            "user_id": self.user["id"],
+            "username": self.user["username"],
+            "player_name": self.user["player_name"],
+            "selected_character_id": self.user["selected_character_id"],
+            "level": 3,
+            "xp": 40,
+            "xp_to_next": 100,
+            "duel_wins": 2,
+            "selected_deck_number": 1,
+            "deck_error": None,
+        }
+        p2_member = {
+            "user_id": guest_user["id"],
+            "username": guest_user["username"],
+            "player_name": guest_user["player_name"],
+            "selected_character_id": guest_user["selected_character_id"],
+            "level": 2,
+            "xp": 15,
+            "xp_to_next": 100,
+            "duel_wins": 1,
+            "selected_deck_number": 1,
+            "deck_error": None,
+        }
+        valid_deck = {
+            "number": 1,
+            "name": "Bộ PvP",
+            "main_cards": deepcopy(self.main_cards),
+            "extra_cards": [],
+        }
+
+        def member_for(_cursor, user_obj):
+            uid = user_obj["id"]
+            if uid == self.user["id"]:
+                return deepcopy(p1_member)
+            if uid == guest_user["id"]:
+                return deepcopy(p2_member)
+            return None
+
+        with patch("app._ensure_schema"), patch(
+            "app.pyodbc.connect", return_value=DuelApiConnection()
+        ), patch("app._load_room_member", side_effect=member_for), patch(
+            "app._load_selected_duel_deck",
+            side_effect=lambda _cursor, _uid, **_kw: (
+                deepcopy(valid_deck),
+                deepcopy(self.snapshot),
+                None,
+            ),
+        ):
+            client_p1 = flask_app.test_client()
+            client_p2 = flask_app.test_client()
+
+            with patch("app._current_user", return_value=self.user):
+                created = client_p1.post("/api/arena/rooms")
+            self.assertEqual(created.status_code, 201, created.json)
+            room_code = created.json["room"]["code"]
+            self.assertEqual(created.json["room"]["viewer_slot"], "left")
+
+            with patch("app._current_user", return_value=guest_user):
+                joined = client_p2.post("/api/arena/rooms/join", json={"code": room_code})
+            self.assertEqual(joined.status_code, 200, joined.json)
+            self.assertEqual(joined.json["room"]["viewer_slot"], "right")
+
+            with patch("app._current_user", return_value=guest_user):
+                spectate = client_p2.post(
+                    f"/api/arena/rooms/{room_code}/seat", json={"action": "toggle"}
+                )
+            self.assertEqual(spectate.status_code, 200)
+            self.assertEqual(spectate.json["room"]["viewer_slot"], "top")
+
+            with patch("app._current_user", return_value=self.user):
+                blocked_start = client_p1.post(f"/api/arena/rooms/{room_code}/start")
+            self.assertEqual(blocked_start.status_code, 409)
+
+            with patch("app._current_user", return_value=guest_user):
+                rejoin_battle = client_p2.post(
+                    f"/api/arena/rooms/{room_code}/seat", json={"action": "toggle"}
+                )
+            self.assertEqual(rejoin_battle.json["room"]["viewer_slot"], "right")
+
+            with patch("app._current_user", return_value=self.user), patch(
+                "app.secrets.choice", return_value="player"
+            ):
+                started = client_p1.post(f"/api/arena/rooms/{room_code}/start")
+            self.assertEqual(started.status_code, 201, started.json)
+            match_id = started.json["match_id"]
+
+            with patch("app._current_user", return_value=guest_user):
+                room_poll = client_p2.get(f"/api/arena/rooms/{room_code}")
+            self.assertEqual(room_poll.json["room"]["status"], "playing")
+            self.assertEqual(room_poll.json["room"]["match_id"], match_id)
+
+            with patch("app._current_user", return_value=self.user):
+                p1_state = client_p1.get(f"/api/duel/state?match_id={match_id}")
+            with patch("app._current_user", return_value=guest_user):
+                p2_state = client_p2.get(f"/api/duel/state?match_id={match_id}")
+
+            self.assertEqual(p1_state.json["match"]["viewer_side"], "player")
+            self.assertEqual(p2_state.json["match"]["viewer_side"], "ai")
+            self.assertEqual(
+                p1_state.json["match"]["players"]["ai"]["player_name"], "Đối thủ PvP"
+            )
+            self.assertEqual(
+                p2_state.json["match"]["players"]["player"]["player_name"],
+                "Tên tài khoản thật",
+            )
+            self.assertEqual(p1_state.json["match"]["players"]["ai"]["hand"], [])
+            self.assertEqual(p2_state.json["match"]["players"]["player"]["hand"], [])
+            self.assertEqual(len(p2_state.json["match"]["players"]["ai"]["hand"]), 5)
+
+            v1 = p2_state.json["version"]
+            with patch("app._current_user", return_value=guest_user):
+                unchanged = client_p2.get(
+                    f"/api/duel/state?match_id={match_id}&since_version={v1}"
+                )
+            self.assertTrue(unchanged.json["unchanged"])
+
+            # P1 advances through turn 1 phases -> passes to P2 draw without AI automation
+            with patch("app._current_user", return_value=self.user):
+                for _ in range(5):
+                    p1_end = client_p1.post(
+                        "/api/duel/action",
+                        json={"match_id": match_id, "action": {"type": "advance_phase"}},
+                    )
+                    self.assertEqual(p1_end.status_code, 200, p1_end.json)
+            self.assertEqual(p1_end.json["match"]["turn_player"], "ai")
+            self.assertEqual(p1_end.json["match"]["phase"], "draw")
+            self.assertEqual(p1_end.json["match"]["turn"], 2)
+
+            with patch("app._current_user", return_value=guest_user):
+                p2_poll = client_p2.get(
+                    f"/api/duel/state?match_id={match_id}&since_version={v1}"
+                )
+            self.assertFalse(p2_poll.json.get("unchanged", False))
+            self.assertEqual(p2_poll.json["match"]["turn_player"], "ai")
+            self.assertTrue(
+                any(ev["actor_side"] == "opp" for ev in p2_poll.json["pvp_events"])
+            )
+
+            # P2 abandons -> P1 sees victory and abandon_by == "ai"
+            with patch("app._current_user", return_value=guest_user):
+                abandoned = client_p2.post(
+                    "/api/duel/abandon", json={"match_id": match_id}
+                )
+            self.assertEqual(abandoned.status_code, 200)
+
+            with patch("app._current_user", return_value=self.user):
+                p1_after_abandon = client_p1.get(f"/api/duel/state?match_id={match_id}")
+            self.assertTrue(p1_after_abandon.json["match"]["over"])
+            self.assertEqual(p1_after_abandon.json["match"]["winner"], "player")
+            self.assertEqual(p1_after_abandon.json["match"]["abandon_by"], "ai")
+
+    def test_pvp_quick_matchmaking_queue_pairs_two_players_and_supports_cancel(self):
+        guest_user = {
+            "id": 99,
+            "username": "guest2",
+            "player_name": "Pháp Sư B",
+            "selected_character_id": "yugi-muto",
+        }
+        p1_member = {
+            "user_id": self.user["id"],
+            "username": self.user["username"],
+            "player_name": self.user["player_name"],
+            "selected_character_id": self.user["selected_character_id"],
+            "selected_deck_number": 1,
+            "deck_error": None,
+        }
+        p2_member = {
+            "user_id": guest_user["id"],
+            "username": guest_user["username"],
+            "player_name": guest_user["player_name"],
+            "selected_character_id": guest_user["selected_character_id"],
+            "selected_deck_number": 1,
+            "deck_error": None,
+        }
+        valid_deck = {
+            "number": 1,
+            "name": "Bộ PvP",
+            "main_cards": deepcopy(self.main_cards),
+            "extra_cards": [],
+        }
+
+        def member_for(_cursor, user_obj):
+            uid = user_obj["id"]
+            if uid == self.user["id"]:
+                return deepcopy(p1_member)
+            if uid == guest_user["id"]:
+                return deepcopy(p2_member)
+            return None
+
+        with patch("app._ensure_schema"), patch(
+            "app.pyodbc.connect", return_value=DuelApiConnection()
+        ), patch("app._load_room_member", side_effect=member_for), patch(
+            "app._load_selected_duel_deck",
+            side_effect=lambda _cursor, _uid, **_kw: (
+                deepcopy(valid_deck),
+                deepcopy(self.snapshot),
+                None,
+            ),
+        ):
+            client_p1 = flask_app.test_client()
+            client_p2 = flask_app.test_client()
+
+            # P1 joins queue and waits, then cancels before rematching
+            with patch("app._current_user", return_value=self.user):
+                join1 = client_p1.post("/api/arena/matchmaking/join")
+                status1 = client_p1.get("/api/arena/matchmaking/status")
+                canceled = client_p1.post("/api/arena/matchmaking/cancel")
+                status_after_cancel = client_p1.get("/api/arena/matchmaking/status")
+            self.assertEqual(join1.status_code, 200)
+            self.assertEqual(join1.json["status"], "searching")
+            self.assertEqual(status1.json["status"], "searching")
+            self.assertEqual(canceled.json["status"], "idle")
+            self.assertEqual(status_after_cancel.json["status"], "idle")
+
+            # P1 rejoins, then P2 joins and both match into a PvP duel
+            with patch("app._current_user", return_value=self.user):
+                join_again = client_p1.post("/api/arena/matchmaking/join")
+            self.assertEqual(join_again.json["status"], "searching")
+
+            with patch("app._current_user", return_value=guest_user), patch(
+                "app.secrets.choice", return_value="player"
+            ):
+                matched_p2 = client_p2.post("/api/arena/matchmaking/join")
+            self.assertEqual(matched_p2.status_code, 201, matched_p2.json)
+            self.assertEqual(matched_p2.json["status"], "matched")
+            match_id = matched_p2.json["match_id"]
+
+            with patch("app._current_user", return_value=self.user):
+                matched_p1 = client_p1.get("/api/arena/matchmaking/status")
+            self.assertEqual(matched_p1.json["status"], "matched")
+            self.assertEqual(matched_p1.json["match_id"], match_id)
+
+            with patch("app._current_user", return_value=self.user):
+                p1_duel = client_p1.get(f"/api/duel/state?match_id={match_id}")
+            with patch("app._current_user", return_value=guest_user):
+                p2_duel = client_p2.get(f"/api/duel/state?match_id={match_id}")
+            self.assertEqual(p1_duel.status_code, 200)
+            self.assertEqual(p2_duel.status_code, 200)
+            self.assertEqual(p1_duel.json["match"]["viewer_side"], "player")
+            self.assertEqual(p2_duel.json["match"]["viewer_side"], "ai")
+
+    def test_solemn_wishes_auto_activates_at_controllers_next_turn_draw_phase(self):
+        started = self._start_duel()
+        match_id = started.json["match"]["match_id"]
+        with _duel_sessions_lock:
+            state = _duel_sessions[self.user["id"]]["state"]
+            state["phase"] = "main1"
+            state["players"]["ai"]["hand"] = []
+            state["players"]["ai"]["deck"] = [
+                card
+                for card in state["players"]["ai"]["deck"]
+                if card.get("category") != "monster"
+            ][:5] or state["players"]["ai"]["deck"][:1]
+            blocker = self._add_catalog_card_to_zone(
+                state, "player", self.high_level_monster["id"], "monster_zone", 0
+            )
+            blocker["face_down"] = False
+            blocker["position"] = "defense"
+            solemn = self._add_catalog_card_to_zone(
+                state, "player", "t-solemn-wishes", "hand", 0
+            )
+
+        placed = self._act(
+            match_id,
+            {
+                "type": "set_card",
+                "instance_id": solemn["instance_id"],
+                "zone_index": 1,
+            },
+        )
+        self.assertEqual(placed.status_code, 200, placed.json)
+        self.assertTrue(placed.json["match"]["players"]["player"]["spell_trap_zone"][1]["face_down"])
+
+        # Advance main1 -> main2 -> end -> AI turn 2 -> Player turn 3 draw
+        for _ in range(3):
+            res = self._act(match_id, {"type": "advance_phase"})
+            self.assertEqual(res.status_code, 200, res.json)
+
+        match = res.json["match"]
+        self.assertEqual(match["turn"], 3)
+        self.assertEqual(match["turn_player"], "player")
+        self.assertEqual(match["phase"], "draw")
+        trap = match["players"]["player"]["spell_trap_zone"][1]
+        self.assertFalse(trap["face_down"])
+        self.assertEqual(match["players"]["player"]["lp"], 8500)
+
+    def test_black_luster_soldier_effect_options_and_triggers_in_api(self):
+        started = self._start_duel()
+        match_id = started.json["match"]["match_id"]
+        with _duel_sessions_lock:
+            state = _duel_sessions[self.user["id"]]["state"]
+            state["turn"] = 2
+            state["turn_player"] = "player"
+            state["phase"] = "main2"
+            soldier = self._add_catalog_card_to_zone(
+                state,
+                "player",
+                "m-black-luster-soldier-envoy-of-the-beginning",
+                "monster_zone",
+                0,
+            )
+            soldier["face_down"] = False
+            soldier["position"] = "attack"
+            own_ally = self._add_catalog_card_to_zone(
+                state, "player", self.low_level_monster["id"], "monster_zone", 1
+            )
+            own_ally["face_down"] = False
+            opp_face_down = self._add_catalog_card_to_zone(
+                state, "ai", self.low_level_monster["id"], "monster_zone", 0
+            )
+            opp_face_down["face_down"] = True
+            opp_face_down["position"] = "defense"
+
+        res = self.client.get(f"/api/duel/state?match_id={match_id}")
+        self.assertEqual(res.status_code, 200)
+        soldier_view = res.json["match"]["players"]["player"]["monster_zone"][0]
+        self.assertEqual(
+            soldier_view["effect_options"][0]["valid_target_instance_ids"],
+            [opp_face_down["instance_id"]],
+        )
+
+        # Nếu Chiến Binh Giáp Đen đã tấn công trong lượt -> ẩn effect_options ở Main Phase 2.
+        with _duel_sessions_lock:
+            _duel_sessions[self.user["id"]]["state"]["attacked"]["player"] = [
+                soldier["instance_id"]
+            ]
+        attacked_view = (
+            self.client.get(f"/api/duel/state?match_id={match_id}")
+            .json["match"]["players"]["player"]["monster_zone"][0]
+        )
+        self.assertNotIn("effect_options", attacked_view)
+
+        # Kích hoạt loại bỏ quái thú úp đối thủ -> đi thẳng vào banished + ghi last_black_luster_triggers.
+        with _duel_sessions_lock:
+            _duel_sessions[self.user["id"]]["state"]["attacked"]["player"] = []
+        act_res = self._act(
+            match_id,
+            {
+                "type": "activate_effect",
+                "source_instance_id": soldier["instance_id"],
+                "effect_id": "banish_monster",
+                "target_instance_ids": [opp_face_down["instance_id"]],
+            },
+        )
+        self.assertEqual(act_res.status_code, 200, act_res.json)
+        match = act_res.json["match"]
+        while match["chain"]["status"] == "open":
+            act_res = self._act(match_id, {"type": "pass_chain"})
+            self.assertEqual(act_res.status_code, 200, act_res.json)
+            match = act_res.json["match"]
+        self.assertIsNone(match["players"]["ai"]["monster_zone"][0])
+        self.assertEqual(
+            [c["instance_id"] for c in match["players"]["ai"]["banished"]],
+            [opp_face_down["instance_id"]],
+        )
+        self.assertEqual(match["players"]["ai"]["graveyard"], [])
+        self.assertEqual(len(match["last_black_luster_triggers"]), 1)
+        self.assertTrue(match["last_black_luster_triggers"][0]["banished"])
 
 
 if __name__ == "__main__":

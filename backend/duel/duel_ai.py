@@ -7,11 +7,15 @@ from itertools import combinations
 from typing import Any, Mapping
 
 from .duel_effects import (
+    CLONING_TRAP_ID,
     EQUIP_SPELL_IDS,
     SPELL_RECOVERY_RULES,
+    TRAP_HOLE_ID,
     _can_be_special_summoned,
     _special_summon,
+    activate_ready_solemn_wishes,
     apply_draw_triggers,
+    can_change_battle_position,
     can_declare_attack,
     complete_pending_discard,
     monster_effects_are_negated,
@@ -21,10 +25,13 @@ from .duel_effects import (
 from .duel_engine import (
     CRUSH_CARD_VIRUS_GY_LOCK,
     DuelRuleError,
+    NIBELUNGS_RING_ID,
+    can_direct_attack_through_nibelungs_ring,
     current_stats,
     draw_cards,
     expire_effects,
     find_card,
+    is_equipped_with_nibelungs_ring,
     move_card,
     opponent_of,
 )
@@ -39,6 +46,36 @@ GOD_CARD_IDS = frozenset(
 )
 HORAKHTY_ID = "m-the-creator-god-of-light-horakhty"
 VALKYRION_ID = "m-valkyrion-the-magna-warrior"
+OPPONENT_CHAIN_RESPONSE_CARD_IDS = frozenset(
+    {
+        "t-trap-jammer",
+        "t-seven-tools-of-the-bandit",
+        "t-solemn-judgment",
+        "t-dark-bribe",
+        "t-magic-jammer",
+        "s-mystical-space-typhoon",
+        "m-kuriboh",
+        "m-electromagnetic-turtle",
+    }
+)
+
+
+def filter_chain_response_options_for_player(
+    state: Mapping[str, Any],
+    player: str,
+    options: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Keep only valid counter/interrupt responses once the opponent has added a Chain link."""
+    links = state.get("chain", {}).get("links") or []
+    opponent = opponent_of(player)
+    if not any(link.get("player") == opponent for link in links):
+        return list(options)
+    return [
+        option
+        for option in options
+        if option.get("card_id") in OPPONENT_CHAIN_RESPONSE_CARD_IDS
+    ]
+BLACK_LUSTER_SOLDIER_ID = "m-black-luster-soldier-envoy-of-the-beginning"
 CHAOS_EMPEROR_ID = "m-chaos-emperor-dragon-envoy-of-the-end"
 CHAOS_LEVIANEER_ID = "m-chaos-dragon-levianeer"
 VALKYRION_MATERIAL_IDS = (
@@ -53,6 +90,18 @@ class DuelAIMixin:
 
     # Bắt đầu lượt AI: rút bài, xử lý Standby và khởi động Main Phase.
     def _run_ai_turn(self, state: dict[str, Any]) -> None:
+        if state.get("mode", "ai") == "pvp":
+            next_player = opponent_of(state["turn_player"])
+            state.pop("_ai_turn_stages", None)
+            state.pop("_pending_ai_turn", None)
+            state["turn"] += 1
+            state["turn_player"] = next_player
+            state["phase"] = "draw"
+            state["drawn_this_turn"] = False
+            state["normal_summon_used"][next_player] = False
+            state["attacked"][next_player] = []
+            activate_ready_solemn_wishes(state, next_player)
+            return
         state.setdefault("_ai_turn_stages", [])
         state["turn"] += 1
         state["turn_player"] = "ai"
@@ -62,7 +111,6 @@ class DuelAIMixin:
         state["attacked"]["ai"] = []
         if not state.get("over"):
             self._draw_ai_turn_card(state)
-            self._record_ai_turn_stage(state, "draw")
         if not state.get("over"):
             state["phase"] = "standby"
             before_standby = self._ai_stage_snapshot(state)
@@ -103,32 +151,38 @@ class DuelAIMixin:
                 if state.get("pending_decision") or state.get("chain", {}).get("status") != "closed":
                     return
                 if self._ai_activate_best_main_spell(state):
-                    self._record_ai_turn_stage(state, "spell")
+                    self._record_ai_turn_stage_if_needed(state, "spell")
                     if state.get("pending_decision") or state.get("chain", {}).get("status") != "closed":
                         return
                     continue
                 before_union_effect = self._ai_stage_snapshot(state)
                 self._ai_use_union_monsters(state)
                 if self._ai_stage_state_changed(before_union_effect, state):
-                    self._resolve_pending_card_triggers(state)
-                    self._record_ai_turn_stage(state, "effect")
+                    self._resolve_ai_summon_triggers(state, "effect")
                     if state.get("pending_decision") or state.get("chain", {}).get("status") != "closed":
                         return
                     continue
                 if self._ai_summon_tricky(state):
-                    self._resolve_pending_card_triggers(state)
-                    self._record_ai_turn_stage(state, "summon")
+                    self._resolve_ai_summon_triggers(state, "summon")
                     if state.get("pending_decision") or state.get("chain", {}).get("status") != "closed":
                         return
                     continue
                 before_card_action = self._ai_stage_snapshot(state)
                 self._set_ai_card(state)
                 if self._ai_stage_state_changed(before_card_action, state):
-                    self._resolve_pending_card_triggers(state)
-                    self._record_ai_turn_stage(
+                    self._resolve_ai_summon_triggers(
                         state,
                         self._ai_card_action_stage_type(before_card_action, state),
                     )
+                    if state.get("pending_decision") or state.get("chain", {}).get("status") != "closed":
+                        return
+                    continue
+                if self._ai_use_chaos_monster_effects(state):
+                    self._record_ai_turn_stage_if_needed(state, "effect")
+                    if state.get("pending_decision") or state.get("chain", {}).get("status") != "closed":
+                        return
+                    continue
+                if self._ai_adjust_battle_positions(state):
                     if state.get("pending_decision") or state.get("chain", {}).get("status") != "closed":
                         return
                     continue
@@ -139,7 +193,7 @@ class DuelAIMixin:
                 return
             pending_turn["stage"] = "battle"
 
-        if pending_turn.get("stage") == "battle":
+        if pending_turn.get("stage") == "battle" and state.get("phase") != "main2":
             state["phase"] = "battle"
             self._ai_battle_phase(state)
             if (
@@ -148,6 +202,8 @@ class DuelAIMixin:
                 or state.get("pending_battle")
             ):
                 return
+        if state.get("phase") == "main2" and state.get("_ai_turn_stages") is not None:
+            self._record_ai_turn_stage_if_needed(state, "phase")
         self._finish_ai_turn(state)
 
     @staticmethod
@@ -197,6 +253,31 @@ class DuelAIMixin:
         ):
             return "set"
         return "effect"
+
+    @staticmethod
+    def _has_pending_trap_hole_trigger(state: Mapping[str, Any]) -> bool:
+        return any(
+            trigger.get("card_id") in {TRAP_HOLE_ID, CLONING_TRAP_ID}
+            for trigger in state.get("pending_card_triggers", [])
+        )
+
+    def _record_ai_turn_stage_if_needed(
+        self, state: dict[str, Any], stage_type: str
+    ) -> None:
+        stages = state.get("_ai_turn_stages")
+        if stages and self._ai_stage_snapshot(state) == stages[-1].get("state"):
+            return
+        self._record_ai_turn_stage(state, stage_type)
+
+    def _resolve_ai_summon_triggers(
+        self, state: dict[str, Any], summon_stage_type: str
+    ) -> None:
+        if self._has_pending_trap_hole_trigger(state):
+            self._record_ai_turn_stage(state, summon_stage_type)
+            self._resolve_pending_card_triggers(state)
+            return
+        self._resolve_pending_card_triggers(state)
+        self._record_ai_turn_stage(state, summon_stage_type)
 
     @classmethod
     # Lưu loại hành động cùng trạng thái tương ứng để giao diện phát lại.
@@ -284,11 +365,12 @@ class DuelAIMixin:
                         if card_id in EQUIP_SPELL_IDS:
                             # Equip cards stay active, offsetting their hand-to-field value loss.
                             score += 8
-                            if card_id == "s-mask-of-the-accursed":
+                            if card_id in {"s-mask-of-the-accursed", NIBELUNGS_RING_ID}:
                                 target_id = target_instance_ids[0]
                                 target = find_card(resolved, target_id)
                                 if target and target[0] == opponent:
-                                    score += 16 + current_stats(
+                                    bonus = 18 if card_id == NIBELUNGS_RING_ID else 16
+                                    score += bonus + current_stats(
                                         resolved, target_id
                                     )["atk"] / 100
                                 else:
@@ -316,6 +398,8 @@ class DuelAIMixin:
         )
         state.clear()
         state.update(activated)
+        if state.get("_ai_turn_stages") is not None and state.get("chain", {}).get("status") == "open":
+            self._record_ai_turn_stage(state, "spell")
         self._advance_ai_chain_to_player_response(state)
         return True
 
@@ -349,6 +433,20 @@ class DuelAIMixin:
                         **attack_metadata,
                     )
                     return
+            if (
+                state.get("pending_battle")
+                and state.get("chain", {}).get("status") == "closed"
+                and not state.get("pending_decision")
+                and not state["pending_battle"].get("awaiting_resolution")
+            ):
+                if self._resolve_remaining_attack_traps(state):
+                    if self._advance_ai_chain_to_player_response(state):
+                        self._record_ai_turn_stage(
+                            state,
+                            "attack",
+                            **attack_metadata,
+                        )
+                        return
             if (
                 state.get("pending_battle")
                 and state.get("chain", {}).get("status") == "closed"
@@ -415,10 +513,14 @@ class DuelAIMixin:
             if monster
         ]
         attack_value = current_stats(state, attacker["instance_id"])["atk"]
-        if not opponent_monsters:
+        if not opponent_monsters or can_direct_attack_through_nibelungs_ring(
+            state, "ai"
+        ):
             return [(attack_value, attacker["instance_id"], None)]
         attack_options = []
         for defender in opponent_monsters:
+            if is_equipped_with_nibelungs_ring(state, defender["instance_id"]):
+                continue
             if defender.get("face_down", False):
                 attack_options.append(
                     (
@@ -530,11 +632,114 @@ class DuelAIMixin:
                 return True
         return False
 
+    # Đánh giá và kích hoạt hiệu ứng Chiến Binh Giáp Đen / Chúa Rồng Hùng Mạnh cho AI.
+    def _ai_use_chaos_monster_effects(self, state: dict[str, Any]) -> bool:
+        pending_turn = state.get("_pending_ai_turn")
+        if not isinstance(pending_turn, dict) or state.get("over"):
+            return False
+        tried_sources = set(pending_turn.get("used_chaos_effect_sources", []))
+        baseline_score = self._ai_state_advantage(state)
+
+        for monster in list(state["players"]["ai"]["monster_zone"]):
+            if (
+                state.get("over")
+                or not monster
+                or monster.get("face_down", False)
+                or monster.get("monster_effects_negated", False)
+                or monster["instance_id"] in tried_sources
+            ):
+                continue
+            card_id = monster.get("card_id")
+
+            if card_id == BLACK_LUSTER_SOLDIER_ID:
+                bls_atk = current_stats(state, monster["instance_id"])["atk"]
+                best_target = None
+                best_score = baseline_score
+                for opp_card in list(state["players"]["player"]["monster_zone"]):
+                    if not opp_card:
+                        continue
+                    is_face_down = bool(opp_card.get("face_down", False))
+                    if not is_face_down:
+                        opp_stats = current_stats(state, opp_card["instance_id"])
+                        is_hard_to_beat = (
+                            max(opp_stats["atk"], opp_stats["def"]) >= bls_atk
+                            or opp_card.get("card_id") == "m-marshmallon"
+                        )
+                        if not is_hard_to_beat:
+                            continue
+                    try:
+                        activated = self.effect_engine.activate(
+                            state,
+                            player="ai",
+                            source_instance_id=monster["instance_id"],
+                            effect_id="banish_monster",
+                            target_instance_ids=[opp_card["instance_id"]],
+                        )
+                    except DuelRuleError:
+                        continue
+                    resolved = self._simulate_chain_resolution(activated)
+                    still_on_field = find_card(resolved, opp_card["instance_id"])
+                    if still_on_field and still_on_field[1] == "monster_zone":
+                        continue
+                    score = self._ai_state_advantage(resolved)
+                    if score > best_score:
+                        best_score = score
+                        best_target = opp_card["instance_id"]
+                if best_target:
+                    activated = self.effect_engine.activate(
+                        state,
+                        player="ai",
+                        source_instance_id=monster["instance_id"],
+                        effect_id="banish_monster",
+                        target_instance_ids=[best_target],
+                    )
+                    state.clear()
+                    state.update(activated)
+                    tried_sources.add(monster["instance_id"])
+                    state.setdefault("_pending_ai_turn", {})[
+                        "used_chaos_effect_sources"
+                    ] = list(tried_sources)
+                    self._advance_ai_chain_to_player_response(state)
+                    return True
+
+            if card_id == CHAOS_EMPEROR_ID:
+                try:
+                    activated = self.effect_engine.activate(
+                        state,
+                        player="ai",
+                        source_instance_id=monster["instance_id"],
+                        effect_id="activate",
+                    )
+                except DuelRuleError:
+                    continue
+                resolved = self._simulate_chain_resolution(activated)
+                resolved_score = self._ai_state_advantage(resolved)
+                is_worth_wipe = (
+                    resolved.get("winner") == "ai"
+                    or (
+                        resolved["players"]["ai"]["lp"] > 0
+                        and resolved_score > baseline_score + 10
+                    )
+                )
+                if not is_worth_wipe:
+                    continue
+                state.clear()
+                state.update(activated)
+                tried_sources.add(monster["instance_id"])
+                state.setdefault("_pending_ai_turn", {})[
+                    "used_chaos_effect_sources"
+                ] = list(tried_sources)
+                self._advance_ai_chain_to_player_response(state)
+                return True
+        return False
+
     # Giải quyết lượt ưu tiên của AI cho đến khi cần người chơi phản hồi.
     def _advance_ai_chain_to_player_response(self, state: dict[str, Any]) -> bool:
         for _ in range(16):
             chain = state.get("chain", {})
             if chain.get("status") == "closed":
+                if self._has_pending_trap_hole_trigger(state):
+                    self._record_ai_turn_stage_if_needed(state, "spell")
                 self._resolve_pending_card_triggers(state)
                 if state.get("pending_decision"):
                     return True
@@ -550,7 +755,19 @@ class DuelAIMixin:
                     if len(options) == 1:
                         auto_option = options[0]
                         auto_source = find_card(state, auto_option["source_instance_id"])
-                        if auto_source and auto_source[3].get("category") != "spell":
+                        auto_effect = self.effect_engine.registry.get(
+                            auto_option["card_id"], auto_option["effect_id"]
+                        )
+                        if (
+                            auto_source
+                            and auto_effect.auto_chain
+                            and auto_source[3].get("category") != "spell"
+                            and auto_source[3].get("card_id") not in {
+                                "m-kuriboh",
+                                "m-electromagnetic-turtle",
+                                "t-seven-tools-of-the-bandit",
+                            }
+                        ):
                             updated = self.effect_engine.activate(
                                 state,
                                 player="player",
@@ -560,6 +777,8 @@ class DuelAIMixin:
                             )
                             state.clear()
                             state.update(updated)
+                            if state.get("_ai_turn_stages") is not None:
+                                self._record_ai_turn_stage(state, "effect")
                             if updated.get("pending_decision"):
                                 return True
                         else:
@@ -569,7 +788,17 @@ class DuelAIMixin:
                     else:
                         updated = self.effect_engine.pass_priority(state, player="player")
             elif chain.get("priority_player") == "ai":
+                prev_links = len(chain.get("links") or [])
                 updated = self._pass_ai_priority(state)
+                state.clear()
+                state.update(updated)
+                if (
+                    state.get("_ai_turn_stages") is not None
+                    and state.get("chain", {}).get("status") == "open"
+                    and len(state.get("chain", {}).get("links") or []) > prev_links
+                ):
+                    self._record_ai_turn_stage(state, "effect")
+                continue
             else:
                 return True
             state.clear()
@@ -607,14 +836,27 @@ class DuelAIMixin:
         state["attacked"]["player"] = []
         self._draw_player_turn_card(state)
 
-    @staticmethod
-    # Rút một lá cho AI và xử lý các hiệu ứng được kích hoạt khi rút bài.
-    def _draw_ai_turn_card(state: dict[str, Any]) -> None:
-        next_state, drawn = draw_cards(state, "ai", 1)
-        state.clear()
-        state.update(next_state)
-        state["drawn_this_turn"] = True
-        apply_draw_triggers(state, "ai", len(drawn))
+    # Rút bài đầu lượt cho AI và xử lý hiệu ứng rút bài (kể cả Chiếc Nhẫn Của Nibelung).
+    def _draw_ai_turn_card(self, state: dict[str, Any]) -> None:
+        drawn, ring_id = self._perform_turn_draw(
+            state, "ai", defer_ai_discard=True
+        )
+        self._record_ai_turn_stage(state, "draw")
+        if state.get("over") or not ring_id:
+            return
+        drawn_monsters = [
+            card
+            for card in drawn
+            if card.get("category") in {"monster", "fusion"}
+        ]
+        if not drawn_monsters:
+            return
+        discard_target = min(
+            drawn_monsters,
+            key=lambda card: int(card.get("atk") or card.get("base_atk") or 0),
+        )
+        move_card(state, discard_target["instance_id"], "ai", "graveyard")
+        self._record_ai_turn_stage(state, "discard")
 
     # Chọn bài để Triệu hồi/đặt xuống, gồm các lượt Triệu hồi Đặc biệt hỗ trợ.
     def _set_ai_card(self, state: dict[str, Any]) -> None:
@@ -866,6 +1108,139 @@ class DuelAIMixin:
         moved["set_turn"] = state["turn"]
 
     @staticmethod
+    # Kiểm tra Flip Summon có bị Slifer bên đối thủ tiêu diệt ngay hay không.
+    def _ai_flip_summon_safe_from_slifer(
+        state: Mapping[str, Any], atk: int
+    ) -> bool:
+        slifer_active = any(
+            card
+            and not card.get("face_down", False)
+            and card.get("card_id") == "m-slifer-the-sky-dragon"
+            and not monster_effects_are_negated(state, card["instance_id"])
+            for card in state["players"]["player"]["monster_zone"]
+        )
+        return not slifer_active or atk > 2000
+
+    @classmethod
+    # Kiểm tra quái thú AI nếu đặt ở thế Công có đòn tấn công có lợi hay không.
+    def _ai_has_profitable_attack_in_attack(
+        cls,
+        state: Mapping[str, Any],
+        stats: Mapping[str, int],
+    ) -> bool:
+        atk = stats["atk"]
+        def_val = stats["def"]
+        if atk <= 0:
+            return False
+        player_monsters = [
+            card for card in state["players"]["player"]["monster_zone"] if card
+        ]
+        if not player_monsters:
+            return True
+
+        face_up_player = [
+            card for card in player_monsters if not card.get("face_down", False)
+        ]
+        if not face_up_player:
+            return atk >= 1500 and atk >= def_val
+
+        player_lp = state["players"]["player"]["lp"]
+        strongest_player_atk = max(
+            current_stats(state, card["instance_id"])["atk"]
+            for card in face_up_player
+        )
+        for defender in face_up_player:
+            defender_stats = current_stats(state, defender["instance_id"])
+            if defender.get("position") == "defense":
+                if atk > defender_stats["def"] and (
+                    atk >= strongest_player_atk or def_val < strongest_player_atk
+                ):
+                    return True
+            else:
+                if atk > defender_stats["atk"]:
+                    if (
+                        atk - defender_stats["atk"] >= player_lp
+                        or atk >= strongest_player_atk
+                        or def_val <= strongest_player_atk
+                    ):
+                        return True
+        return False
+
+    # Chuyển quái thú AI giữa Thủ/Úp <-> Công trước Battle Phase nếu có lợi.
+    def _ai_adjust_battle_positions(self, state: dict[str, Any]) -> bool:
+        for card in list(state["players"]["ai"]["monster_zone"]):
+            if not card or card.get("category") not in {"monster", "fusion"}:
+                continue
+            instance_id = card["instance_id"]
+            if card.get("face_down", False):
+                if card.get("set_turn") == state["turn"]:
+                    continue
+                probe = deepcopy(state)
+                probe_card = find_card(probe, instance_id)
+                if not probe_card:
+                    continue
+                probe_card[3]["face_down"] = False
+                probe_card[3]["position"] = "attack"
+                probe_stats = current_stats(probe, instance_id)
+                if not self._ai_flip_summon_safe_from_slifer(state, probe_stats["atk"]):
+                    continue
+                if (
+                    can_declare_attack(probe, "ai", instance_id)
+                    and self._ai_has_profitable_attack_in_attack(probe, probe_stats)
+                ):
+                    self._flip_summon(state, "ai", {"instance_id": instance_id})
+                    self._resolve_ai_summon_triggers(state, "summon")
+                    return True
+                continue
+
+            cannot_switch = (
+                (
+                    card.get("summoned_turn") == state["turn"]
+                    and not card.get("allow_position_change_on_summon_turn", False)
+                )
+                or card.get("flip_summoned_turn") == state["turn"]
+                or card.get("position_changed_turn") == state["turn"]
+                or instance_id in state.get("attacked", {}).get("ai", [])
+                or not can_change_battle_position(state, "ai", instance_id)
+            )
+            if cannot_switch:
+                continue
+
+            if card.get("position") == "defense":
+                probe = deepcopy(state)
+                probe_card = find_card(probe, instance_id)
+                if not probe_card:
+                    continue
+                probe_card[3]["position"] = "attack"
+                probe_stats = current_stats(probe, instance_id)
+                if (
+                    can_declare_attack(probe, "ai", instance_id)
+                    and self._ai_has_profitable_attack_in_attack(probe, probe_stats)
+                ):
+                    self._change_position(state, "ai", {"instance_id": instance_id})
+                    self._record_ai_turn_stage(state, "position")
+                    return True
+            elif card.get("position") == "attack":
+                stats = current_stats(state, instance_id)
+                has_profitable_attack = (
+                    can_declare_attack(state, "ai", instance_id)
+                    and self._ai_has_profitable_attack_in_attack(state, stats)
+                )
+                if has_profitable_attack:
+                    continue
+                player_threat_atk = any(
+                    defender
+                    and not defender.get("face_down", False)
+                    and current_stats(state, defender["instance_id"])["atk"] > stats["atk"]
+                    for defender in state["players"]["player"]["monster_zone"]
+                )
+                if player_threat_atk:
+                    self._change_position(state, "ai", {"instance_id": instance_id})
+                    self._record_ai_turn_stage(state, "position")
+                    return True
+        return False
+
+    @staticmethod
     # Chọn thế công hay thủ dựa trên khả năng thắng các quái thú đang lộ mặt.
     def _ai_summon_position(
         state: Mapping[str, Any],
@@ -1104,7 +1479,12 @@ class DuelAIMixin:
             return None
         zone = state["players"]["ai"]["monster_zone"]
         required = cls._required_tributes(monster)
-        tribute_candidates = [card for card in zone if card is not None]
+        tribute_candidates = [
+            card
+            for card in zone
+            if card is not None
+            and not is_equipped_with_nibelungs_ring(state, card["instance_id"])
+        ]
         tribute_ids: list[str] = []
         if required:
             for tribute_count in range(1, min(required, len(tribute_candidates)) + 1):
@@ -1142,6 +1522,32 @@ class DuelAIMixin:
 
     # Chọn phản hồi Chain nếu mô phỏng cho thấy có lợi; nếu không thì bỏ lượt.
     def _pass_ai_priority(self, state: dict[str, Any]) -> dict[str, Any]:
+        if state.get("mode", "ai") == "pvp":
+            working = state
+            for _ in range(16):
+                chain = working.get("chain", {})
+                if (
+                    chain.get("status") != "open"
+                    or working.get("over")
+                    or working.get("pending_decision")
+                ):
+                    break
+                priority_player = chain.get("priority_player")
+                if priority_player not in {"player", "ai"}:
+                    break
+                links = chain.get("links") or []
+                if not (links and links[-1].get("player") == priority_player):
+                    options = self.effect_engine.chain_response_options(
+                        working, priority_player
+                    )
+                    if filter_chain_response_options_for_player(
+                        working, priority_player, options
+                    ):
+                        break
+                working = self.effect_engine.pass_priority(
+                    working, player=priority_player
+                )
+            return working
         chain = state.get("chain", {})
         if chain.get("status") == "open" and chain.get("priority_player") == "ai":
             baseline = self._simulate_chain_resolution(state)

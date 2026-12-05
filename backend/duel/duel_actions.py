@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import random
 from copy import deepcopy
-from itertools import combinations
 from typing import Any, Mapping
 
 from .duel_ai import (
@@ -21,42 +20,56 @@ from .duel_effects import (
     CLONING_TRAP_ID,
     CLONE_DRAGON_ID,
     CRUSH_CARD_VIRUS_ID,
-    EQUIP_SPELL_IDS,
     QUICK_SPELL_IDS,
     SPELL_RECOVERY_RULES,
+    TRAP_HOLE_ID,
     _can_be_special_summoned,
+    _empty_monster_zone,
     _maiden_blue_eyes_candidates,
     _queue_maiden_summon_selection,
     _special_summon,
+    activate_ready_solemn_wishes,
     apply_draw_triggers,
     can_change_battle_position,
     can_declare_attack,
     check_win_by_exodia,
     complete_pending_card_selection,
     complete_pending_discard,
+    is_battle_destruction_protected,
     is_battle_protected,
     resolve_attack_trap,
+    resolve_cyber_jar_destruction_effect,
     resolve_end_phase_effects,
     resolve_monster_summon_effects,
     resolve_flip_effects,
+    resolve_spell_counter_triggers,
     resolve_standby_effects,
 )
 from .duel_engine import (
     CRUSH_CARD_VIRUS_GY_LOCK,
     DuelEffectEngine,
     DuelRuleError,
+    NIBELUNGS_RING_ID,
     add_stat_modifier,
     apply_slifer_thunderforce,
+    assign_field_summon_seq,
+    can_direct_attack_through_nibelungs_ring,
     change_life_points,
     current_stats,
     destroy_card,
     draw_cards,
     expire_effects,
     find_card,
+    find_eligible_lacooda_for_player,
+    has_active_nibelungs_ring_curse,
+    is_ai_controlled,
+    is_equipped_with_nibelungs_ring,
     move_card,
     monster_effects_are_negated,
     opponent_of,
     trap_effect_is_negated,
+    trigger_lacooda_negation,
+    try_negate_opponent_effect_with_lacooda,
 )
 
 
@@ -69,6 +82,16 @@ class DuelActionEngine(DuelAIMixin):
 
     def __init__(self, effect_engine: DuelEffectEngine) -> None:
         self.effect_engine = effect_engine
+        if self.effect_engine.on_spell_resolved is None:
+            self.effect_engine.on_spell_resolved = (
+                lambda state, link: resolve_spell_counter_triggers(
+                    state,
+                    link["player"],
+                    link["card_id"],
+                    link.get("source_instance_id"),
+                    link.get("eligible_instance_ids"),
+                )
+            )
 
     def apply(
         self,
@@ -89,6 +112,8 @@ class DuelActionEngine(DuelAIMixin):
             raise DuelRuleError("Thiếu loại hành động Duel.")
         if state.get("pending_decision") and action_type not in {
             "complete_discard",
+            "cancel_tricky_summon",
+            "cancel_effect_discard",
             "complete_card_selection",
             "skip_burning_dragon_effect",
             "maiden_attack_effect",
@@ -96,6 +121,8 @@ class DuelActionEngine(DuelAIMixin):
             "activate_cloning",
             "skip_cloning",
             "complete_ordeal_traveler_guess",
+            "nibelung_draw_accept",
+            "nibelung_draw_decline",
         }:
             raise DuelRuleError("Hãy hoàn tất lựa chọn đang chờ.")
         pending_battle = state.get("pending_battle")
@@ -131,6 +158,34 @@ class DuelActionEngine(DuelAIMixin):
             self._summon(next_state, player, action)
         elif action_type == "begin_tricky_summon":
             self._begin_tricky_summon(next_state, player, action)
+        elif action_type == "cancel_tricky_summon":
+            pending = next_state.get("pending_decision")
+            if (
+                not pending
+                or pending.get("type") != "tricky_discard"
+                or pending.get("player") != player
+            ):
+                raise DuelRuleError("Không có thao tác bỏ bài của Tricky đang chờ.")
+            next_state["pending_decision"] = None
+        elif action_type == "cancel_effect_discard":
+            pending = next_state.get("pending_decision")
+            if (
+                not pending
+                or pending.get("type") not in {"spell_recovery_discard", "twin_twisters_discard"}
+                or pending.get("player") != player
+            ):
+                raise DuelRuleError("Không có thao tác bỏ bài hiệu ứng nào đang chờ.")
+            if pending.get("type") == "twin_twisters_discard":
+                source_id = pending.get("source_instance_id")
+                source = find_card(next_state, source_id) if isinstance(source_id, str) else None
+                if source and source[0] == player:
+                    source_was_zone = pending.get("source_was_zone")
+                    if source_was_zone == "hand" and source[1] != "hand":
+                        moved_back = move_card(next_state, source_id, player, "hand")
+                        moved_back["face_down"] = False
+                    elif source_was_zone == "spell_trap_zone":
+                        source[3]["face_down"] = bool(pending.get("source_was_face_down", True))
+            next_state["pending_decision"] = None
         elif action_type == "begin_spell_recovery":
             self._begin_spell_recovery(next_state, player, action)
         elif action_type == "special_summon_kaiser_vorse":
@@ -189,6 +244,30 @@ class DuelActionEngine(DuelAIMixin):
             next_state["pending_decision"] = None
         elif action_type == "complete_ordeal_traveler_guess":
             self._complete_ordeal_traveler_guess(next_state, player, action)
+        elif action_type == "nibelung_draw_accept":
+            pending = next_state.get("pending_decision")
+            if (
+                not pending
+                or pending.get("type") != "nibelung_draw_offer"
+                or pending.get("player") != player
+            ):
+                raise DuelRuleError("Không có lựa chọn rút bài của Chiếc Nhẫn Của Nibelung đang chờ.")
+            next_state["pending_decision"] = None
+            draw_count = min(5, len(next_state["players"][player]["deck"]))
+            if draw_count > 0:
+                drawn_state, drawn = draw_cards(next_state, player, draw_count)
+                next_state.clear()
+                next_state.update(drawn_state)
+                apply_draw_triggers(next_state, player, len(drawn))
+        elif action_type == "nibelung_draw_decline":
+            pending = next_state.get("pending_decision")
+            if (
+                not pending
+                or pending.get("type") != "nibelung_draw_offer"
+                or pending.get("player") != player
+            ):
+                raise DuelRuleError("Không có lựa chọn rút bài của Chiếc Nhẫn Của Nibelung đang chờ.")
+            next_state["pending_decision"] = None
         elif action_type == "activate_effect":
             next_state = self._activate_effect(next_state, player, action)
         elif action_type == "pass_chain":
@@ -216,6 +295,13 @@ class DuelActionEngine(DuelAIMixin):
                 )
                 next_state.pop("_paid_spell_recovery", None)
                 next_state = self._finish_player_activation(next_state, player)
+            elif pending and pending.get("type") == "end_phase_discard":
+                complete_pending_discard(next_state, player, instance_ids)
+                if (
+                    next_state.get("phase") == "end"
+                    and len(next_state["players"][player]["hand"]) <= MAX_HAND_SIZE
+                ):
+                    self._end_turn(next_state, player)
             else:
                 complete_pending_discard(next_state, player, instance_ids)
         elif action_type == "skip_burning_dragon_effect":
@@ -244,20 +330,72 @@ class DuelActionEngine(DuelAIMixin):
             raise DuelRuleError("Hành động Duel chưa được hỗ trợ.")
         self._resolve_pending_card_triggers(next_state)
         if (
+            next_state.get("_pending_spell_counter_link")
+            and not next_state.get("pending_decision")
+            and not next_state.get("over")
+            and next_state.get("chain", {}).get("status") == "closed"
+        ):
+            pending_spell_link = next_state.pop("_pending_spell_counter_link")
+            resolve_spell_counter_triggers(
+                next_state,
+                pending_spell_link["player"],
+                pending_spell_link["card_id"],
+                pending_spell_link.get("source_instance_id"),
+                pending_spell_link.get("eligible_instance_ids"),
+            )
+            self._resolve_pending_card_triggers(next_state)
+        if (
             next_state.get("pending_battle")
             and next_state.get("chain", {}).get("status") == "closed"
             and not next_state.get("pending_decision")
             and not next_state["pending_battle"].get("awaiting_resolution")
         ):
-            self._prepare_pending_battle(next_state)
-            self._resolve_pending_card_triggers(next_state)
-        if pending_ai_battle and not next_state.get("pending_battle"):
-            self._record_ai_turn_stage(
+            self._resolve_remaining_attack_traps(next_state)
+            if (
+                next_state.get("pending_battle")
+                and next_state.get("chain", {}).get("status") == "closed"
+                and not next_state.get("pending_decision")
+                and not next_state["pending_battle"].get("awaiting_resolution")
+            ):
+                self._prepare_pending_battle(next_state)
+                self._resolve_pending_card_triggers(next_state)
+        if (
+            next_state.get("_pending_spell_counter_link")
+            and not next_state.get("pending_decision")
+            and not next_state.get("over")
+            and next_state.get("chain", {}).get("status") == "closed"
+        ):
+            pending_spell_link = next_state.pop("_pending_spell_counter_link")
+            resolve_spell_counter_triggers(
                 next_state,
-                "attack_result",
-                attacker_instance_id=pending_ai_battle["attacker_instance_id"],
-                defender_instance_id=pending_ai_battle.get("defender_instance_id"),
+                pending_spell_link["player"],
+                pending_spell_link["card_id"],
+                pending_spell_link.get("source_instance_id"),
+                pending_spell_link.get("eligible_instance_ids"),
             )
+            self._resolve_pending_card_triggers(next_state)
+        cancelled_ai_battle = bool(next_state.pop("_ai_attack_cancelled", False))
+        ended_ai_battle_phase = bool(next_state.pop("_ai_battle_phase_ended", False))
+        if pending_ai_battle and not next_state.get("pending_battle"):
+            if cancelled_ai_battle:
+                self._record_ai_turn_stage(next_state, "effect")
+                if ended_ai_battle_phase:
+                    self._record_ai_turn_stage(next_state, "phase")
+            else:
+                self._record_ai_turn_stage(
+                    next_state,
+                    "attack_result",
+                    attacker_instance_id=pending_ai_battle["attacker_instance_id"],
+                    defender_instance_id=pending_ai_battle.get("defender_instance_id"),
+                )
+        elif (
+            action_type == "pass_chain"
+            and next_state.get("_pending_ai_turn")
+            and next_state.get("chain", {}).get("status") == "closed"
+            and not next_state.get("pending_decision")
+            and not next_state.get("pending_battle")
+        ):
+            self._record_ai_turn_stage(next_state, "effect")
         if (
             next_state.get("_pending_ai_turn")
             and next_state.get("chain", {}).get("status") == "closed"
@@ -265,7 +403,28 @@ class DuelActionEngine(DuelAIMixin):
             and not next_state.get("over")
         ):
             self._resume_ai_main_phase(next_state)
+        self._reveal_ready_seven_tools(next_state)
         return next_state
+
+    def _reveal_ready_seven_tools(self, state: dict[str, Any]) -> None:
+        """Tự động lật ngửa Bảy Món Đồ Của Tên Trộm khi đủ điều kiện phản đòn bẫy đối thủ."""
+        chain = state.get("chain", {})
+        priority_player = chain.get("priority_player")
+        if (
+            chain.get("status") != "open"
+            or priority_player not in {"player", "ai"}
+            or is_ai_controlled(state, priority_player)
+        ):
+            return
+        links = chain.get("links") or []
+        if not links or links[-1].get("player") != opponent_of(priority_player):
+            return
+        for option in self.effect_engine.chain_response_options(state, priority_player):
+            if option.get("card_id") != "t-seven-tools-of-the-bandit":
+                continue
+            found = find_card(state, option.get("source_instance_id"))
+            if found and found[1] == "spell_trap_zone" and found[3].get("face_down", False):
+                found[3]["face_down"] = False
 
     def _use_union_monster_effect(
         self, state: dict[str, Any], player: str, action: Mapping[str, Any]
@@ -369,14 +528,7 @@ class DuelActionEngine(DuelAIMixin):
             target = find_card(state, source[3].get("target_instance_id"))
             if not target or target[0] != player or target[1] != "monster_zone":
                 raise DuelRuleError("Quái thú được trang bị không còn là quái thú trên sân của bạn.")
-            monster_zone_index = next(
-                (
-                    index
-                    for index, card in enumerate(state["players"][player]["monster_zone"])
-                    if card is None
-                ),
-                None,
-            )
+            monster_zone_index = _empty_monster_zone(state, player)
             if monster_zone_index is None:
                 raise DuelRuleError(f"Không còn ô Quái thú trống để Triệu hồi Đặc biệt {rule['name']}.")
 
@@ -411,17 +563,138 @@ class DuelActionEngine(DuelAIMixin):
         if state.get("turn_player") != player:
             raise DuelRuleError("Chưa đến lượt của người chơi.")
 
+    def _advance_recorded_trigger_chain(self, state: dict[str, Any]) -> bool:
+        """Advance an open summon-trigger chain, recording AI stages and returning True if paused for player."""
+        if state.get("mode", "ai") == "pvp":
+            updated = self._pass_ai_priority(state)
+            if updated is not state:
+                state.clear()
+                state.update(updated)
+            return state.get("chain", {}).get("status") == "open"
+        if state.get("_ai_turn_stages") is not None:
+            self._record_ai_turn_stage(state, "effect")
+        for _ in range(16):
+            chain = state.get("chain", {})
+            if chain.get("status") != "open":
+                break
+            if chain.get("priority_player") == "ai":
+                prev_links = len(chain.get("links") or [])
+                next_updated = self._pass_ai_priority(state)
+                state.clear()
+                state.update(next_updated)
+                if (
+                    state.get("chain", {}).get("status") == "open"
+                    and len(state.get("chain", {}).get("links") or []) > prev_links
+                    and state.get("_ai_turn_stages") is not None
+                ):
+                    self._record_ai_turn_stage(state, "effect")
+            elif chain.get("priority_player") == "player":
+                if state.get("_ai_turn_stages") is not None:
+                    if self._advance_ai_chain_to_player_response(state):
+                        return True
+                    break
+                next_updated = self.effect_engine.pass_priority(
+                    state, player="player"
+                )
+                state.clear()
+                state.update(next_updated)
+            else:
+                break
+        if state.get("_ai_turn_stages") is not None:
+            self._record_ai_turn_stage(state, "effect")
+        return False
+
+    @staticmethod
+    def _restore_deferred_summon_decision(state: dict[str, Any]) -> None:
+        if state.get("over") or state.get("pending_decision"):
+            return
+        if state.get("chain", {}).get("status") != "closed":
+            return
+        deferred = state.pop("_deferred_summon_decision", None)
+        if not isinstance(deferred, Mapping):
+            return
+        source_id = deferred.get("source_instance_id")
+        if deferred.get("type") == "select_field_cards" and isinstance(source_id, str):
+            source = find_card(state, source_id)
+            effect_card_id = deferred.get("effect_card_id")
+            if effect_card_id in {"m-night-assailant", "m-ryko-lightsworn-hunter"}:
+                valid = bool(source and source[1] in {"monster_zone", "graveyard"})
+            else:
+                valid = bool(
+                    source
+                    and source[1] == "monster_zone"
+                    and not source[3].get("face_down", False)
+                )
+            if not valid:
+                return
+        state["pending_decision"] = dict(deferred)
+
     def _resolve_pending_card_triggers(self, state: dict[str, Any]) -> None:
         if (
             state.get("over")
-            or state.get("pending_decision")
             or state.get("chain", {}).get("status") != "closed"
         ):
             return
+        self._restore_deferred_summon_decision(state)
         pending_triggers = state.setdefault("pending_card_triggers", [])
+        if state.get("pending_decision"):
+            has_trap_hole = any(
+                trigger.get("card_id") == TRAP_HOLE_ID
+                for trigger in pending_triggers
+            )
+            if not has_trap_hole:
+                return
+            state["_deferred_summon_decision"] = state.pop("pending_decision")
+            trap_hole_triggers = [
+                trigger
+                for trigger in pending_triggers
+                if trigger.get("card_id") == TRAP_HOLE_ID
+            ]
+            other_triggers = [
+                trigger
+                for trigger in pending_triggers
+                if trigger.get("card_id") != TRAP_HOLE_ID
+            ]
+            pending_triggers[:] = trap_hole_triggers + other_triggers
         while pending_triggers:
             trigger = pending_triggers.pop(0)
             card_id = trigger.get("card_id")
+            if state.get("_deferred_summon_decision") and card_id != TRAP_HOLE_ID:
+                self._restore_deferred_summon_decision(state)
+                if state.get("pending_decision"):
+                    pending_triggers.insert(0, trigger)
+                    return
+            if card_id == "m-needle-worm":
+                player = trigger.get("player")
+                if player not in {"player", "ai"}:
+                    continue
+                source = find_card(state, trigger.get("source_instance_id"))
+                if (
+                    not source
+                    or source[0] != player
+                    or source[1] != "graveyard"
+                    or source[3].get("card_id") != "m-needle-worm"
+                ):
+                    continue
+                opponent = opponent_of(player)
+                deck = state["players"][opponent]["deck"]
+                for _ in range(min(5, len(deck))):
+                    move_card(state, deck[-1]["instance_id"], opponent, "graveyard")
+                continue
+            if card_id == "m-cyber-jar":
+                player = trigger.get("player")
+                if player not in {"player", "ai"}:
+                    continue
+                source = find_card(state, trigger.get("source_instance_id"))
+                if (
+                    not source
+                    or source[0] != player
+                    or source[1] != "graveyard"
+                    or source[3].get("card_id") != "m-cyber-jar"
+                ):
+                    continue
+                resolve_cyber_jar_destruction_effect(state, player)
+                continue
             if card_id == CLONE_DRAGON_ID:
                 player = trigger.get("player")
                 if player not in {"player", "ai"}:
@@ -451,7 +724,7 @@ class DuelActionEngine(DuelAIMixin):
                 target_ids = self.effect_engine.clone_dragon_target_ids(state)
                 if not target_ids:
                     continue
-                if player == "ai":
+                if is_ai_controlled(state, player):
                     target_id = max(
                         target_ids,
                         key=lambda instance_id: current_stats(state, instance_id)[
@@ -517,6 +790,57 @@ class DuelActionEngine(DuelAIMixin):
                         CRUSH_CARD_VIRUS_GY_LOCK
                     ] = True
                 continue
+            if card_id == TRAP_HOLE_ID:
+                player = trigger.get("player")
+                if player not in {"player", "ai"}:
+                    continue
+                source = find_card(state, trigger.get("source_instance_id"))
+                target_id = trigger.get("summoned_instance_id")
+                target = find_card(state, target_id) if isinstance(target_id, str) else None
+                if (
+                    not source
+                    or source[0] != player
+                    or source[1] != "spell_trap_zone"
+                    or source[3].get("card_id") != TRAP_HOLE_ID
+                    or not source[3].get("face_down", False)
+                    or int(source[3].get("set_turn", state["turn"])) >= state["turn"]
+                    or not target
+                    or target[0] != opponent_of(player)
+                    or target[1] != "monster_zone"
+                    or target[3].get("category") not in {"monster", "fusion"}
+                    or not (
+                        (
+                            target[3].get("summoned_turn") == state["turn"]
+                            and target[3].get("summon_method")
+                            in {"normal", "tribute", "special"}
+                        )
+                        or target[3].get("flip_summoned_turn") == state["turn"]
+                        or target[3].get("set_turn") == state["turn"]
+                    )
+                    or self.effect_engine.spell_trap_activation_forbidden(
+                        state,
+                        player=player,
+                        source_instance_id=source[3]["instance_id"],
+                    )
+                    or trap_effect_is_negated(state, player)
+                ):
+                    continue
+                updated = self.effect_engine.activate(
+                    state,
+                    player=player,
+                    source_instance_id=source[3]["instance_id"],
+                    effect_id="activate",
+                    target_instance_ids=[target_id],
+                    payload={"summoned_instance_id": target_id},
+                )
+                state.clear()
+                state.update(updated)
+                if is_ai_controlled(state, player):
+                    self._restore_deferred_summon_decision(state)
+                    return
+                if not self._advance_recorded_trigger_chain(state):
+                    continue
+                return
             if card_id == CLONING_TRAP_ID:
                 player = trigger.get("player")
                 if player not in {"player", "ai"}:
@@ -552,33 +876,24 @@ class DuelActionEngine(DuelAIMixin):
                     for card in state["players"][player]["monster_zone"]
                 ):
                     continue
-                if player == "ai":
-                    state["_cloning_activation"] = {
-                        "player": player,
-                        "source_instance_id": source[3]["instance_id"],
-                        "summoned_instance_id": target_id,
-                    }
-                    updated = self.effect_engine.activate(
-                        state,
-                        player=player,
-                        source_instance_id=source[3]["instance_id"],
-                        effect_id="activate",
-                        target_instance_ids=[target_id],
-                        payload={"summoned_instance_id": target_id},
-                    )
-                    updated.pop("_cloning_activation", None)
-                    state.clear()
-                    state.update(updated)
-                    return
-                state["pending_decision"] = {
-                    "type": "cloning_offer",
+                state["_cloning_activation"] = {
                     "player": player,
                     "source_instance_id": source[3]["instance_id"],
                     "summoned_instance_id": target_id,
-                    "target_name": target[3].get(
-                        "name", target[3].get("card_id", "quái thú")
-                    ),
                 }
+                updated = self.effect_engine.activate(
+                    state,
+                    player=player,
+                    source_instance_id=source[3]["instance_id"],
+                    effect_id="activate",
+                    target_instance_ids=[target_id],
+                    payload={"summoned_instance_id": target_id},
+                )
+                updated.pop("_cloning_activation", None)
+                state.clear()
+                state.update(updated)
+                if not self._advance_recorded_trigger_chain(state):
+                    continue
                 return
             if (
                 card_id == "m-night-assailant"
@@ -600,7 +915,7 @@ class DuelActionEngine(DuelAIMixin):
                 ]
                 if not eligible_targets:
                     continue
-                if player == "ai":
+                if is_ai_controlled(state, player):
                     move_card(
                         state,
                         eligible_targets[0]["instance_id"],
@@ -653,7 +968,7 @@ class DuelActionEngine(DuelAIMixin):
                 ]
                 if not eligible_targets:
                     continue
-                if player == "ai":
+                if is_ai_controlled(state, player):
                     target = eligible_targets[0]
                     target_zone = find_card(state, target["instance_id"])[1]
                     state.setdefault("effect_uses", {})[usage_key] = state["turn"]
@@ -713,7 +1028,7 @@ class DuelActionEngine(DuelAIMixin):
                 ]
                 if not eligible_targets:
                     continue
-                if player == "ai":
+                if is_ai_controlled(state, player):
                     target_zone, target = eligible_targets[0]
                     if _special_summon(state, player, target["instance_id"]):
                         summoned = find_card(state, target["instance_id"])
@@ -765,7 +1080,7 @@ class DuelActionEngine(DuelAIMixin):
                 ]
                 if not eligible_spells:
                     continue
-                if trigger["player"] == "ai":
+                if is_ai_controlled(state, trigger["player"]):
                     move_card(
                         state,
                         eligible_spells[0]["instance_id"],
@@ -817,6 +1132,7 @@ class DuelActionEngine(DuelAIMixin):
                 duration={"type": "target_leaves_field"},
             )
             state["stat_modifiers"] = updated["stat_modifiers"]
+        self._restore_deferred_summon_decision(state)
 
     def _resolve_levianeer_trigger(
         self, state: dict[str, Any], trigger: Mapping[str, Any]
@@ -842,7 +1158,7 @@ class DuelActionEngine(DuelAIMixin):
                 for field_card in state["players"][player]["monster_zone"]
             ):
                 return
-            if player == "ai":
+            if is_ai_controlled(state, player):
                 _special_summon(
                     state,
                     player,
@@ -882,7 +1198,7 @@ class DuelActionEngine(DuelAIMixin):
         ]
         if not field_cards:
             return
-        if player == "ai":
+        if is_ai_controlled(state, player):
             opponent = opponent_of(player)
             targets = [
                 card["instance_id"]
@@ -891,8 +1207,18 @@ class DuelActionEngine(DuelAIMixin):
                 for card in state["players"][side][zone]
                 if card
             ][:2]
-            for target_id in targets:
-                destroy_card(state, target_id, by_player=player)
+            def apply_levianeer_destroy(target_state: dict[str, Any]) -> None:
+                for target_id in targets:
+                    destroy_card(target_state, target_id, by_player=player)
+
+            try_negate_opponent_effect_with_lacooda(
+                state,
+                player,
+                apply_levianeer_destroy,
+                target_instance_ids=targets,
+                source_card_id=CHAOS_LEVIANEER_ID,
+                source_instance_id=trigger.get("source_instance_id"),
+            )
             return
         state["pending_decision"] = {
             "type": "select_field_cards",
@@ -907,6 +1233,55 @@ class DuelActionEngine(DuelAIMixin):
             ],
         }
 
+    @staticmethod
+    def _perform_turn_draw(
+        state: dict[str, Any], player: str, *, defer_ai_discard: bool = False
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        ring_id = has_active_nibelungs_ring_curse(state, player)
+        draw_count = 2 if ring_id else 1
+        activate_ready_solemn_wishes(state, player)
+        next_state, drawn = draw_cards(state, player, draw_count)
+        state.clear()
+        state.update(next_state)
+        state["drawn_this_turn"] = True
+        apply_draw_triggers(state, player, len(drawn))
+        if state.get("over") or not ring_id:
+            return drawn, ring_id
+        drawn_monsters = [
+            card
+            for card in drawn
+            if card.get("category") in {"monster", "fusion"}
+        ]
+        if not drawn_monsters or defer_ai_discard:
+            return drawn, ring_id
+        if len(drawn_monsters) == 1:
+            discard_card = drawn_monsters[0]
+            discard_snapshot = deepcopy(discard_card)
+            move_card(state, discard_card["instance_id"], player, "graveyard")
+            seq = int(state.get("nibelung_draw_event_seq", 0)) + 1
+            state["nibelung_draw_event_seq"] = seq
+            state.setdefault("last_nibelung_draw_events", []).append(
+                {
+                    "seq": seq,
+                    "player": player,
+                    "drawn_count": len(drawn),
+                    "discarded_instance_id": discard_card["instance_id"],
+                    "discarded_card": discard_snapshot,
+                }
+            )
+            return drawn, ring_id
+        state["pending_decision"] = {
+            "type": "nibelung_draw_discard",
+            "player": player,
+            "count": 1,
+            "eligible_instance_ids": [card["instance_id"] for card in drawn_monsters],
+            "eligible_cards": [deepcopy(card) for card in drawn_monsters],
+            "source_instance_id": ring_id,
+            "effect_card_id": NIBELUNGS_RING_ID,
+            "drawn_count": len(drawn),
+        }
+        return drawn, ring_id
+
     def _draw(self, state: dict[str, Any], player: str) -> None:
         self._require_turn(state, player)
         if state.get("phase") != "draw":
@@ -915,11 +1290,7 @@ class DuelActionEngine(DuelAIMixin):
             raise DuelRuleError("Người chơi đã rút bài trong lượt này.")
         if state["turn"] == 1 and state["first_player"] == player:
             raise DuelRuleError("Người đi trước không rút bài ở lượt đầu tiên.")
-        next_state, drawn = draw_cards(state, player, 1)
-        state.clear()
-        state.update(next_state)
-        state["drawn_this_turn"] = True
-        apply_draw_triggers(state, player, len(drawn))
+        self._perform_turn_draw(state, player)
 
     def _advance_phase(self, state: dict[str, Any], player: str) -> None:
         self._require_turn(state, player)
@@ -930,14 +1301,21 @@ class DuelActionEngine(DuelAIMixin):
             if not (state["turn"] == 1 and state["first_player"] == player):
                 if not state.get("drawn_this_turn"):
                     self._draw(state, player)
-                    if state.get("over"):
+                    if state.get("over") or state.get("pending_decision"):
                         return
             state["phase"] = "standby"
             resolve_standby_effects(state, player)
             return
         if phase == "end":
-            if len(state["players"][player]["hand"]) > MAX_HAND_SIZE:
-                raise DuelRuleError("Bỏ bài để kết thúc lượt với tối đa 6 lá trên tay.")
+            excess = len(state["players"][player]["hand"]) - MAX_HAND_SIZE
+            if excess > 0:
+                state["pending_decision"] = {
+                    "type": "end_phase_discard",
+                    "player": player,
+                    "count": excess,
+                    "source_instance_id": None,
+                }
+                return
             self._end_turn(state, player)
             return
         if (
@@ -951,6 +1329,16 @@ class DuelActionEngine(DuelAIMixin):
             state["phase"] = PHASES[PHASES.index(phase) + 1]
         except (ValueError, IndexError) as error:
             raise DuelRuleError("Không thể chuyển Phase hiện tại.") from error
+        if (
+            state["phase"] == "end"
+            and len(state["players"][player]["hand"]) > MAX_HAND_SIZE
+        ):
+            state["pending_decision"] = {
+                "type": "end_phase_discard",
+                "player": player,
+                "count": len(state["players"][player]["hand"]) - MAX_HAND_SIZE,
+                "source_instance_id": None,
+            }
 
     def _end_turn(self, state: dict[str, Any], player: str) -> None:
         ending_turn = state["turn"]
@@ -991,11 +1379,7 @@ class DuelActionEngine(DuelAIMixin):
 
     @staticmethod
     def _draw_player_turn_card(state: dict[str, Any]) -> None:
-        next_state, drawn = draw_cards(state, "player", 1)
-        state.clear()
-        state.update(next_state)
-        state["drawn_this_turn"] = True
-        apply_draw_triggers(state, "player", len(drawn))
+        DuelActionEngine._perform_turn_draw(state, "player")
 
 
 
@@ -1132,17 +1516,14 @@ class DuelActionEngine(DuelAIMixin):
             or tribute[0] != opponent
             or tribute[1] != "monster_zone"
             or tribute[3].get("category") not in {"monster", "fusion"}
+            or is_equipped_with_nibelungs_ring(state, tribute[3].get("instance_id"))
             for tribute in tributes
         ):
-            raise DuelRuleError("Chỉ được Hiến tế hai quái thú đang do đối thủ điều khiển.")
+            raise DuelRuleError("Chỉ được Hiến tế hai quái thú hợp lệ đang do đối thủ điều khiển.")
 
         for tribute in sorted(tributes, key=lambda item: item[2], reverse=True):
             move_card(state, tribute[3]["instance_id"], opponent, "graveyard")
-        destination_index = next(
-            index
-            for index, card in enumerate(state["players"][opponent]["monster_zone"])
-            if card is None
-        )
+        destination_index = _empty_monster_zone(state, opponent)
         summoned = move_card(
             state,
             source_id,
@@ -1154,7 +1535,6 @@ class DuelActionEngine(DuelAIMixin):
         summoned["position"] = self._summon_position(state, summoned, "attack")
         summoned["summon_method"] = "special"
         summoned["summoned_turn"] = state["turn"]
-        state["normal_summon_used"][player] = True
         self._apply_slifer_summon_effect(state, opponent, summoned)
         if find_card(state, source_id):
             resolve_monster_summon_effects(state, opponent, source_id, "special")
@@ -1186,68 +1566,14 @@ class DuelActionEngine(DuelAIMixin):
             raise DuelRuleError("Không thể Triệu hồi Đặc biệt lá bài này lúc này.")
         state.setdefault("effect_uses", {})[usage_key] = state["turn"]
 
-    def _special_summon_black_luster_soldier(
-        self, state: dict[str, Any], player: str, action: Mapping[str, Any]
-    ) -> None:
-        self._require_main_phase(state, player)
-        source_id = action.get("source_instance_id")
-        source = find_card(state, source_id) if isinstance(source_id, str) else None
-        tribute_ids = action.get("tribute_instance_ids")
-        if (
-            not source
-            or source[0] != player
-            or source[1] != "hand"
-            or source[3].get("card_id") != "m-black-luster-soldier-envoy-of-the-beginning"
-            or source[3].get("category") != "monster"
-        ):
-            raise DuelRuleError("Chiến Binh Giáp Đen phải ở trên tay.")
-        if not isinstance(tribute_ids, list) or len(tribute_ids) != 2:
-            raise DuelRuleError("Cần loại bỏ đúng 1 quái thú ÁNH SÁNG và 1 quái thú BÓNG TỐI.")
-        if len(set(tribute_ids)) != 2:
-            raise DuelRuleError("Không thể loại bỏ trùng một quái thú làm chi phí.")
-
-        materials = []
-        attributes = []
-        graveyard = state["players"][player]["graveyard"]
-        for instance_id in tribute_ids:
-            if not isinstance(instance_id, str):
-                raise DuelRuleError("Mục tiêu chi phí không hợp lệ.")
-            found = next(
-                (
-                    card
-                    for card in graveyard
-                    if card.get("instance_id") == instance_id
-                    and card.get("category") in {"monster", "fusion"}
-                ),
-                None,
-            )
-            if not found:
-                raise DuelRuleError("Chi phí phải là quái thú trong Mộ của bạn.")
-            materials.append(found)
-            attributes.append(str(found.get("attribute") or "").upper())
-
-        if set(attributes) != {"LIGHT", "DARK"}:
-            raise DuelRuleError("Cần loại bỏ đúng 1 quái thú LIGHT và 1 quái thú DARK.")
-        if not any(
-            card is None for card in state["players"][player]["monster_zone"]
-        ):
-            raise DuelRuleError("Không còn ô Quái thú trống để Triệu hồi Chiến Binh Giáp Đen.")
-
-        was_properly_summoned = source[3].get("properly_summoned")
-        for material in materials:
-            move_card(state, material["instance_id"], player, "banished")
-        source[3]["properly_summoned"] = True
-        if not _special_summon(state, player, source_id):
-            if was_properly_summoned is None:
-                source[3].pop("properly_summoned", None)
-            else:
-                source[3]["properly_summoned"] = was_properly_summoned
-            raise DuelRuleError("Không thể Triệu hồi Đặc biệt Chiến Binh Giáp Đen lúc này.")
-        if find_card(state, source_id):
-            resolve_monster_summon_effects(state, player, source_id, "special")
-
-    def _special_summon_chaos_emperor(
-        self, state: dict[str, Any], player: str, action: Mapping[str, Any]
+    def _special_summon_chaos_monster(
+        self,
+        state: dict[str, Any],
+        player: str,
+        action: Mapping[str, Any],
+        *,
+        card_id: str,
+        label: str,
     ) -> None:
         self._require_main_phase(state, player)
         source_id = action.get("source_instance_id")
@@ -1256,31 +1582,69 @@ class DuelActionEngine(DuelAIMixin):
             not source
             or source[0] != player
             or source[1] != "hand"
-            or source[3].get("card_id") != CHAOS_EMPEROR_ID
+            or source[3].get("card_id") != card_id
             or source[3].get("category") != "monster"
         ):
-            raise DuelRuleError("Chúa Rồng Hùng Mạnh phải ở trên tay.")
+            raise DuelRuleError(f"{label} phải ở trên tay.")
         materials = self._validate_chaos_emperor_materials(
             state,
             player,
             action.get("tribute_instance_ids"),
         )
-        if not any(
-            card is None for card in state["players"][player]["monster_zone"]
-        ):
-            raise DuelRuleError("Không còn ô Quái thú trống để Triệu hồi Chúa Rồng Hùng Mạnh.")
+        monster_zone = state["players"][player]["monster_zone"]
+        if not any(card is None for card in monster_zone):
+            raise DuelRuleError(f"Không còn ô Quái thú trống để Triệu hồi {label}.")
+        requested_zone = action.get("zone_index")
+        zone_index = (
+            requested_zone
+            if isinstance(requested_zone, int)
+            and not isinstance(requested_zone, bool)
+            and 0 <= requested_zone < len(monster_zone)
+            and monster_zone[requested_zone] is None
+            else None
+        )
+        requested_position = action.get("position")
+        position = requested_position if requested_position in {"attack", "defense"} else "attack"
         was_properly_summoned = source[3].get("properly_summoned")
         for material in materials:
             move_card(state, material[3]["instance_id"], player, "banished")
         source[3]["properly_summoned"] = True
-        if not _special_summon(state, player, source_id):
+        if not _special_summon(
+            state,
+            player,
+            source_id,
+            position=position,
+            zone_index=zone_index,
+        ):
             if was_properly_summoned is None:
                 source[3].pop("properly_summoned", None)
             else:
                 source[3]["properly_summoned"] = was_properly_summoned
-            raise DuelRuleError("Không thể Triệu hồi Đặc biệt Chúa Rồng Hùng Mạnh lúc này.")
+            raise DuelRuleError(f"Không thể Triệu hồi Đặc biệt {label} lúc này.")
         if find_card(state, source_id):
             resolve_monster_summon_effects(state, player, source_id, "special")
+
+    def _special_summon_black_luster_soldier(
+        self, state: dict[str, Any], player: str, action: Mapping[str, Any]
+    ) -> None:
+        self._special_summon_chaos_monster(
+            state,
+            player,
+            action,
+            card_id="m-black-luster-soldier-envoy-of-the-beginning",
+            label="Chiến Binh Giáp Đen",
+        )
+
+    def _special_summon_chaos_emperor(
+        self, state: dict[str, Any], player: str, action: Mapping[str, Any]
+    ) -> None:
+        self._special_summon_chaos_monster(
+            state,
+            player,
+            action,
+            card_id=CHAOS_EMPEROR_ID,
+            label="Chúa Rồng Hùng Mạnh",
+        )
 
     def _special_summon_levianeer(
         self, state: dict[str, Any], player: str, action: Mapping[str, Any]
@@ -1301,14 +1665,7 @@ class DuelActionEngine(DuelAIMixin):
             player,
             action.get("tribute_instance_ids"),
         )
-        zone_index = next(
-            (
-                index
-                for index, card in enumerate(state["players"][player]["monster_zone"])
-                if card is None
-            ),
-            None,
-        )
+        zone_index = _empty_monster_zone(state, player)
         if zone_index is None:
             raise DuelRuleError("Không còn ô Quái thú trống để Triệu hồi Levianeer.")
         attributes = [
@@ -1409,14 +1766,7 @@ class DuelActionEngine(DuelAIMixin):
         field_tributes = {
             material[2] for material in materials if material[1] == "monster_zone"
         }
-        zone_index = next(
-            (
-                index
-                for index, card in enumerate(state["players"][player]["monster_zone"])
-                if card is None or index in field_tributes
-            ),
-            None,
-        )
+        zone_index = _empty_monster_zone(state, player, freed_indexes=field_tributes)
         if zone_index is None:
             raise DuelRuleError("Không còn chỗ để Triệu hồi Chiến Binh Kim Loại.")
 
@@ -1473,11 +1823,7 @@ class DuelActionEngine(DuelAIMixin):
             material = next(
                 item for item in materials if item[3].get("card_id") == material_id
             )
-            zone_index = next(
-                index
-                for index, card in enumerate(state["players"][player]["monster_zone"])
-                if card is None
-            )
+            zone_index = _empty_monster_zone(state, player)
             summoned = move_card(
                 state,
                 material[3]["instance_id"],
@@ -1726,6 +2072,7 @@ class DuelActionEngine(DuelAIMixin):
             moved["set_turn"] = state["turn"]
             moved["summon_method"] = "tribute" if tributes else "normal"
             state["normal_summon_used"][player] = True
+            resolve_monster_summon_effects(state, player, instance_id, "set")
             return
         is_quick_spell = (
             card.get("category") == "spell"
@@ -1856,12 +2203,40 @@ class DuelActionEngine(DuelAIMixin):
             required_hand_count = 2 if source[1] == "hand" else 1
             if len(state["players"][player]["hand"]) < required_hand_count:
                 raise DuelRuleError("Song Bão cần 1 lá bài trên tay để bỏ làm chi phí.")
+            source_was_zone = source[1]
+            source_was_face_down = bool(source[3].get("face_down", False))
+            if source[1] == "hand":
+                raw_zone_index = action.get("zone_index")
+                destination_index = (
+                    raw_zone_index
+                    if isinstance(raw_zone_index, int)
+                    and not isinstance(raw_zone_index, bool)
+                    and 0 <= raw_zone_index < 5
+                    and state["players"][player]["spell_trap_zone"][raw_zone_index] is None
+                    else None
+                )
+                if not any(
+                    slot is None for slot in state["players"][player]["spell_trap_zone"]
+                ):
+                    raise DuelRuleError("Không còn ô Phép/Bẫy trống để đặt Song Bào.")
+                moved_source = move_card(
+                    state,
+                    source_instance_id,
+                    player,
+                    "spell_trap_zone",
+                    destination_index=destination_index,
+                )
+                moved_source["face_down"] = False
+            else:
+                source[3]["face_down"] = False
             state["pending_decision"] = {
                 "type": "twin_twisters_discard",
                 "player": player,
                 "count": 1,
                 "source_instance_id": source_instance_id,
                 "effect_card_id": "s-twin-twisters",
+                "source_was_zone": source_was_zone,
+                "source_was_face_down": source_was_face_down,
             }
             return state
         effect_id = action.get("effect_id", "activate")
@@ -1940,6 +2315,42 @@ class DuelActionEngine(DuelAIMixin):
         return simulated
 
 
+    def _resolve_remaining_attack_traps(self, state: dict[str, Any]) -> bool:
+        """Resolve remaining attack-response traps in priority order until one pauses or cancels."""
+        for _ in range(5):
+            pending_b = state.get("pending_battle")
+            if (
+                not pending_b
+                or state.get("chain", {}).get("status") != "closed"
+                or state.get("battle", {}).get("attack_cancelled")
+                or pending_b.get("attack_traps_done")
+            ):
+                break
+            updated_trap_state = resolve_attack_trap(
+                self.effect_engine,
+                state,
+                attacker_player=pending_b["attacker_player"],
+                attacker_instance_id=pending_b["attacker_instance_id"],
+            )
+            if updated_trap_state.get("chain", {}).get("status") == "open":
+                state.clear()
+                state.update(updated_trap_state)
+                updated_after_pass = self._pass_ai_priority(state)
+                if updated_after_pass is not state:
+                    state.clear()
+                    state.update(updated_after_pass)
+                if state.get("chain", {}).get("status") == "open":
+                    return True
+                continue
+            if updated_trap_state is not state:
+                state.clear()
+                state.update(updated_trap_state)
+            current_pending = state.get("pending_battle")
+            if current_pending:
+                current_pending["attack_traps_done"] = True
+            break
+        return state.get("chain", {}).get("status") == "open"
+
     def _attack(
         self, state: dict[str, Any], player: str, action: Mapping[str, Any]
     ) -> None:
@@ -1980,12 +2391,16 @@ class DuelActionEngine(DuelAIMixin):
         opponent = opponent_of(player)
         opposing_monsters = state["players"][opponent]["monster_zone"]
         if defender_id is None:
-            if any(opposing_monsters):
+            if any(opposing_monsters) and not can_direct_attack_through_nibelungs_ring(
+                state, player
+            ):
                 raise DuelRuleError("Không thể tấn công trực tiếp khi đối thủ còn quái thú.")
         else:
             defender = find_card(state, defender_id)
             if not defender or defender[0] != opponent or defender[1] != "monster_zone":
                 raise DuelRuleError("Quái thú phòng thủ không còn hợp lệ.")
+            if is_equipped_with_nibelungs_ring(state, defender_id):
+                raise DuelRuleError("Quái thú đang mang Chiếc Nhẫn Của Nibelung không thể trở thành mục tiêu tấn công.")
 
         state["pending_battle"] = {
             "attacker_player": player,
@@ -1993,19 +2408,38 @@ class DuelActionEngine(DuelAIMixin):
             "defender_instance_id": defender_id,
         }
         state["battle"] = {}
-        updated = resolve_attack_trap(
-            self.effect_engine,
-            state,
-            attacker_player=player,
-            attacker_instance_id=attacker_id,
-        )
-        state.clear()
-        state.update(updated)
-        if state.get("chain", {}).get("status") == "open":
-            updated = self._pass_ai_priority(state)
-            if updated is not state:
-                state.clear()
-                state.update(updated)
+        chain_open = self._resolve_remaining_attack_traps(state)
+        if not chain_open and not state.get("battle", {}).get("attack_cancelled"):
+            attack_window_chain = {
+                "status": "open",
+                "links": [],
+                "priority_player": opponent,
+                "consecutive_passes": 0,
+            }
+            attack_window_state = {**state, "chain": attack_window_chain}
+            has_monster_kuriboh_window = (
+                defender_id is not None
+                and not is_battle_destruction_protected(state, opponent)
+            )
+            has_turtle_in_gy = any(
+                card and card.get("card_id") == "m-electromagnetic-turtle"
+                for card in state["players"][opponent]["graveyard"]
+            )
+            if state.get("mode", "ai") == "pvp" or player == "ai":
+                if (
+                    (has_monster_kuriboh_window or has_turtle_in_gy)
+                    and self.effect_engine.chain_response_options(
+                        attack_window_state, opponent
+                    )
+                ):
+                    state["chain"] = attack_window_chain
+            elif has_turtle_in_gy and self.effect_engine.chain_response_options(
+                attack_window_state, opponent
+            ):
+                ai_responded = self._pass_ai_priority(attack_window_state)
+                if ai_responded.get("chain", {}).get("links"):
+                    state.clear()
+                    state.update(ai_responded)
 
     def _prepare_pending_battle(self, state: dict[str, Any]) -> None:
         pending = state.get("pending_battle")
@@ -2032,6 +2466,9 @@ class DuelActionEngine(DuelAIMixin):
         if (
             defending_card.get("card_id") == "m-maiden-with-eyes-of-blue"
             and not pending.get("maiden_attack_prompted")
+            and not is_equipped_with_nibelungs_ring(
+                state, defending_card.get("instance_id")
+            )
         ):
             pending["maiden_attack_prompted"] = True
             pending["defender_was_face_down"] = bool(
@@ -2050,7 +2487,7 @@ class DuelActionEngine(DuelAIMixin):
                     for card in state["players"][defender_player]["monster_zone"]
                 )
             ):
-                if defender_player == "ai":
+                if is_ai_controlled(state, defender_player):
                     state["pending_decision"] = {
                         "type": "maiden_attack",
                         "player": defender_player,
@@ -2067,26 +2504,11 @@ class DuelActionEngine(DuelAIMixin):
                         "source_instance_id": defending_card["instance_id"],
                     }
                     return
-        if (
-            defending_card.get("card_id") == "m-night-assailant"
-            and not pending.get("night_assailant_prompted")
-        ):
-            pending["night_assailant_prompted"] = True
-            pending["defender_was_face_down"] = False
-            defending_card["face_down"] = False
-            resolve_flip_effects(
-                state,
-                defender_player,
-                "m-night-assailant",
-                defending_card["instance_id"],
-            )
-            if state.get("pending_decision"):
-                return
         pending["defender_was_face_down"] = bool(defending_card.get("face_down"))
         if pending["defender_was_face_down"]:
             defending_card["face_down"] = False
             pending["revealed_face_down"] = True
-            if pending["attacker_player"] == "player":
+            if not is_ai_controlled(state, pending["attacker_player"]):
                 pending["awaiting_resolution"] = True
                 return
             if isinstance(state.get("_ai_turn_stages"), list):
@@ -2142,7 +2564,6 @@ class DuelActionEngine(DuelAIMixin):
             not pending
             or pending.get("type") != "ordeal_traveler_guess"
             or pending.get("player") != player
-            or player != "player"
             or not isinstance(secret, Mapping)
             or not isinstance(guess, str)
             or guess not in {"monster", "spell", "trap"}
@@ -2226,14 +2647,7 @@ class DuelActionEngine(DuelAIMixin):
         source_instance_id: str,
         target_instance_id: str,
     ) -> None:
-        zone_index = next(
-            (
-                index
-                for index, card in enumerate(state["players"][player]["monster_zone"])
-                if card is None
-            ),
-            None,
-        )
+        zone_index = _empty_monster_zone(state, player)
         if zone_index is None:
             raise DuelRuleError("Không còn ô Quái thú trống cho Rồng Vô Tính.")
         summoned = move_card(
@@ -2293,7 +2707,7 @@ class DuelActionEngine(DuelAIMixin):
         state.setdefault("effect_uses", {})[usage_key] = state["turn"]
         state.setdefault("battle", {})["attack_cancelled"] = True
         source[3]["position"] = "defense"
-        if player == "ai":
+        if is_ai_controlled(state, player):
             candidates = _maiden_blue_eyes_candidates(state, player)
             if candidates and any(
                 card is None for card in state["players"][player]["monster_zone"]
@@ -2319,8 +2733,14 @@ class DuelActionEngine(DuelAIMixin):
         opponent = opponent_of(attacker_player)
         if battle_state.get("attack_cancelled"):
             self._record_attack(state, attacker_player, attacker_id)
+            if isinstance(state.get("_pending_ai_turn"), dict) and attacker_player == "ai":
+                state["_ai_attack_cancelled"] = True
             if battle_state.get("phase_ended") and state.get("phase") == "battle":
                 state["phase"] = "main2"
+                if isinstance(state.get("_pending_ai_turn"), dict):
+                    state["_pending_ai_turn"]["stage"] = "main2"
+                if isinstance(state.get("_ai_turn_stages"), list) and attacker_player == "ai":
+                    state["_ai_battle_phase_ended"] = True
             state["battle"] = {}
             return
 
@@ -2339,7 +2759,13 @@ class DuelActionEngine(DuelAIMixin):
             not defender or defender[0] != opponent or defender[1] != "monster_zone"
         ):
             defender = None
-        if not defender and any(state["players"][opponent]["monster_zone"]):
+        if (
+            not defender
+            and any(state["players"][opponent]["monster_zone"])
+            and not can_direct_attack_through_nibelungs_ring(
+                state, attacker_player
+            )
+        ):
             self._record_attack(state, attacker_player, attacker_id)
             state["battle"] = {}
             return
@@ -2354,11 +2780,32 @@ class DuelActionEngine(DuelAIMixin):
             )
         else:
             if not is_battle_protected(state, opponent):
-                damage = current_stats(state, attacker_id)["atk"]
-                if damage:
-                    change_life_points(state, opponent, -damage)
-                    if not state.get("over"):
-                        self._resolve_robbin_goblin(state, attacker_player)
+                shield_count = int(
+                    state.get("kuriboh_life_shield", {}).get(opponent, 0) or 0
+                )
+                if shield_count > 0:
+                    remaining = shield_count - 1
+                    state.setdefault("kuriboh_life_shield", {})[opponent] = remaining
+                    seq = int(state.get("life_shield_break_seq") or 0) + 1
+                    state["life_shield_break_seq"] = seq
+                    breaks = state.setdefault("last_life_shield_break_events", [])
+                    breaks.append(
+                        {
+                            "seq": seq,
+                            "player": opponent,
+                            "attacker_player": attacker_player,
+                            "attacker_instance_id": attacker_id,
+                            "remaining_count": remaining,
+                        }
+                    )
+                    if len(breaks) > 8:
+                        del breaks[:-8]
+                else:
+                    damage = current_stats(state, attacker_id)["atk"]
+                    if damage:
+                        applied = change_life_points(state, opponent, -damage)
+                        if applied < 0 and not state.get("over"):
+                            self._resolve_robbin_goblin(state, attacker_player)
         self._record_attack(state, attacker_player, attacker_id)
         state["battle"] = {}
 
@@ -2383,6 +2830,7 @@ class DuelActionEngine(DuelAIMixin):
         attacker_atk = current_stats(state, attacker_id)["atk"]
         if defending_card.get("face_down", False):
             defending_card["face_down"] = False
+            assign_field_summon_seq(state, defending_card)
         defense_position = (
             defender_was_face_down
             or defending_card.get("position") == "defense"
@@ -2430,50 +2878,70 @@ class DuelActionEngine(DuelAIMixin):
         defender_protected = is_battle_protected(
             state, defender_player, defender_id
         )
-        lacooda_card = next(
-            (
-                card
-                for card in state["players"][defender_player]["monster_zone"]
-                if card
-                and card.get("card_id") == "m-3-hump-lacooda"
-                and not card.get("face_down", False)
-                and not monster_effects_are_negated(state, card["instance_id"])
-                and f"{card['instance_id']}:lacooda:{state['turn']}"
-                not in state.setdefault("effect_uses", {})
-            ),
-            None,
-        )
-        if lacooda_card:
-            lacooda_instance = lacooda_card["instance_id"]
-            state.setdefault("lacooda", {})[defender_player] = lacooda_instance
-            state["effect_uses"][f"{lacooda_instance}:lacooda:{state['turn']}"] = state["turn"]
+        lacooda_match = find_eligible_lacooda_for_player(state, defender_player)
+        if lacooda_match:
+            lacooda_zone_index, lacooda_card = lacooda_match
             attacker_damage = 0
             defender_damage = 0
             attacker_destroyed = False
             defender_destroyed = False
-            next_state, drawn = draw_cards(state, defender_player, 3)
-            state.clear()
-            state.update(next_state)
-            apply_draw_triggers(state, defender_player, len(drawn))
-        if attacker_protected:
+            trigger_lacooda_negation(
+                state,
+                defender_player,
+                lacooda_card,
+                lacooda_zone_index,
+                kind="battle",
+            )
+        if attacker_protected or is_battle_destruction_protected(state, attacker_player):
             attacker_destroyed = False
         if defender_protected:
             defender_destroyed = False
             defender_damage = 0
+        elif is_battle_destruction_protected(state, defender_player):
+            defender_destroyed = False
 
+        attacker_banished_by_ishzark = bool(
+            defending_card.get("card_id") == "m-divine-knight-ishzark"
+            and not defending_card.get("monster_effects_negated", False)
+            and not defender_was_face_down
+        )
+        defender_banished_by_ishzark = bool(
+            attacking_card.get("card_id") == "m-divine-knight-ishzark"
+            and not attacking_card.get("face_down")
+            and not attacking_card.get("monster_effects_negated", False)
+        )
         destroyed_attacker = (
             destroy_card(
-                state, attacker_id, by_player=defender_player, by_battle=True
+                state,
+                attacker_id,
+                by_player=defender_player,
+                destination_zone=(
+                    "banished" if attacker_banished_by_ishzark else "graveyard"
+                ),
+                by_battle=True,
             )
             if attacker_destroyed
+            and (loc := find_card(state, attacker_id))
+            and loc[1] == "monster_zone"
             else None
         )
         destroyed_defender = (
             destroy_card(
-                state, defender_id, by_player=attacker_player, by_battle=True
+                state,
+                defender_id,
+                by_player=attacker_player,
+                destination_zone=(
+                    "banished" if defender_banished_by_ishzark else "graveyard"
+                ),
+                by_battle=True,
             )
             if defender_destroyed
+            and (loc := find_card(state, defender_id))
+            and loc[1] == "monster_zone"
             else None
+        )
+        destroyed_attacker_location = (
+            find_card(state, attacker_id) if destroyed_attacker else None
         )
         destroyed_defender_location = (
             find_card(state, defender_id) if destroyed_defender else None
@@ -2497,9 +2965,9 @@ class DuelActionEngine(DuelAIMixin):
         if defender_damage and not state.get("over"):
             damage_negation = state.get("battle", {}).get("damage_negated_player")
             if damage_negation != defender_player:
-                change_life_points(state, defender_player, -defender_damage)
-            if not state.get("over"):
-                self._resolve_robbin_goblin(state, attacker_player)
+                applied = change_life_points(state, defender_player, -defender_damage)
+                if applied < 0 and not state.get("over"):
+                    self._resolve_robbin_goblin(state, attacker_player)
 
         if defender_was_face_down:
             blade_knight = find_card(state, attacker_id)
@@ -2540,17 +3008,30 @@ class DuelActionEngine(DuelAIMixin):
 
         if (
             destroyed_attacker
-            and defending_card.get("card_id") == "m-divine-knight-ishzark"
-            and not defending_card.get("monster_effects_negated", False)
-            and not defender_was_face_down
+            and not (
+                destroyed_attacker_location
+                and destroyed_attacker_location[1] == "banished"
+            )
+            and attacking_card.get("card_id") == "m-morphing-jar"
+            and not attacking_card.get("face_down", False)
+            and not attacking_card.get("monster_effects_negated", False)
         ):
-            self._banish_battle_destroyed_card(state, attacker_id)
+            resolve_flip_effects(
+                state,
+                attacker_player,
+                "m-morphing-jar",
+                attacker_id,
+            )
+
+        attacker_banished = bool(
+            destroyed_attacker
+            and destroyed_attacker_location
+            and destroyed_attacker_location[1] == "banished"
+        )
         defender_banished = bool(
             destroyed_defender
-            and attacking_card.get("card_id") == "m-divine-knight-ishzark"
-            and not attacking_card.get("face_down")
-            and not attacking_card.get("monster_effects_negated", False)
-            and self._banish_battle_destroyed_card(state, defender_id)
+            and destroyed_defender_location
+            and destroyed_defender_location[1] == "banished"
         )
         if (
             destroyed_defender
@@ -2570,6 +3051,15 @@ class DuelActionEngine(DuelAIMixin):
             and not defending_card.get("monster_effects_negated", False)
         ):
             self._resolve_revival_jam(state, defender_player, defender_id)
+        if (
+            destroyed_attacker
+            and destroyed_attacker_location
+            and destroyed_attacker_location[1] == "graveyard"
+            and not attacker_banished
+            and attacking_card.get("card_id") == "m-revival-jam"
+            and not attacking_card.get("monster_effects_negated", False)
+        ):
+            self._resolve_revival_jam(state, attacker_player, attacker_id)
         if (
             defending_card.get("card_id") == "m-wall-of-illusion"
             and not defending_card.get("monster_effects_negated", False)
@@ -2699,16 +3189,6 @@ class DuelActionEngine(DuelAIMixin):
             )
 
     @staticmethod
-    def _banish_battle_destroyed_card(
-        state: dict[str, Any], instance_id: str
-    ) -> bool:
-        found = find_card(state, instance_id)
-        if not found or found[1] != "graveyard":
-            return False
-        move_card(state, instance_id, found[3]["owner"], "banished")
-        return True
-
-    @staticmethod
     def _battle_immune(monster: Mapping[str, Any], opposing_atk: int) -> bool:
         return bool(
             monster.get("cannot_be_destroyed_by_battle", False)
@@ -2730,16 +3210,7 @@ class DuelActionEngine(DuelAIMixin):
         if not state.get("over"):
             change_life_points(state, damaged_player, -500)
         while True:
-            zone_index = next(
-                (
-                    index
-                    for index, card in enumerate(
-                        state["players"][controller]["monster_zone"]
-                    )
-                    if card is None
-                ),
-                None,
-            )
+            zone_index = _empty_monster_zone(state, controller)
             germ = next(
                 (
                     card
@@ -2773,16 +3244,7 @@ class DuelActionEngine(DuelAIMixin):
     ) -> None:
         if not find_card(state, instance_id):
             return
-        zone_index = next(
-            (
-                index
-                for index, card in enumerate(
-                    state["players"][controller]["monster_zone"]
-                )
-                if card is None
-            ),
-            None,
-        )
+        zone_index = _empty_monster_zone(state, controller)
         found = find_card(state, instance_id)
         if zone_index is None or not found or found[1] != "graveyard":
             return
@@ -2888,6 +3350,8 @@ class DuelActionEngine(DuelAIMixin):
                 )
             ):
                 raise DuelRuleError("Vật hiến tế phải là quái thú trên sân của mình.")
+            if is_equipped_with_nibelungs_ring(state, found[3].get("instance_id")):
+                raise DuelRuleError("Quái thú đang bị Chiếc Nhẫn Của Nibelung trói buộc không thể bị Hiến tế.")
             found_tributes.append(found)
         return found_tributes
 

@@ -2,21 +2,32 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   createAiTurnStages,
+  createPvpPollStages,
+  applyOppHandDrawMotions,
   getMagicCylinderRedirect,
   getAiActivatedSpellTrap,
   getAiDiscardedCards,
   getAiDestroyedFieldCards,
+  getElmaReturningCards,
+  stageElmaInGraveyard,
   getMillCountsBetweenStages,
+  getMillEventsBetweenStages,
+  holdMilledCardsForStaging,
+  applySingleMilledCard,
   hasNewlySummonedMonster,
   getTemporaryControlTransfers,
   getLightningStormDestroyedZones,
   getBattleDefenderState,
   getLacoodaBattleNegation,
+  shouldPlayTransientNegateAttackChain,
   isMonsterAttackLockedBySpellTrap,
   mapDuelMatch,
   mergeDuelPlayerProfile,
   postDuelAction,
+  filterVisibleChainOptions,
+  getPvpPollRetryDelayMs,
   didResolveCardDestruction,
+  didResolveMorphingJar,
   stageCardDestructionResolution,
   stageDiceStatModification,
   stageEquipSpellResolution,
@@ -25,11 +36,17 @@ import {
   stagePotOfGreedResolution,
   stageFieldDestructionResolution,
   stageMonsterSummonResolution,
+  stagePlayerSummonBeforeTrapHole,
   stageAiReloadResolution,
   stageReloadActivation,
   stageReloadResolution,
   stageSliferPreTriggerResolution,
-  applySliferTriggerStatReduction
+  stageMobiusPreTriggerResolution,
+  stageBlackLusterPreTriggerResolution,
+  stageChaosEmperorPreTriggerResolution,
+  stageRingOfDefensePreTriggerResolution,
+  applySliferTriggerStatReduction,
+  buildCyberJarPresentationStages
 } from './duelApi.js';
 import { EQUIP_SPELL_CARD_IDS } from './duelTargetDrag.js';
 
@@ -236,6 +253,48 @@ test('does not redirect a Magic Cylinder attack if its damage was negated', () =
   );
 });
 
+test('redirects fatal Magic Cylinder damage even when attacker remaining LP is lower than ATK', () => {
+  const previousGame = mapDuelMatch(matchFixture({
+    pending_battle: {
+      attacker_player: 'player',
+      attacker_instance_id: 'me-mon-1',
+      defender_instance_id: 'hidden-1'
+    }
+  }));
+  previousGame.lp.me = 1200;
+  previousGame.field.me.mon[0] = {
+    instance_id: 'me-mon-1',
+    id: 'm-blue-eyes-white-dragon',
+    faceDown: false,
+    atk: 3000
+  };
+  previousGame.field.opp.st[0] = {
+    instance_id: 'opp-mc-1',
+    faceDown: true
+  };
+
+  const updatedGame = {
+    ...previousGame,
+    lp: { ...previousGame.lp, me: 0 },
+    field: {
+      ...previousGame.field,
+      opp: { ...previousGame.field.opp, st: [null, null, null, null, null] }
+    },
+    grave: {
+      ...previousGame.grave,
+      opp: [{ instance_id: 'opp-mc-1', id: 't-magic-cylinder', faceDown: false }]
+    }
+  };
+
+  assert.deepEqual(
+    getMagicCylinderRedirect(previousGame, updatedGame, {
+      type: 'activate_effect',
+      source_instance_id: 'player-chained-other-card'
+    }),
+    { attackerSide: 'me', attackerInstanceId: 'me-mon-1' }
+  );
+});
+
 test('stages an activated Spell from hand while it is face-up in the Spell/Trap Zone', () => {
   const previousMatch = matchFixture();
   previousMatch.players.player.hand = [{
@@ -385,6 +444,101 @@ test('stages the same Elma-to-ATK sequence for an AI activation', () => {
   assert.equal(stagedGame.field.opp.st[1].id, 's-butterfly-dagger-elma');
   assert.equal(stagedGame.field.me.mon[0].atk, 2500);
   assert.equal(resolvedGame.field.me.mon[0].atk, 2800);
+});
+
+test('holds Elma on the field and out of hand until its destroyed monster finishes animating', () => {
+  const previousMatch = matchFixture();
+  previousMatch.players.player.hand = [];
+  previousMatch.players.player.hand_count = 0;
+  previousMatch.players.player.spell_trap_zone[0] = {
+    instance_id: 'elma-1',
+    card_id: 's-butterfly-dagger-elma',
+    category: 'spell',
+    name: 'Kiếm Cánh Bướm - Elma',
+    face_down: false,
+    target_instance_id: 'field-1'
+  };
+  const previousGame = mapDuelMatch(previousMatch);
+
+  const resolvedMatch = matchFixture();
+  resolvedMatch.players.player.monster_zone[0] = null;
+  resolvedMatch.players.player.graveyard = [{
+    instance_id: 'field-1',
+    card_id: 'm-field',
+    category: 'monster',
+    name: 'Field Monster',
+    atk: 2500,
+    def: 2100
+  }];
+  resolvedMatch.players.player.hand = [{
+    instance_id: 'elma-1',
+    card_id: 's-butterfly-dagger-elma',
+    category: 'spell',
+    name: 'Kiếm Cánh Bướm - Elma'
+  }];
+  resolvedMatch.players.player.hand_count = 1;
+  const resolvedGame = mapDuelMatch(resolvedMatch, previousGame);
+
+  const stagedGame = stageFieldDestructionResolution(previousGame, resolvedGame);
+  assert.equal(stagedGame.field.me.mon[0].instance_id, 'field-1');
+  assert.equal(stagedGame.field.me.st[0].instance_id, 'elma-1');
+  assert.equal(stagedGame.hand.me.some((card) => card.instance_id === 'elma-1'), false);
+  assert.equal(resolvedGame.hand.me.some((card) => card.instance_id === 'elma-1'), true);
+
+  const aiDestroyedOrder = getAiDestroyedFieldCards(previousGame, resolvedGame);
+  assert.deepEqual(
+    aiDestroyedOrder.map((entry) => entry.instanceId),
+    ['field-1', 'elma-1']
+  );
+
+  const inGraveGame = stageElmaInGraveyard(
+    resolvedGame,
+    getElmaReturningCards(previousGame, resolvedGame)
+  );
+  assert.equal(inGraveGame.grave.me.some((card) => card.instance_id === 'elma-1'), true);
+  assert.equal(inGraveGame.hand.me.some((card) => card.instance_id === 'elma-1'), false);
+
+  const crossSidePrevMatch = matchFixture();
+  crossSidePrevMatch.players.player.hand = [];
+  crossSidePrevMatch.players.player.hand_count = 0;
+  crossSidePrevMatch.players.ai.spell_trap_zone[0] = {
+    instance_id: 'elma-opp-1',
+    card_id: 's-butterfly-dagger-elma',
+    category: 'spell',
+    name: 'Kiếm Bướm Elma',
+    face_down: false,
+    target_instance_id: 'field-1'
+  };
+  const crossSidePrevGame = mapDuelMatch(crossSidePrevMatch);
+  const crossSideResolvedMatch = JSON.parse(JSON.stringify(crossSidePrevMatch));
+  crossSideResolvedMatch.players.player.monster_zone[0] = null;
+  crossSideResolvedMatch.players.player.graveyard = [{
+    instance_id: 'field-1',
+    card_id: 'm-field',
+    category: 'monster',
+    name: 'Field Monster',
+    atk: 2500,
+    def: 2100
+  }];
+  crossSideResolvedMatch.players.ai.spell_trap_zone[0] = null;
+  crossSideResolvedMatch.players.ai.hand = [
+    ...(crossSidePrevMatch.players.ai.hand || []),
+    {
+      instance_id: 'elma-opp-1',
+      card_id: 's-butterfly-dagger-elma',
+      category: 'spell',
+      name: 'Kiếm Bướm Elma'
+    }
+  ];
+  crossSideResolvedMatch.players.ai.hand_count =
+    (crossSidePrevMatch.players.ai.hand_count || 0) + 1;
+  const crossSideResolvedGame = mapDuelMatch(crossSideResolvedMatch, crossSidePrevGame);
+  assert.deepEqual(
+    getAiDestroyedFieldCards(crossSidePrevGame, crossSideResolvedGame).map(
+      (entry) => entry.instanceId
+    ),
+    ['field-1', 'elma-opp-1']
+  );
 });
 
 test('stages all Equip Spells before applying their target modifiers', () => {
@@ -538,6 +692,7 @@ test('stages control spells on the field, then tracks monsters moving and return
     { type: 'activate_effect', source_instance_id: 'brain-control-1' }
   );
   assert.equal(activationStage.field.me.st[0].id, 's-brain-control');
+  assert.ok(activationStage.field.me.st[0]._motion?.endsWith('-summon'));
   assert.equal(activationStage.grave.me.some(
     (card) => card.instance_id === 'brain-control-1'
   ), false);
@@ -805,6 +960,35 @@ test('marks only level 4 or higher opposing monsters as locked by Gravity Bind',
   game = mapDuelMatch(fixture);
   assert.equal(
     isMonsterAttackLockedBySpellTrap(game, 'me', game.field.me.mon[0]),
+    false
+  );
+
+  // An unresolved Gravity Bind in an open Chain (e.g. countered by Trap Jammer / Seven Tools)
+  // or a negated Gravity Bind previewed before destruction must not trigger attack-lock chains.
+  const openChainFixture = matchFixture();
+  openChainFixture.players.player.monster_zone[0].level = 4;
+  openChainFixture.players.ai.spell_trap_zone[0] = {
+    instance_id: 'gravity-bind',
+    card_id: 't-gravity-bind',
+    category: 'trap',
+    face_down: false
+  };
+  openChainFixture.chain = {
+    status: 'open',
+    links: [
+      { source_instance_id: 'gravity-bind', card_id: 't-gravity-bind', player: 'ai' },
+      { source_instance_id: 'trap-jammer', card_id: 't-trap-jammer', player: 'player' }
+    ]
+  };
+  const openChainGame = mapDuelMatch(openChainFixture);
+  assert.equal(
+    isMonsterAttackLockedBySpellTrap(openChainGame, 'me', openChainGame.field.me.mon[0]),
+    false
+  );
+  openChainGame.chain = { status: 'closed', links: [] };
+  openChainGame.field.opp.st[0] = { ...openChainGame.field.opp.st[0], _transientPreview: true };
+  assert.equal(
+    isMonsterAttackLockedBySpellTrap(openChainGame, 'me', openChainGame.field.me.mon[0]),
     false
   );
 });
@@ -1211,6 +1395,53 @@ test('stages a new summon after sequentially destroying tributes that share its 
   assert.equal(destructionStage.field.me.mon[0].instance_id, 'tribute-1');
   assert.equal(destructionStage.grave.me.some((card) => card.instance_id === 'tribute-1'), false);
   assert.equal(resolvedGame.field.me.mon[0].instance_id, 'summoned-1');
+
+  // Face-down Tribute Set by AI also keeps the new monster hidden until tributes finish destroying.
+  const setMatch = JSON.parse(JSON.stringify(previousMatch));
+  setMatch.players.ai.monster_zone[0] = {
+    instance_id: 'ai-tribute-1',
+    card_id: 'm-tribute',
+    category: 'monster',
+    name: 'AI Tribute 1',
+    face_down: false
+  };
+  setMatch.players.ai.monster_zone[1] = {
+    instance_id: 'ai-tribute-2',
+    card_id: 'm-tribute',
+    category: 'monster',
+    name: 'AI Tribute 2',
+    face_down: false
+  };
+  const prevSetGame = mapDuelMatch(setMatch);
+  const nextSetMatch = JSON.parse(JSON.stringify(setMatch));
+  nextSetMatch.players.ai.monster_zone = [
+    {
+      instance_id: 'ai-boss-set',
+      card_id: 'm-blue-eyes',
+      category: 'monster',
+      name: 'Blue-Eyes',
+      face_down: true,
+      position: 'defense'
+    },
+    null,
+    null,
+    null,
+    null
+  ];
+  nextSetMatch.players.ai.graveyard = [
+    { instance_id: 'ai-tribute-1', card_id: 'm-tribute', category: 'monster', name: 'AI Tribute 1' },
+    { instance_id: 'ai-tribute-2', card_id: 'm-tribute', category: 'monster', name: 'AI Tribute 2' }
+  ];
+  const resolvedSetGame = mapDuelMatch(nextSetMatch, prevSetGame);
+  const setSummonStage = stageMonsterSummonResolution(prevSetGame, resolvedSetGame, {
+    includeFaceDown: true
+  });
+  const setDestructionStage = stageFieldDestructionResolution(prevSetGame, setSummonStage);
+  assert.ok(setSummonStage);
+  assert.equal(setSummonStage.field.opp.mon[0], null);
+  assert.ok(setDestructionStage);
+  assert.equal(setDestructionStage.field.opp.mon[0].instance_id, 'ai-tribute-1');
+  assert.equal(setDestructionStage.field.opp.mon[1].instance_id, 'ai-tribute-2');
 });
 
 test('stages Reload hand returns, shuffle, and redraw in order', () => {
@@ -2062,4 +2293,1481 @@ test('stages Slifer Thunderforce pre-trigger summon state before stat drop and d
     destroyedGame.lastSliferTriggers[0]
   );
   assert.equal(reduced.field.opp.mon[0].atk, 0);
+});
+
+test('maps battle_destruction_protection flag from Kuriboh into duel board state', () => {
+  const match = matchFixture();
+  match.battle_destruction_protection = { player: true, ai: false };
+  const mapped = mapDuelMatch(match);
+  assert.deepEqual(mapped.battleDestructionProtection, { me: true, opp: false });
+});
+
+test('keeps face-down destroyed backrow traps hidden in destruction staging', () => {
+  const prevMatch = matchFixture();
+  prevMatch.players.player.spell_trap_zone[0] = {
+    instance_id: 'sw-1',
+    card_id: 't-solemn-wishes',
+    category: 'trap',
+    name: 'Ân Huệ Của Thần',
+    face_down: true
+  };
+  prevMatch.players.player.spell_trap_zone[1] = {
+    instance_id: 'sc-1',
+    card_id: 't-spellbinding-circle',
+    category: 'trap',
+    name: 'Vòng Tròn Pháp Thuật',
+    face_down: true
+  };
+  const previousGame = mapDuelMatch(prevMatch);
+  const resolvedMatch = JSON.parse(JSON.stringify(prevMatch));
+  resolvedMatch.players.player.spell_trap_zone = [null, null, null, null, null];
+  resolvedMatch.players.player.graveyard = [
+    { ...prevMatch.players.player.spell_trap_zone[0], face_down: true },
+    { ...prevMatch.players.player.spell_trap_zone[1], face_down: true }
+  ];
+  const resolvedGame = mapDuelMatch(resolvedMatch, previousGame);
+  const staged = stageFieldDestructionResolution(previousGame, resolvedGame);
+
+  assert.ok(staged);
+  assert.equal(staged.field.me.st[0].faceDown, true);
+  assert.equal(staged.field.me.st[1].faceDown, true);
+  assert.equal(staged.field.me.st[0]._transientPreview, true);
+  assert.equal(resolvedGame.grave.me[0].faceDown, true);
+  assert.equal(resolvedGame.grave.me[1].faceDown, true);
+});
+
+test('maps Emergency Provisions pending selection with diceRoll and multi-target vs single-target counts', () => {
+  const multiMatch = matchFixture();
+  multiMatch.players.player.spell_trap_zone[0] = {
+    instance_id: 'ep-1',
+    card_id: 's-emergency-provisions',
+    category: 'spell',
+    name: 'Thức Ăn Dự Phòng',
+    face_down: false
+  };
+  multiMatch.pending_decision = {
+    type: 'select_field_cards',
+    player: 'player',
+    source_instance_id: 'ep-1',
+    effect_card_id: 's-emergency-provisions',
+    min_count: 3,
+    max_count: 3,
+    target_mode: 'field-spell-trap',
+    dice_roll: 3,
+    eligible_target_instance_ids: ['st-1', 'st-2', 'st-3']
+  };
+  const multiGame = mapDuelMatch(multiMatch);
+  assert.equal(multiGame.pendingEffect.targetMode, 'field-spell-trap');
+  assert.equal(multiGame.pendingEffect.minTargets, 3);
+  assert.equal(multiGame.pendingEffect.maxTargets, 3);
+  assert.equal(multiGame.pendingEffect.diceRoll, 3);
+  assert.equal(multiGame.pendingEffect.singleTarget, false);
+
+  const singleMatch = matchFixture();
+  singleMatch.players.player.spell_trap_zone[0] = multiMatch.players.player.spell_trap_zone[0];
+  singleMatch.pending_decision = {
+    ...multiMatch.pending_decision,
+    min_count: 1,
+    max_count: 1,
+    dice_roll: 1,
+    eligible_target_instance_ids: ['st-1']
+  };
+  const singleGame = mapDuelMatch(singleMatch);
+  assert.equal(singleGame.pendingEffect.diceRoll, 1);
+  assert.equal(singleGame.pendingEffect.singleTarget, true);
+});
+
+test('stages Cyber Jar draw 5 cards followed sequentially by Level 4 or lower summons', () => {
+  const prevMatch = matchFixture();
+  prevMatch.players.player.deck_count = 10;
+  prevMatch.players.ai.deck_count = 10;
+  prevMatch.players.player.hand = [{ instance_id: 'keep-h', card_id: 's-pot-of-greed', category: 'spell', name: 'Hũ Tham Lam' }];
+  prevMatch.players.player.monster_zone[0] = { instance_id: 'cj-1', card_id: 'm-cyber-jar', category: 'monster', name: 'Bình Cyber', face_down: true, position: 'defense', atk: 900, def: 900 };
+  prevMatch.players.ai.monster_zone[0] = { instance_id: 'opp-old', card_id: 'm-beaver', category: 'monster', name: 'Old', face_down: false, position: 'attack', atk: 1200, def: 1500 };
+  const previousGame = mapDuelMatch(prevMatch);
+
+  const summonedMe1 = { instance_id: 'me-lv3', card_id: 'm-lv3', category: 'monster', name: 'Lv3', level: 3, atk: 1200, def: 800, face_down: false, position: 'defense' };
+  const summonedMe2 = { instance_id: 'me-lv4', card_id: 'm-lv4', category: 'monster', name: 'Lv4', level: 4, atk: 1700, def: 1000, face_down: false, position: 'defense' };
+  const summonedOpp1 = { instance_id: 'opp-lv2', card_id: 'm-lv2', category: 'monster', name: 'Lv2', level: 2, atk: 900, def: 700, face_down: false, position: 'defense' };
+
+  const resolvedMatch = matchFixture();
+  resolvedMatch.players.player.deck_count = 5;
+  resolvedMatch.players.ai.deck_count = 5;
+  resolvedMatch.players.player.hand = [
+    ...prevMatch.players.player.hand,
+    { instance_id: 'me-sp1', card_id: 's-1', category: 'spell', name: 'S1' },
+    { instance_id: 'me-sp2', card_id: 's-2', category: 'spell', name: 'S2' },
+    { instance_id: 'me-lv8', card_id: 'm-lv8', category: 'monster', name: 'Lv8', level: 8, atk: 3000, def: 2500 }
+  ];
+  resolvedMatch.players.ai.hand_count = 4;
+  resolvedMatch.players.player.graveyard = [prevMatch.players.player.monster_zone[0]];
+  resolvedMatch.players.ai.graveyard = [prevMatch.players.ai.monster_zone[0]];
+  resolvedMatch.players.player.monster_zone[0] = summonedMe1;
+  resolvedMatch.players.player.monster_zone[1] = summonedMe2;
+  resolvedMatch.players.ai.monster_zone[0] = summonedOpp1;
+  resolvedMatch.last_cyber_jar_events = [{
+    seq: 1,
+    player: 'player',
+    drawn_counts: { player: 5, ai: 5 },
+    summons: [
+      { player: 'player', zone_index: 0, instance_id: 'me-lv3', card: summonedMe1 },
+      { player: 'player', zone_index: 1, instance_id: 'me-lv4', card: summonedMe2 },
+      { player: 'ai', zone_index: 0, instance_id: 'opp-lv2', card: summonedOpp1 }
+    ]
+  }];
+
+  const resolvedGame = mapDuelMatch(resolvedMatch, previousGame);
+  const plan = buildCyberJarPresentationStages(previousGame, resolvedGame, 0);
+  assert.ok(plan);
+  assert.equal(plan.maxDrawnCount, 5);
+  assert.equal(plan.preDrawGame.hand.me.length, 1);
+  assert.equal(plan.preDrawGame.deck.me.length, 10);
+  assert.equal(plan.preDrawGame.field.me.mon[0], null);
+  assert.equal(plan.preDrawGame.field.opp.mon[0], null);
+
+  assert.equal(plan.drawStage.hand.me.length, 6);
+  assert.equal(plan.drawStage.hand.opp.length, 5);
+  assert.equal(plan.drawStage.deck.me.length, 5);
+  assert.equal(plan.drawStage.deck.opp.length, 5);
+
+  assert.equal(plan.summonStages.length, 3);
+  assert.equal(plan.summonStages[0].field.me.mon[0].instance_id, 'me-lv3');
+  assert.equal(plan.summonStages[0].field.me.mon[0].position, 'defense');
+  assert.equal(plan.summonStages[0].field.me.mon[0].faceDown, false);
+  assert.match(plan.summonStages[0].field.me.mon[0]._motion, /-summon$/);
+  assert.equal(plan.summonStages[0].field.me.mon[1], null);
+  assert.equal(plan.summonStages[0].hand.me.length, 5);
+  assert.equal(plan.summonStages[1].field.me.mon[0]._motion, undefined);
+  assert.equal(plan.summonStages[1].field.me.mon[1].instance_id, 'me-lv4');
+  assert.match(plan.summonStages[1].field.me.mon[1]._motion, /-summon$/);
+  assert.equal(plan.summonStages[1].field.opp.mon[0], null);
+  assert.equal(plan.summonStages[1].hand.me.length, 4);
+  assert.equal(plan.summonStages[2].field.me.mon[1]._motion, undefined);
+  assert.equal(plan.summonStages[2].field.opp.mon[0].instance_id, 'opp-lv2');
+  assert.match(plan.summonStages[2].field.opp.mon[0]._motion, /-summon$/);
+  assert.equal(plan.summonStages[2].hand.opp.length, 4);
+  assert.equal(plan.settledGame.field.me.mon[0]._motion, undefined);
+  assert.equal(plan.settledGame.field.me.mon[1]._motion, undefined);
+  assert.equal(plan.settledGame.field.opp.mon[0]._motion, undefined);
+  assert.equal(plan.settledGame.hand.me.every((card) => card._motion == null), true);
+});
+
+test('places AI source Spell/Trap last in destroyed field cards even when AI cards entered GY first', () => {
+  const prevMatch = matchFixture();
+  const aiSourceSpell = {
+    instance_id: 'ai-heavy-storm',
+    card_id: 's-heavy-storm',
+    category: 'spell',
+    name: 'Bão Lớn',
+    face_down: false
+  };
+  const aiDestroyedSetTrap = {
+    instance_id: 'ai-set-trap',
+    card_id: 't-mirror-force',
+    category: 'trap',
+    name: 'Lực Lượng Phản Hồi',
+    face_down: true
+  };
+  const playerSetTrap = {
+    instance_id: 'me-set-trap',
+    card_id: 't-soul-shield',
+    category: 'trap',
+    name: 'Khiên Linh Hồn',
+    face_down: true
+  };
+  prevMatch.players.ai.spell_trap_zone[0] = aiDestroyedSetTrap;
+  prevMatch.players.ai.spell_trap_zone[1] = aiSourceSpell;
+  prevMatch.players.player.spell_trap_zone[0] = playerSetTrap;
+  const previousGame = mapDuelMatch(prevMatch);
+
+  const nextMatch = matchFixture();
+  nextMatch.players.ai.graveyard = [aiDestroyedSetTrap, aiSourceSpell];
+  nextMatch.players.player.graveyard = [playerSetTrap];
+  const stageGame = mapDuelMatch(nextMatch, previousGame);
+
+  const activated = getAiActivatedSpellTrap(previousGame, stageGame);
+  assert.equal(activated?.card?.instance_id, 'ai-heavy-storm');
+
+  const destroyed = getAiDestroyedFieldCards(previousGame, stageGame);
+  assert.deepEqual(
+    destroyed.map((entry) => entry.instanceId),
+    ['ai-set-trap', 'me-set-trap', 'ai-heavy-storm']
+  );
+});
+
+test('places Cyber Jar first ahead of opponent monsters in AI destruction order', () => {
+  const prevMatch = matchFixture();
+  const oppMonster1 = { instance_id: 'opp-m1', card_id: 'm-beaver', category: 'monster', name: 'M1' };
+  const oppMonster2 = { instance_id: 'opp-m2', card_id: 'm-giant', category: 'monster', name: 'M2' };
+  const playerCyberJar = { instance_id: 'me-cj', card_id: 'm-cyber-jar', category: 'monster', name: 'Bình Cyber', face_down: true };
+  prevMatch.players.ai.monster_zone[0] = oppMonster1;
+  prevMatch.players.ai.monster_zone[1] = oppMonster2;
+  prevMatch.players.player.monster_zone[0] = playerCyberJar;
+  const previousGame = mapDuelMatch(prevMatch);
+
+  const nextMatch = matchFixture();
+  nextMatch.players.ai.graveyard = [oppMonster1, oppMonster2];
+  nextMatch.players.player.graveyard = [playerCyberJar];
+  const stageGame = mapDuelMatch(nextMatch, previousGame);
+
+  const destroyed = getAiDestroyedFieldCards(previousGame, stageGame);
+  assert.deepEqual(
+    destroyed.map((entry) => entry.instanceId),
+    ['me-cj', 'opp-m1', 'opp-m2']
+  );
+});
+
+test('maps last_catapult_fireballs into lastCatapultFireballs', () => {
+  const match = matchFixture();
+  match.last_catapult_fireballs = [
+    {
+      seq: 2,
+      player: 'player',
+      source_instance_id: 'turtle-1',
+      damage: 900
+    }
+  ];
+
+  const game = mapDuelMatch(match);
+  assert.deepEqual(game.lastCatapultFireballs, [
+    {
+      seq: 2,
+      side: 'me',
+      sourceInstanceId: 'turtle-1',
+      damage: 900
+    }
+  ]);
+});
+
+test('stages player face-down set monster on field before AI Trap Hole flips', () => {
+  const prevMatch = matchFixture();
+  const setMonster = {
+    instance_id: 'me-mon-1',
+    card_id: 'm-beaver',
+    category: 'monster',
+    name: 'Beaver',
+    atk: 400,
+    def: 1200
+  };
+  const aiTrapHole = {
+    instance_id: 'ai-trap-hole',
+    card_id: 't-trap-hole',
+    category: 'trap',
+    name: 'Hầm Bẫy',
+    face_down: true
+  };
+  prevMatch.players.player.hand = [setMonster];
+  prevMatch.players.ai.spell_trap_zone[0] = aiTrapHole;
+  const previousGame = mapDuelMatch(prevMatch);
+
+  const nextMatch = matchFixture();
+  nextMatch.players.player.hand = [];
+  nextMatch.players.player.monster_zone[0] = {
+    ...setMonster,
+    face_down: true,
+    position: 'defense'
+  };
+  nextMatch.players.ai.spell_trap_zone[0] = {
+    ...aiTrapHole,
+    face_down: false
+  };
+  nextMatch.chain = {
+    status: 'open',
+    priority_player: 'player',
+    links: [
+      {
+        player: 'ai',
+        source_instance_id: 'ai-trap-hole',
+        card_id: 't-trap-hole',
+        effect_id: 'activate'
+      }
+    ]
+  };
+
+  const staged = stagePlayerSummonBeforeTrapHole(previousGame, nextMatch);
+  assert.ok(staged);
+  assert.equal(staged.field.me.mon[0]?.instance_id, 'me-mon-1');
+  assert.equal(staged.field.me.mon[0]?.faceDown, true);
+  assert.equal(staged.field.opp.st[0]?.faceDown, true);
+  assert.equal(staged.chain.status, 'closed');
+});
+
+test('destroys negated Trap Hole before counter trap source in AI destruction order', () => {
+  const prevMatch = matchFixture();
+  const playerTrapHole = {
+    instance_id: 'me-trap-hole',
+    card_id: 't-trap-hole',
+    category: 'trap',
+    name: 'Hầm Bẫy',
+    face_down: false
+  };
+  const aiSevenTools = {
+    instance_id: 'ai-seven-tools',
+    card_id: 't-seven-tools-of-the-bandit',
+    category: 'trap',
+    name: 'Bảy Món Đồ',
+    face_down: false
+  };
+  prevMatch.players.player.spell_trap_zone[0] = playerTrapHole;
+  prevMatch.players.ai.spell_trap_zone[0] = aiSevenTools;
+  prevMatch.chain = {
+    status: 'open',
+    priority_player: 'player',
+    links: [
+      { player: 'player', source_instance_id: 'me-trap-hole', card_id: 't-trap-hole', effect_id: 'activate' },
+      { player: 'ai', source_instance_id: 'ai-seven-tools', card_id: 't-seven-tools-of-the-bandit', effect_id: 'activate' }
+    ]
+  };
+  const previousGame = mapDuelMatch(prevMatch);
+
+  const resolvedMatch = matchFixture();
+  resolvedMatch.players.player.graveyard = [playerTrapHole];
+  resolvedMatch.players.ai.graveyard = [aiSevenTools];
+  const stageGame = mapDuelMatch(resolvedMatch, previousGame);
+
+  const destroyed = getAiDestroyedFieldCards(previousGame, stageGame);
+  assert.deepEqual(
+    destroyed.map((entry) => entry.instanceId),
+    ['me-trap-hole', 'ai-seven-tools']
+  );
+});
+
+test('keeps tributed Kuriboh Tokens on field during sequential destruction stage before summon', () => {
+  const previousMatch = matchFixture();
+  previousMatch.players.player.monster_zone[0] = {
+    instance_id: 'me-mon-0',
+    card_id: 'm-tribute',
+    category: 'monster',
+    name: 'Tribute Monster',
+    face_down: false
+  };
+  previousMatch.players.player.monster_zone[1] = {
+    instance_id: 'player:kuriboh-token-1',
+    card_id: 'token-kuriboh',
+    category: 'monster',
+    name: 'Kuriboh Token',
+    face_down: false
+  };
+  const previousGame = mapDuelMatch(previousMatch);
+
+  const resolvedMatch = JSON.parse(JSON.stringify(previousMatch));
+  resolvedMatch.players.player.monster_zone[0] = {
+    instance_id: 'me-boss-1',
+    card_id: 'm-blue-eyes',
+    category: 'monster',
+    name: 'Rồng Trắng Mắt Xanh',
+    face_down: false,
+    position: 'attack',
+    summon_method: 'tribute'
+  };
+  resolvedMatch.players.player.monster_zone[1] = null;
+  resolvedMatch.players.player.graveyard = [previousMatch.players.player.monster_zone[0]];
+  const resolvedGame = mapDuelMatch(resolvedMatch, previousGame);
+
+  const summonStage = stageMonsterSummonResolution(previousGame, resolvedGame, {
+    includeFaceDown: true
+  });
+  const destructionStage = stageFieldDestructionResolution(previousGame, summonStage);
+
+  assert.ok(summonStage);
+  assert.ok(destructionStage);
+  assert.equal(destructionStage.field.me.mon[0]?.instance_id, 'me-mon-0');
+  assert.equal(destructionStage.field.me.mon[1]?.instance_id, 'player:kuriboh-token-1');
+
+  const aiPrevMatch = matchFixture();
+  aiPrevMatch.players.ai.monster_zone[0] = {
+    instance_id: 'ai:kuriboh-token-0',
+    card_id: 'token-kuriboh',
+    category: 'monster',
+    name: 'Kuriboh Token',
+    face_down: false
+  };
+  const aiPrevGame = mapDuelMatch(aiPrevMatch);
+  const aiResolvedMatch = JSON.parse(JSON.stringify(aiPrevMatch));
+  aiResolvedMatch.players.ai.monster_zone[0] = {
+    instance_id: 'ai-summoned-skull',
+    card_id: 'm-summoned-skull',
+    category: 'monster',
+    name: 'Triệu Hồi Hộp Sọ',
+    face_down: false,
+    position: 'attack',
+    summon_method: 'tribute'
+  };
+  const aiResolvedGame = mapDuelMatch(aiResolvedMatch, aiPrevGame);
+
+  assert.deepEqual(
+    getAiDestroyedFieldCards(aiPrevGame, aiResolvedGame).map((entry) => entry.instanceId),
+    ['ai:kuriboh-token-0']
+  );
+  const aiSummonStage = stageMonsterSummonResolution(aiPrevGame, aiResolvedGame, {
+    includeFaceDown: true
+  });
+  const aiDestructionStage = stageFieldDestructionResolution(aiPrevGame, aiSummonStage);
+  assert.equal(aiDestructionStage.field.opp.mon[0]?.instance_id, 'ai:kuriboh-token-0');
+});
+
+test('maps Scrap-Iron Scarecrow trigger events for frontend flip and chain sequence', () => {
+  const match = matchFixture();
+  match.last_scarecrow_events = [
+    {
+      seq: 1,
+      trap_player: 'player',
+      trap_zone_index: 2,
+      trap_instance_id: 'scarecrow-1',
+      trap_card_id: 't-scrap-iron-scarecrow',
+      trap_card: {
+        instance_id: 'scarecrow-1',
+        card_id: 't-scrap-iron-scarecrow',
+        category: 'trap',
+        name: 'Bù Nhìn Sắt Phế Liệu',
+        face_down: false
+      },
+      attacker_player: 'ai',
+      attacker_instance_id: 'ai-attacker-1',
+      defender_instance_id: 'field-1'
+    }
+  ];
+  const game = mapDuelMatch(match);
+  assert.equal(game.lastScarecrowEvents.length, 1);
+  assert.deepEqual(game.lastScarecrowEvents[0], {
+    seq: 1,
+    trapSide: 'me',
+    trapZoneIndex: 2,
+    trapInstanceId: 'scarecrow-1',
+    trapCardId: 't-scrap-iron-scarecrow',
+    trapCard: game.lastScarecrowEvents[0].trapCard,
+    attackerSide: 'opp',
+    attackerInstanceId: 'ai-attacker-1',
+    defenderInstanceId: 'field-1'
+  });
+  assert.equal(game.lastScarecrowEvents[0].trapCard.faceDown, false);
+});
+
+test('maps extra_deck_count into extraDeck placeholders when extra_deck array is omitted', () => {
+  const match = matchFixture();
+  match.players.player.extra_deck_count = 0;
+  match.players.ai.extra_deck_count = 5;
+  delete match.players.player.extra_deck;
+  delete match.players.ai.extra_deck;
+
+  const game = mapDuelMatch(match);
+  assert.equal(game.extraDeck.me.length, 0);
+  assert.equal(game.extraDeck.opp.length, 5);
+  assert.equal(game.extraDeck.opp[0]?.faceDown, true);
+});
+
+test('flips zones, chain priority, battle attacker, and abandon state for PvP viewer_side ai', () => {
+  const match = matchFixture();
+  match.mode = 'pvp';
+  match.viewer_side = 'ai';
+  match.turn = 1;
+  match.version = 7;
+  match.turn_player = 'ai';
+  match.first_player = 'ai';
+  match.winner = 'ai';
+  match.abandon_by = 'player';
+  match.players.player.player_name = 'Chủ Phòng';
+  match.players.player.selected_character_id = 'yugi-muto';
+  match.players.player.hand = [];
+  match.players.player.hand_count = 3;
+  match.players.ai.player_name = 'Khách PvP';
+  match.players.ai.selected_character_id = 'kaiba-seto';
+  match.players.ai.hand = [
+    { instance_id: 'p2-hand-1', card_id: 'm-vorse-raider', category: 'monster', name: 'Vorse Raider', atk: 1900, def: 1200, level: 4 }
+  ];
+  match.players.ai.hand_count = 1;
+  match.chain = {
+    status: 'open',
+    priority_player: 'ai',
+    links: [
+      { player: 'player', source_instance_id: 'p1-mon-1', card_id: 's-pot-of-greed', effect_id: 'activate' },
+      { player: 'ai', source_instance_id: 'p2-trap-1', card_id: 't-trap-hole', effect_id: 'activate' }
+    ],
+    response_options: []
+  };
+  match.pending_battle = {
+    attacker_player: 'player',
+    attacker_instance_id: 'p1-mon-1',
+    defender_instance_id: 'p2-mon-1',
+    awaiting_resolution: true,
+    revealed_face_down: true
+  };
+  match.waiting_for_opponent_decision = { player: 'player', type: 'select_graveyard_card' };
+
+  const merged = mergeDuelPlayerProfile(match, {
+    player_name: 'Khách PvP Mới',
+    selected_character_id: 'marik-ishtar'
+  });
+  assert.equal(merged.players.ai.player_name, 'Khách PvP Mới');
+  assert.equal(merged.players.player.player_name, 'Chủ Phòng');
+
+  const game = mapDuelMatch(merged);
+  assert.equal(game.mode, 'pvp');
+  assert.equal(game.viewerSide, 'ai');
+  assert.equal(game.version, 7);
+  assert.equal(game.profile.me.name, 'Khách PvP Mới');
+  assert.equal(game.profile.me.selectedCharacterId, 'marik-ishtar');
+  assert.equal(game.profile.opp.name, 'Chủ Phòng');
+  assert.equal(game.profile.opp.selectedCharacterId, 'yugi-muto');
+  assert.equal(game.turn, 'me');
+  assert.equal(game.firstTurn, true);
+  assert.equal(game.winner, 'me');
+  assert.equal(game.abandonBy, 'opp');
+  assert.equal(game.hand.me.length, 1);
+  assert.equal(game.hand.me[0].instance_id, 'p2-hand-1');
+  assert.equal(game.hand.opp.length, 3);
+  assert.equal(game.chain.priority_player, 'player');
+  assert.equal(game.chain.links[0].player, 'ai');
+  assert.equal(game.chain.links[1].player, 'player');
+  assert.equal(game.pendingBattleAttackerSide, 'opp');
+  assert.equal(game.waitingForOpponentDecision?.player, 'opp');
+});
+
+test('holds milled opponent deck cards after Needle Worm enters graveyard and steps them one by one', () => {
+  const previousMatch = matchFixture();
+  previousMatch.players.player.monster_zone[2] = {
+    instance_id: 'me-needle-worm',
+    card_id: 'm-needle-worm',
+    category: 'monster',
+    name: 'Sâu Ăn Lá',
+    atk: 750,
+    def: 600,
+    level: 2
+  };
+  previousMatch.players.ai.deck_count = 10;
+  previousMatch.players.ai.graveyard = [];
+  const previousGame = mapDuelMatch(previousMatch);
+
+  const milledCards = [1, 2, 3, 4, 5].map((num) => ({
+    instance_id: `opp-mill-${num}`,
+    card_id: `m-card-${num}`,
+    category: 'monster',
+    name: `Milled ${num}`,
+    atk: 1000,
+    def: 1000,
+    level: 3
+  }));
+  const nextMatch = matchFixture();
+  nextMatch.players.player.monster_zone[2] = null;
+  nextMatch.players.player.graveyard = [previousMatch.players.player.monster_zone[2]];
+  nextMatch.players.ai.deck_count = 5;
+  nextMatch.players.ai.graveyard = milledCards;
+  const nextGame = mapDuelMatch(nextMatch, previousGame);
+
+  const events = getMillEventsBetweenStages(previousGame, nextGame);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].side, 'opp');
+  assert.equal(events[0].cards.length, 5);
+
+  const { stagedGame } = holdMilledCardsForStaging(previousGame, nextGame);
+  // Needle Worm from field is already in owner's graveyard; milled opponent cards are held back
+  assert.equal(stagedGame.grave.me.length, 1);
+  assert.equal(stagedGame.grave.me[0].instance_id, 'me-needle-worm');
+  assert.equal(stagedGame.grave.opp.length, 0);
+  assert.equal(stagedGame.deck.opp.length, 10);
+
+  let stepped = stagedGame;
+  events[0].cards.forEach((card, index) => {
+    stepped = applySingleMilledCard(stepped, nextGame, 'opp', card);
+    assert.equal(stepped.grave.opp.length, index + 1);
+    assert.equal(stepped.grave.opp[stepped.grave.opp.length - 1].instance_id, card.instance_id);
+    assert.equal(stepped.deck.opp.length, 10 - (index + 1));
+  });
+});
+
+test('normalizes temporary_control return_to relative to viewer_side in PvP', () => {
+  const prevMatch = matchFixture();
+  prevMatch.mode = 'pvp';
+  prevMatch.viewer_side = 'ai';
+  prevMatch.players.player.monster_zone[0] = {
+    instance_id: 'p1-be',
+    card_id: 'm-blue-eyes-white-dragon',
+    category: 'monster',
+    name: 'Rồng Trắng Mắt Xanh'
+  };
+  const prevGame = mapDuelMatch(prevMatch);
+
+  const nextMatch = matchFixture();
+  nextMatch.mode = 'pvp';
+  nextMatch.viewer_side = 'ai';
+  nextMatch.players.player.monster_zone[0] = null;
+  nextMatch.players.ai.monster_zone[1] = {
+    instance_id: 'p1-be',
+    card_id: 'm-blue-eyes-white-dragon',
+    category: 'monster',
+    name: 'Rồng Trắng Mắt Xanh',
+    temporary_control: { return_to: 'player', expires_turn: 2 }
+  };
+  const nextGame = mapDuelMatch(nextMatch, prevGame);
+
+  assert.equal(nextGame.field.me.mon[1].temporary_control.return_to, 'opp');
+  const transfers = getTemporaryControlTransfers(prevGame, nextGame);
+  assert.equal(transfers.length, 1);
+  assert.equal(transfers[0].fromSide, 'opp');
+  assert.equal(transfers[0].toSide, 'me');
+});
+
+test('createPvpPollStages maps opponent attack, pass_chain resolution, and rejects stale versions', () => {
+  const baseMatch = matchFixture();
+  baseMatch.mode = 'pvp';
+  baseMatch.version = 5;
+  const baseGame = mapDuelMatch(baseMatch);
+
+  const staleMatch = { ...matchFixture(), mode: 'pvp', version: 5 };
+  assert.equal(createPvpPollStages(baseGame, [], staleMatch, 5), null);
+
+  const attackOpenMatch = {
+    ...matchFixture(),
+    mode: 'pvp',
+    version: 6,
+    pending_battle: {
+      attacker_player: 'ai',
+      attacker_instance_id: 'opp-mon-1',
+      defender_instance_id: 'me-mon-1',
+      awaiting_resolution: false
+    },
+    chain: { status: 'open', links: [], priority_player: 'player', consecutive_passes: 0 }
+  };
+  const battleClosedMatch = {
+    ...matchFixture(),
+    mode: 'pvp',
+    version: 7,
+    pending_battle: null,
+    chain: { status: 'closed', links: [], priority_player: null, consecutive_passes: 0 }
+  };
+  const plan = createPvpPollStages(
+    baseGame,
+    [
+      {
+        version: 6,
+        actor_side: 'opp',
+        action_type: 'attack',
+        attacker_instance_id: 'opp-mon-1',
+        defender_instance_id: 'me-mon-1',
+        match: attackOpenMatch
+      },
+      {
+        version: 7,
+        actor_side: 'opp',
+        action_type: 'resolve_battle',
+        attacker_instance_id: 'opp-mon-1',
+        defender_instance_id: 'me-mon-1',
+        match: battleClosedMatch
+      }
+    ],
+    battleClosedMatch,
+    5
+  );
+  assert.equal(plan.incomingVersion, 7);
+  assert.equal(plan.actionStages.length, 2);
+  assert.equal(plan.actionStages[0].type, 'attack');
+  assert.equal(plan.actionStages[0].attackerInstanceId, 'opp-mon-1');
+  assert.equal(plan.actionStages[1].type, 'attack_result');
+  assert.equal(plan.actionStages[1].defenderInstanceId, 'me-mon-1');
+});
+
+test('getAiDestroyedFieldCards detects banished field monsters and createPvpPollStages handles draw & ordeal', () => {
+  const prevMatch = matchFixture();
+  prevMatch.players.player.monster_zone[0] = {
+    instance_id: 'me-mon-banished',
+    card_id: 'm-blue-eyes-white-dragon',
+    category: 'monster',
+    name: 'Rồng Trắng Mắt Xanh'
+  };
+  const nextMatch = matchFixture();
+  nextMatch.players.player.banished = [{
+    instance_id: 'me-mon-banished',
+    card_id: 'm-blue-eyes-white-dragon',
+    category: 'monster',
+    name: 'Rồng Trắng Mắt Xanh'
+  }];
+  const prevGame = mapDuelMatch(prevMatch);
+  const nextGame = mapDuelMatch(nextMatch, prevGame);
+  const destroyed = getAiDestroyedFieldCards(prevGame, nextGame);
+  assert.equal(destroyed.length, 1);
+  assert.equal(destroyed[0].instanceId, 'me-mon-banished');
+
+  const drawPlan = createPvpPollStages(
+    prevGame,
+    [{ version: 2, actor_side: 'opp', action_type: 'draw', match: { ...prevMatch, version: 2 } }],
+    { ...prevMatch, version: 2 },
+    1
+  );
+  assert.equal(drawPlan.actionStages[0].type, 'draw');
+
+  const withBattlePrev = mapDuelMatch({
+    ...prevMatch,
+    version: 3,
+    pending_battle: { attacker_player: 'ai', attacker_instance_id: 'att-1', defender_instance_id: 'def-1' }
+  });
+  const ordealPlan = createPvpPollStages(
+    withBattlePrev,
+    [{ version: 4, actor_side: 'opp', action_type: 'complete_ordeal_traveler_guess', attacker_instance_id: 'att-1', defender_instance_id: 'def-1', match: { ...prevMatch, version: 4, pending_battle: null, chain: { status: 'closed', links: [] } } }],
+    { ...prevMatch, version: 4, pending_battle: null, chain: { status: 'closed', links: [] } },
+    3
+  );
+  assert.equal(ordealPlan.actionStages[0].type, 'attack_result');
+});
+
+test('applyOppHandDrawMotions, field-set Reload, and opponent control spell staging work symmetrically in PvP', () => {
+  const prevMatch = matchFixture();
+  prevMatch.players.ai.hand_count = 3;
+  prevMatch.players.ai.deck_count = 20;
+  const prevGame = mapDuelMatch(prevMatch);
+  const nextMatch = matchFixture();
+  nextMatch.players.ai.hand_count = 4;
+  nextMatch.players.ai.deck_count = 18;
+  const nextGame = mapDuelMatch(nextMatch, prevGame);
+
+  const drawnOpp = applyOppHandDrawMotions(nextGame, 2);
+  assert.equal(Boolean(drawnOpp.hand.opp[0]._motion), false);
+  assert.equal(Boolean(drawnOpp.hand.opp[1]._motion), false);
+  assert.ok(drawnOpp.hand.opp[2]._motion.endsWith('-draw'));
+  assert.ok(drawnOpp.hand.opp[3]._motion.endsWith('-draw'));
+
+  const reloadFromField = stageAiReloadResolution(prevGame, mapDuelMatch(prevMatch), null);
+  assert.equal(reloadFromField.returnedCount, 3);
+  assert.equal(reloadFromField.drawnCount, 3);
+
+  const ctrlPrevMatch = matchFixture();
+  ctrlPrevMatch.players.player.monster_zone[0] = {
+    instance_id: 'stolen-mon',
+    card_id: 'm-blue-eyes-white-dragon',
+    category: 'monster',
+    name: 'Rồng Trắng Mắt Xanh'
+  };
+  ctrlPrevMatch.players.ai.spell_trap_zone[0] = {
+    instance_id: 'opp-brain-ctrl',
+    card_id: 's-brain-control',
+    category: 'spell',
+    face_down: false
+  };
+  const ctrlNextMatch = matchFixture();
+  ctrlNextMatch.players.ai.monster_zone[0] = {
+    instance_id: 'stolen-mon',
+    card_id: 'm-blue-eyes-white-dragon',
+    category: 'monster',
+    name: 'Rồng Trắng Mắt Xanh',
+    temporary_control: { return_to: 'player', expires_turn: 2 }
+  };
+  ctrlNextMatch.players.ai.graveyard = [{
+    instance_id: 'opp-brain-ctrl',
+    card_id: 's-brain-control',
+    category: 'spell'
+  }];
+  const ctrlPrevGame = mapDuelMatch(ctrlPrevMatch);
+  const ctrlNextGame = mapDuelMatch(ctrlNextMatch, ctrlPrevGame);
+  const ctrlStaged = stageTemporaryControlTransfers(ctrlPrevGame, ctrlNextGame);
+  assert.equal(ctrlStaged.stageGame.field.opp.st[0].instance_id, 'opp-brain-ctrl');
+  assert.equal(ctrlStaged.stageGame.grave.opp.length, 0);
+});
+
+test('mapDuelMatch normalizes Kuriboh shield, Spell Counter, and Monster Reborn events for viewer perspective', () => {
+  const match = matchFixture();
+  match.viewer_side = 'ai';
+  match.kuriboh_life_shield = { player: 2, ai: 1 };
+  match.players.ai.monster_zone[0] = {
+    instance_id: 'white-1',
+    card_id: 'm-skilled-white-magician',
+    category: 'monster',
+    spell_counters: 2,
+    summon_seq: 4
+  };
+  match.last_kuriboh_life_shield_events = [{
+    seq: 3,
+    player: 'ai',
+    kuriboh_instance_id: 'k-1',
+    zone_index: 1,
+    shield_count: 1
+  }];
+  match.last_life_shield_break_events = [{ seq: 4, player: 'player', remaining_count: 1 }];
+  match.last_spell_counter_events = [{
+    seq: 5,
+    player: 'ai',
+    card_id: 'm-skilled-white-magician',
+    source_instance_id: 'white-1',
+    zone_index: 0,
+    count: 2,
+    triggered_summon: false
+  }];
+  match.last_reborn_events = [{
+    seq: 6,
+    player: 'ai',
+    source_instance_id: 'reborn-1',
+    source_card_id: 's-monster-reborn',
+    target_instance_id: 'be-1',
+    grave_owner: 'player',
+    zone_index: 2
+  }];
+
+  const mapped = mapDuelMatch(match);
+  assert.deepEqual(mapped.kuribohLifeShield, { me: 1, opp: 2 });
+  assert.equal(mapped.field.me.mon[0].spellCounters, 2);
+  assert.equal(mapped.field.me.mon[0].summonSeq, 4);
+  assert.equal(mapped.lastKuribohLifeShieldEvents[0].side, 'me');
+  assert.equal(mapped.lastKuribohLifeShieldEvents[0].instanceId, 'k-1');
+  assert.equal(mapped.lastKuribohLifeShieldEvents[0].count, 1);
+  assert.equal(mapped.lastLifeShieldBreakEvents[0].side, 'opp');
+  assert.equal(mapped.lastSpellCounterEvents[0].side, 'me');
+  assert.equal(mapped.lastSpellCounterEvents[0].instanceId, 'white-1');
+  assert.equal(mapped.lastRebornEvents[0].side, 'me');
+  assert.equal(mapped.lastRebornEvents[0].sourceInstanceId, 'reborn-1');
+  assert.equal(mapped.lastRebornEvents[0].graveSide, 'opp');
+});
+
+test('maps lastMobiusTriggers and holds destroyed opponent backrow and field spell until Mobius glow finishes', () => {
+  const prevMatch = matchFixture();
+  const oppSetTrap = {
+    instance_id: 'opp-trap-1',
+    face_down: true
+  };
+  const oppFieldSpell = {
+    instance_id: 'opp-field-1',
+    card_id: 's-field-spell',
+    category: 'spell',
+    name: 'Phép Môi Trường',
+    face_down: false
+  };
+  prevMatch.players.ai.spell_trap_zone[2] = oppSetTrap;
+  prevMatch.players.ai.field_zone = [oppFieldSpell];
+  const previousGame = mapDuelMatch(prevMatch);
+
+  const nextMatch = matchFixture({ version: 2 });
+  nextMatch.players.player.monster_zone[0] = {
+    instance_id: 'mobius-1',
+    card_id: 'm-mobius-the-frost-monarch',
+    category: 'monster',
+    name: 'Monarch Băng Giá',
+    face_down: false,
+    position: 'attack'
+  };
+  nextMatch.players.ai.graveyard = [
+    { ...oppSetTrap, card_id: 't-mirror-force', category: 'trap', name: 'Lực Phản Chiếu', face_down: false },
+    oppFieldSpell
+  ];
+  nextMatch.last_mobius_triggers = [{
+    seq: 1,
+    player: 'player',
+    source_instance_id: 'mobius-1',
+    source_zone_index: 0,
+    targets: [
+      {
+        target_player: 'ai',
+        target_zone: 'spell_trap_zone',
+        target_zone_index: 2,
+        target_instance_id: 'opp-trap-1',
+        destroyed: true
+      },
+      {
+        target_player: 'ai',
+        target_zone: 'field_zone',
+        target_zone_index: 0,
+        target_instance_id: 'opp-field-1',
+        destroyed: true
+      }
+    ]
+  }];
+
+  const resolvedGame = mapDuelMatch(nextMatch, previousGame);
+  assert.equal(resolvedGame.lastMobiusTriggers.length, 1);
+  assert.equal(resolvedGame.lastMobiusTriggers[0].targets[1].targetZone, 'fieldZone');
+
+  const staged = stageMobiusPreTriggerResolution(previousGame, resolvedGame, 0);
+  assert.ok(staged);
+  assert.equal(staged.field.me.mon[0]?.instance_id, 'mobius-1');
+  assert.equal(staged.field.opp.st[2]?.instance_id, 'opp-trap-1');
+  assert.equal(staged.field.opp.st[2]?.faceDown, true);
+  assert.equal(staged.field.opp.fieldZone[0]?.instance_id, 'opp-field-1');
+  assert.equal(staged.grave.opp.length, 0);
+});
+
+test('stageBlackLusterPreTriggerResolution holds banished opponent monster on field for animation', () => {
+  const prevMatch = matchFixture({ version: 1 });
+  const oppMonster = {
+    instance_id: 'opp-mon-1',
+    card_id: 'm-blue-eyes-white-dragon',
+    category: 'monster',
+    name: 'Rồng Trắng Mắt Xanh',
+    face_down: true,
+    position: 'defense'
+  };
+  prevMatch.players.ai.monster_zone[1] = oppMonster;
+  const previousGame = mapDuelMatch(prevMatch);
+
+  const nextMatch = matchFixture({ version: 2 });
+  nextMatch.players.player.monster_zone[0] = {
+    instance_id: 'bls-1',
+    card_id: 'm-black-luster-soldier-envoy-of-the-beginning',
+    category: 'monster',
+    name: 'Chiến Binh Giáp Đen',
+    face_down: false,
+    position: 'attack'
+  };
+  nextMatch.players.ai.banished = [{ ...oppMonster, face_down: false }];
+  nextMatch.last_black_luster_triggers = [{
+    seq: 1,
+    player: 'player',
+    source_instance_id: 'bls-1',
+    source_zone_index: 0,
+    target_player: 'ai',
+    target_zone_index: 1,
+    target_instance_id: 'opp-mon-1',
+    banished: true
+  }];
+
+  const resolvedGame = mapDuelMatch(nextMatch, previousGame);
+  assert.equal(resolvedGame.lastBlackLusterTriggers.length, 1);
+  assert.equal(resolvedGame.lastBlackLusterTriggers[0].banished, true);
+
+  const staged = stageBlackLusterPreTriggerResolution(previousGame, resolvedGame, 0);
+  assert.ok(staged);
+  assert.equal(staged.field.opp.mon[1]?.instance_id, 'opp-mon-1');
+  assert.equal(staged.banished.opp.length, 0);
+});
+
+test('stageChaosEmperorPreTriggerResolution holds wiped field, fieldZone, hand cards, and LP for sequential shatter', () => {
+  const prevMatch = matchFixture({ version: 1 });
+  prevMatch.players.player.lp = 8000;
+  prevMatch.players.ai.lp = 8000;
+  const cedCard = {
+    instance_id: 'ced-1',
+    card_id: 'm-chaos-emperor-dragon-envoy-of-the-end',
+    category: 'monster',
+    name: 'Chúa Rồng Hùng Mạnh',
+    face_down: false,
+    position: 'attack'
+  };
+  const oppHandCard = {
+    instance_id: 'opp-hand-1',
+    card_id: 's-pot-of-greed',
+    category: 'spell',
+    name: 'Hũ Tham Lam',
+    face_down: false
+  };
+  const oppFieldSpell = {
+    instance_id: 'opp-field-1',
+    card_id: 'f-umi',
+    category: 'spell',
+    name: 'Đại Dương',
+    face_down: false
+  };
+  prevMatch.players.player.monster_zone[0] = cedCard;
+  prevMatch.players.ai.hand_count = 1;
+  prevMatch.players.ai.hand = [oppHandCard];
+  prevMatch.players.ai.field_zone = [oppFieldSpell];
+  const previousGame = mapDuelMatch(prevMatch);
+
+  const nextMatch = matchFixture({ version: 2 });
+  nextMatch.players.player.monster_zone[0] = null;
+  nextMatch.players.ai.hand_count = 0;
+  nextMatch.players.ai.hand = [];
+  nextMatch.players.ai.field_zone = [null];
+  nextMatch.players.player.lp = 7000;
+  nextMatch.players.ai.lp = 7400;
+  nextMatch.players.player.graveyard = [cedCard];
+  nextMatch.players.ai.graveyard = [oppFieldSpell, oppHandCard];
+  nextMatch.last_chaos_emperor_triggers = [{
+    seq: 1,
+    player: 'player',
+    source_instance_id: 'ced-1',
+    source_zone_index: 0,
+    targets: [
+      { target_player: 'ai', target_zone: 'field_zone', target_zone_index: 0, target_instance_id: 'opp-field-1', sent: true },
+      { target_player: 'player', target_zone: 'monster_zone', target_zone_index: 0, target_instance_id: 'ced-1', sent: true },
+      { target_player: 'ai', target_zone: 'hand', target_zone_index: 0, target_instance_id: 'opp-hand-1', sent: true }
+    ]
+  }];
+
+  const resolvedGame = mapDuelMatch(nextMatch, previousGame);
+  assert.equal(resolvedGame.lastChaosEmperorTriggers.length, 1);
+
+  const staged = stageChaosEmperorPreTriggerResolution(previousGame, resolvedGame, 0);
+  assert.ok(staged);
+  assert.equal(staged.lp.me, 7000);
+  assert.equal(staged.lp.opp, 8000);
+  assert.equal(staged.field.me.mon[0]?.instance_id, 'ced-1');
+  assert.equal(staged.field.opp.fieldZone[0]?.instance_id, 'opp-field-1');
+  assert.equal(staged.hand.opp.length, 1);
+  assert.equal(staged.grave.me.length, 0);
+  assert.equal(staged.grave.opp.length, 0);
+});
+
+test('mapDuelMatch and stageRingOfDefensePreTriggerResolution hold Ring of Defense face-down until damage impact', () => {
+  const ringCard = {
+    instance_id: 'ring-1',
+    card_id: 's-ring-of-defense',
+    category: 'spell',
+    spell_type: 'Tức Thời',
+    name: 'Vòng Tròn Phòng Thủ',
+    face_down: true
+  };
+  const prevMatch = matchFixture({ version: 1, turn: 2, turn_player: 'ai', phase: 'battle' });
+  prevMatch.players.player.spell_trap_zone[1] = ringCard;
+  const previousGame = mapDuelMatch(prevMatch);
+
+  const nextMatch = matchFixture({ version: 2, turn: 2, turn_player: 'ai', phase: 'battle' });
+  nextMatch.players.player.lp = 8000;
+  nextMatch.players.player.spell_trap_zone[1] = null;
+  nextMatch.players.player.graveyard = [{ ...ringCard, face_down: false }];
+  nextMatch.last_ring_of_defense_events = [{
+    seq: 1,
+    player: 'player',
+    source_instance_id: 'ring-1',
+    zone_index: 1,
+    negated_damage: 1800,
+    card: { ...ringCard, face_down: false }
+  }];
+
+  const resolvedGame = mapDuelMatch(nextMatch, previousGame);
+  assert.equal(resolvedGame.lastRingOfDefenseEvents.length, 1);
+  assert.equal(resolvedGame.lastRingOfDefenseEvents[0].negatedDamage, 1800);
+
+  const staged = stageRingOfDefensePreTriggerResolution(previousGame, resolvedGame, 0);
+  assert.ok(staged);
+  assert.equal(staged.field.me.st[1]?.instance_id, 'ring-1');
+  assert.equal(staged.field.me.st[1]?.faceDown, true);
+  assert.equal(staged.grave.me.length, 0);
+
+  assert.equal(stageRingOfDefensePreTriggerResolution(previousGame, resolvedGame, 1), null);
+});
+
+test('filterVisibleChainOptions excludes non-counter traps like t-skull-dice against opponent links', () => {
+  const options = [
+    { source_instance_id: 'skull-1', card_id: 't-skull-dice', effect_id: 'activate' },
+    { source_instance_id: 'jam-1', card_id: 't-trap-jammer', effect_id: 'activate' },
+    { source_instance_id: 'turtle-1', card_id: 'm-electromagnetic-turtle', effect_id: 'banish_end_battle' }
+  ];
+  const filteredAgainstOpp = filterVisibleChainOptions(
+    options,
+    [{ source_instance_id: 'mf-1', card_id: 't-mirror-force', player: 'ai' }],
+    'ai'
+  );
+  assert.deepEqual(
+    filteredAgainstOpp.map((opt) => opt.card_id),
+    ['t-trap-jammer', 'm-electromagnetic-turtle']
+  );
+
+  // Without an opponent Chain link (e.g. direct battle attack window), keep all engine options.
+  assert.equal(filterVisibleChainOptions(options, [], 'ai').length, 3);
+});
+
+test('getPvpPollRetryDelayMs applies exponential backoff on repeated failures', () => {
+  assert.equal(getPvpPollRetryDelayMs(0, false), 600);
+  assert.equal(getPvpPollRetryDelayMs(0, true), 4500);
+  assert.equal(getPvpPollRetryDelayMs(1, false), 1200);
+  assert.equal(getPvpPollRetryDelayMs(2, false), 2400);
+  assert.equal(getPvpPollRetryDelayMs(3, false), 4800);
+  assert.equal(getPvpPollRetryDelayMs(4, false), 9600);
+  assert.equal(getPvpPollRetryDelayMs(5, false), 10000);
+});
+
+test('createPvpPollStages forwards sourceInstanceId and targetInstanceIds for opponent targeted effects', () => {
+  const prevMatch = matchFixture({ version: 1, turn: 2, turn_player: 'ai', phase: 'main1' });
+  prevMatch.players.player.monster_zone[0] = {
+    instance_id: 'my-mon-1',
+    card_id: 'm-revival-jam',
+    category: 'monster',
+    name: 'Kị Sĩ Bàn Thạch',
+    face_down: false
+  };
+  const nextMatch = matchFixture({ version: 2, turn: 2, turn_player: 'ai', phase: 'main1' });
+  nextMatch.players.ai.monster_zone[0] = {
+    instance_id: 'my-mon-1',
+    card_id: 'm-revival-jam',
+    category: 'monster',
+    name: 'Kị Sĩ Bàn Thạch',
+    face_down: false,
+    temporary_control: { return_to: 'player', turn: 2 }
+  };
+  nextMatch.players.ai.graveyard = [{
+    instance_id: 'opp-brain-1',
+    card_id: 's-brain-control',
+    category: 'spell',
+    name: 'Tẩy Não'
+  }];
+  const plan = createPvpPollStages(
+    mapDuelMatch(prevMatch),
+    [{
+      version: 2,
+      actor_side: 'opp',
+      action_type: 'activate_effect',
+      source_instance_id: 'opp-brain-1',
+      target_instance_ids: ['my-mon-1'],
+      match: nextMatch
+    }],
+    nextMatch,
+    1
+  );
+  assert.equal(plan.actionStages[0].sourceInstanceId, 'opp-brain-1');
+  assert.deepEqual(plan.actionStages[0].targetInstanceIds, ['my-mon-1']);
+});
+
+test('stages s-mystical-space-typhoon on ST zone and holds target before destruction', () => {
+  const previousMatch = matchFixture();
+  previousMatch.players.player.hand = [{
+    instance_id: 'mst-1',
+    card_id: 's-mystical-space-typhoon',
+    category: 'spell',
+    spell_type: 'Tức Thời',
+    name: 'Lốc Xoáy'
+  }];
+  previousMatch.players.ai.spell_trap_zone[1] = {
+    instance_id: 'opp-trap-1',
+    card_id: 't-mirror-force',
+    category: 'trap',
+    name: 'Gương Phản Chiếu',
+    face_down: true
+  };
+  const previousGame = mapDuelMatch(previousMatch);
+
+  const resolvedMatch = matchFixture();
+  resolvedMatch.players.player.hand = [];
+  resolvedMatch.players.player.hand_count = 0;
+  resolvedMatch.players.player.graveyard = [{
+    instance_id: 'mst-1',
+    card_id: 's-mystical-space-typhoon',
+    category: 'spell',
+    spell_type: 'Tức Thời',
+    name: 'Lốc Xoáy'
+  }];
+  resolvedMatch.players.ai.graveyard = [{
+    instance_id: 'opp-trap-1',
+    card_id: 't-mirror-force',
+    category: 'trap',
+    name: 'Gương Phản Chiếu',
+    face_down: false
+  }];
+
+  const activationStage = stageSpellTrapActivation(previousGame, resolvedMatch, {
+    type: 'activate_effect',
+    source_instance_id: 'mst-1',
+    target_instance_ids: ['opp-trap-1'],
+    zone_index: 2
+  });
+  assert.ok(activationStage);
+  assert.equal(activationStage.field.me.st[2]?.instance_id, 'mst-1');
+  assert.equal(activationStage.field.me.st[2]?.faceDown, false);
+  assert.equal(activationStage.field.opp.st[1]?.instance_id, 'opp-trap-1');
+
+  const resolvedGame = mapDuelMatch(resolvedMatch, activationStage);
+  const destructionStage = stageFieldDestructionResolution(activationStage, resolvedGame);
+  assert.ok(destructionStage);
+  assert.equal(destructionStage.field.me.st[2]?.instance_id, 'mst-1');
+  assert.equal(destructionStage.field.opp.st[1]?.instance_id, 'opp-trap-1');
+});
+
+test('stages set s-card-of-sanctity flip before draw and keeps it on ST zone during draw', () => {
+  const prevMatch = matchFixture();
+  prevMatch.players.player.hand = [{ instance_id: 'me-h1', card_id: 'm-1', category: 'monster', name: 'M1' }];
+  prevMatch.players.player.hand_count = 1;
+  prevMatch.players.player.deck_count = 20;
+  prevMatch.players.player.spell_trap_zone[1] = {
+    instance_id: 'sanctity-1',
+    card_id: 's-card-of-sanctity',
+    category: 'spell',
+    name: 'Kho Báu Từ Thiên Đường',
+    face_down: true
+  };
+  prevMatch.players.ai.hand_count = 2;
+  prevMatch.players.ai.deck_count = 20;
+  const previousGame = mapDuelMatch(prevMatch);
+
+  const resolvedMatch = matchFixture();
+  resolvedMatch.players.player.hand = [
+    { instance_id: 'me-h1', card_id: 'm-1', category: 'monster', name: 'M1' },
+    ...Array.from({ length: 5 }, (_, idx) => ({
+      instance_id: `me-d-${idx}`,
+      card_id: `m-d-${idx}`,
+      category: 'monster',
+      name: `Draw ${idx}`
+    }))
+  ];
+  resolvedMatch.players.player.hand_count = 6;
+  resolvedMatch.players.player.deck_count = 15;
+  resolvedMatch.players.player.graveyard = [{
+    instance_id: 'sanctity-1',
+    card_id: 's-card-of-sanctity',
+    category: 'spell',
+    name: 'Kho Báu Từ Thiên Đường',
+    face_down: false
+  }];
+  resolvedMatch.players.ai.hand_count = 6;
+  resolvedMatch.players.ai.deck_count = 16;
+
+  const activationStage = stageSpellTrapActivation(previousGame, resolvedMatch, {
+    type: 'activate_effect',
+    source_instance_id: 'sanctity-1'
+  });
+  assert.ok(activationStage);
+  assert.equal(activationStage.field.me.st[1]?.instance_id, 'sanctity-1');
+  assert.equal(activationStage.field.me.st[1]?.faceDown, false);
+  assert.equal(activationStage.hand.me.length, 1);
+  assert.equal(activationStage.hand.opp.length, 2);
+
+  const resolvedGame = mapDuelMatch(resolvedMatch, activationStage);
+  const drawStage = stagePotOfGreedResolution(activationStage, resolvedGame);
+  assert.ok(drawStage);
+  assert.equal(drawStage.field.me.st[1]?.instance_id, 'sanctity-1');
+  assert.equal(drawStage.grave.me.some((c) => c.instance_id === 'sanctity-1'), false);
+  assert.equal(drawStage.hand.me.length, 6);
+  assert.equal(drawStage.hand.opp.length, 6);
+});
+
+test('didResolveMorphingJar suppresses false deck mill events when opp hidden hand discards and draws 5', () => {
+  const prevMatch = matchFixture();
+  prevMatch.players.player.monster_zone[0] = {
+    instance_id: 'jar-1',
+    card_id: 'm-morphing-jar',
+    category: 'monster',
+    name: 'Bình Biến Hóa',
+    face_down: false,
+    position: 'attack'
+  };
+  prevMatch.players.player.hand = [
+    { instance_id: 'me-old-1', card_id: 's-1', category: 'spell', name: 'Old 1' }
+  ];
+  prevMatch.players.player.hand_count = 1;
+  prevMatch.players.player.deck_count = 20;
+  prevMatch.players.ai.hand_count = 3;
+  prevMatch.players.ai.deck_count = 20;
+  const prevGame = mapDuelMatch(prevMatch);
+
+  const nextMatch = matchFixture();
+  nextMatch.players.player.graveyard = [
+    { instance_id: 'jar-1', card_id: 'm-morphing-jar', category: 'monster', name: 'Bình Biến Hóa', face_down: false },
+    { instance_id: 'me-old-1', card_id: 's-1', category: 'spell', name: 'Old 1' }
+  ];
+  nextMatch.players.player.hand = Array.from({ length: 5 }, (_, idx) => ({
+    instance_id: `me-new-${idx}`,
+    card_id: `m-new-${idx}`,
+    category: 'monster',
+    name: `New ${idx}`
+  }));
+  nextMatch.players.player.hand_count = 5;
+  nextMatch.players.player.deck_count = 15;
+  nextMatch.players.ai.graveyard = [
+    { instance_id: 'opp-old-1', card_id: 'm-o1', category: 'monster', name: 'Opp Old 1' },
+    { instance_id: 'opp-old-2', card_id: 'm-o2', category: 'monster', name: 'Opp Old 2' },
+    { instance_id: 'opp-old-3', card_id: 'm-o3', category: 'monster', name: 'Opp Old 3' }
+  ];
+  nextMatch.players.ai.hand_count = 5;
+  nextMatch.players.ai.deck_count = 15;
+  const nextGame = mapDuelMatch(nextMatch, prevGame);
+
+  assert.equal(didResolveMorphingJar(prevGame, nextGame), true);
+  assert.deepEqual(getMillEventsBetweenStages(prevGame, nextGame), []);
+});
+
+test('shouldPlayTransientNegateAttackChain detects Negate Attack in Battle Phase (phaseIndex 3) and manual chain pass', () => {
+  const prevMatch = matchFixture({ phase: 'battle' });
+  const attacker = {
+    instance_id: 'me-mon-atk',
+    card_id: 'm-blue-eyes-white-dragon',
+    category: 'monster',
+    name: 'Rồng Trắng Mắt Xanh',
+    atk: 3000,
+    def: 2500,
+    face_down: false,
+    position: 'attack'
+  };
+  const negateTrap = {
+    instance_id: 'opp-negate-atk',
+    card_id: 't-negate-attack',
+    category: 'trap',
+    name: 'Vô Hiệu Đòn Tấn Công',
+    face_down: true
+  };
+  prevMatch.players.player.monster_zone[1] = attacker;
+  prevMatch.players.ai.spell_trap_zone[2] = negateTrap;
+  const previousGame = mapDuelMatch(prevMatch);
+  assert.equal(previousGame.phaseIndex, 3);
+
+  const nextMatch = matchFixture({ phase: 'main2' });
+  nextMatch.players.player.monster_zone[1] = attacker;
+  nextMatch.players.ai.graveyard = [{ ...negateTrap, face_down: false }];
+  const nextGame = mapDuelMatch(nextMatch, previousGame);
+
+  assert.deepEqual(
+    shouldPlayTransientNegateAttackChain(previousGame, nextGame, 'me', 'me-mon-atk'),
+    {
+      instanceId: 'me-mon-atk',
+      zoneKey: 'me-mon-1',
+      position: 'attack'
+    }
+  );
+
+  // Also triggers when t-negate-attack was already flipped in an open Chain before resolving
+  const openChainMatch = matchFixture({ phase: 'battle' });
+  openChainMatch.players.player.monster_zone[1] = attacker;
+  openChainMatch.players.ai.spell_trap_zone[2] = { ...negateTrap, face_down: false };
+  openChainMatch.chain = {
+    status: 'open',
+    priority_player: 'player',
+    links: [
+      {
+        player: 'ai',
+        source_instance_id: 'opp-negate-atk',
+        card_id: 't-negate-attack',
+        effect_id: 'activate'
+      }
+    ]
+  };
+  const openChainGame = mapDuelMatch(openChainMatch);
+  assert.deepEqual(
+    shouldPlayTransientNegateAttackChain(openChainGame, nextGame, 'me', 'me-mon-atk'),
+    {
+      instanceId: 'me-mon-atk',
+      zoneKey: 'me-mon-1',
+      position: 'attack'
+    }
+  );
+
+  // Does NOT trigger when the attacker negated it with Dark Bribe
+  const bribePrevMatch = matchFixture({ phase: 'battle' });
+  const darkBribe = {
+    instance_id: 'me-bribe',
+    card_id: 't-dark-bribe',
+    category: 'trap',
+    name: 'Mua Chuộc',
+    face_down: true
+  };
+  bribePrevMatch.players.player.monster_zone[1] = attacker;
+  bribePrevMatch.players.player.spell_trap_zone[0] = darkBribe;
+  bribePrevMatch.players.ai.spell_trap_zone[2] = negateTrap;
+  const bribePrevGame = mapDuelMatch(bribePrevMatch);
+
+  const bribeNextMatch = matchFixture({ phase: 'battle' });
+  bribeNextMatch.players.player.monster_zone[1] = attacker;
+  bribeNextMatch.players.player.graveyard = [{ ...darkBribe, face_down: false }];
+  bribeNextMatch.players.ai.graveyard = [{ ...negateTrap, face_down: false }];
+  const bribeNextGame = mapDuelMatch(bribeNextMatch, bribePrevGame);
+  assert.equal(
+    shouldPlayTransientNegateAttackChain(bribePrevGame, bribeNextGame, 'me', 'me-mon-atk'),
+    null
+  );
+});
+
+test('maps last_lacooda_events into lastLacoodaEvents', () => {
+  const match = matchFixture();
+  match.last_lacooda_events = [
+    {
+      seq: 3,
+      player: 'player',
+      source_instance_id: 'lacooda-1',
+      zone_index: 2,
+      kind: 'effect',
+      negated_card_id: 's-burst-stream-of-destruction',
+      negated_source_instance_id: 'burst-1'
+    }
+  ];
+
+  const game = mapDuelMatch(match);
+  assert.deepEqual(game.lastLacoodaEvents, [
+    {
+      seq: 3,
+      side: 'me',
+      sourceInstanceId: 'lacooda-1',
+      zoneIndex: 2,
+      kind: 'effect',
+      negatedCardId: 's-burst-stream-of-destruction',
+      negatedSourceInstanceId: 'burst-1'
+    }
+  ]);
+});
+
+test('stages Lava Golem tribute destruction before Lava Golem summons to vacated slot in both PvE and PvP', () => {
+  const prevMatch = matchFixture({ phase: 'main1', version: 4 });
+  const golem = {
+    instance_id: 'golem-1',
+    card_id: 'm-lava-golem',
+    category: 'monster',
+    name: 'Người Đá Dung Nham',
+    atk: 3000,
+    def: 2500
+  };
+  const oppTribute1 = {
+    instance_id: 'opp-m1',
+    card_id: 'm-1',
+    category: 'monster',
+    name: 'Opp 1',
+    atk: 1200,
+    def: 1000
+  };
+  const oppTribute2 = {
+    instance_id: 'opp-m2',
+    card_id: 'm-2',
+    category: 'monster',
+    name: 'Opp 2',
+    atk: 1400,
+    def: 1200,
+    face_down: true,
+    position: 'defense'
+  };
+  prevMatch.players.player.hand = [golem];
+  prevMatch.players.ai.monster_zone[0] = oppTribute1;
+  prevMatch.players.ai.monster_zone[1] = oppTribute2;
+  const previousGame = mapDuelMatch(prevMatch);
+
+  const nextMatch = matchFixture({ phase: 'main1', version: 5 });
+  nextMatch.players.player.hand = [];
+  nextMatch.players.ai.graveyard = [oppTribute1, { ...oppTribute2, face_down: false }];
+  // Lava Golem occupies vacated zone 0 on opp field!
+  nextMatch.players.ai.monster_zone[0] = {
+    ...golem,
+    face_down: false,
+    position: 'attack',
+    summon_method: 'special'
+  };
+  const resolvedGame = mapDuelMatch(nextMatch, previousGame);
+
+  // Summoner view: hold Lava Golem out first, restore both tributed monsters for shatter motion
+  const summonStage = stageMonsterSummonResolution(previousGame, resolvedGame, { includeFaceDown: true });
+  assert.ok(summonStage);
+  assert.equal(summonStage.field.opp.mon[0], null);
+  const destructionStage = stageFieldDestructionResolution(previousGame, summonStage);
+  assert.ok(destructionStage);
+  assert.equal(destructionStage.field.opp.mon[0]?.instance_id, 'opp-m1');
+  assert.equal(destructionStage.field.opp.mon[1]?.instance_id, 'opp-m2');
+  assert.equal(resolvedGame.field.opp.mon[0]?._motion?.endsWith('-summon'), true);
+
+  // PvP defender view (viewer_side: 'ai'): incoming PvP event maps to summon stage
+  const defPrevMatch = matchFixture({ phase: 'main1', version: 4 });
+  defPrevMatch.viewer_side = 'ai';
+  defPrevMatch.players.player.hand = [];
+  defPrevMatch.players.player.hand_count = 1;
+  defPrevMatch.players.ai.monster_zone[0] = oppTribute1;
+  defPrevMatch.players.ai.monster_zone[1] = oppTribute2;
+  const defPrevGame = mapDuelMatch(defPrevMatch);
+
+  const defNextMatch = matchFixture({ phase: 'main1', version: 5 });
+  defNextMatch.viewer_side = 'ai';
+  defNextMatch.players.player.hand = [];
+  defNextMatch.players.player.hand_count = 0;
+  defNextMatch.players.ai.graveyard = [oppTribute1, { ...oppTribute2, face_down: false }];
+  defNextMatch.players.ai.monster_zone[0] = {
+    ...golem,
+    face_down: false,
+    position: 'attack',
+    summon_method: 'special'
+  };
+  const pvpPlan = createPvpPollStages(
+    defPrevGame,
+    [
+      {
+        version: 5,
+        actor_side: 'opp',
+        action_type: 'special_summon_lava_golem',
+        source_instance_id: 'golem-1',
+        target_instance_ids: ['opp-m1', 'opp-m2'],
+        match: defNextMatch
+      }
+    ],
+    defNextMatch,
+    4
+  );
+  assert.ok(pvpPlan);
+  assert.equal(pvpPlan.actionStages.length, 1);
+  assert.equal(pvpPlan.actionStages[0].type, 'summon');
+  assert.deepEqual(pvpPlan.actionStages[0].targetInstanceIds, ['opp-m1', 'opp-m2']);
+  assert.equal(pvpPlan.actionStages[0].game.field.me.mon[0]?._motion?.endsWith('-summon'), true);
 });

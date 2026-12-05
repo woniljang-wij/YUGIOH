@@ -58,7 +58,7 @@ function StartPage() {
 
   useEffect(() => {
     document.body.className = 'start-page';
-    document.title = 'Bắt đầu · Yu-Gi-Oh!';
+    document.title = 'Yugioh! DuelMonster';
 
     let authenticatedInThisTab = false;
     try {

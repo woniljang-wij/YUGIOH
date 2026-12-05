@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
   EQUIP_SPELL_CARD_IDS,
   getEquipSpellTarget,
-  getFieldEffectTarget
+  getFieldEffectTarget,
+  getTargetMode,
+  hasAllExodiaPieces
 } from './duelTargetDrag.js';
 
 function createGame(targetMode, meMonster = null, oppMonster = null, oppSpellTrap = null) {
@@ -135,5 +137,78 @@ test('allows Equip Spells to target face-up monsters and preserves Magic Formula
   assert.equal(
     getEquipSpellTarget(game, { id: 's-magic-formula' }, 'me', 'mon', 0),
     null
+  );
+});
+
+test('allows Shrink to drag to any face-up monster on either side only', () => {
+  const myMonster = { instance_id: 'me-mon-1', faceDown: false };
+  const oppMonster = { instance_id: 'opp-mon-1', faceDown: false };
+  const oppBackrow = { instance_id: 'opp-st-1', faceDown: false };
+  const shrinkGame = createGame('face-up-monster', myMonster, oppMonster, oppBackrow);
+  shrinkGame.pendingEffect.card = { id: 's-shrink' };
+
+  assert.equal(getFieldEffectTarget(shrinkGame, 'me', 'mon', 0)?.instanceId, 'me-mon-1');
+  assert.equal(getFieldEffectTarget(shrinkGame, 'opp', 'mon', 0)?.instanceId, 'opp-mon-1');
+  assert.equal(getFieldEffectTarget(shrinkGame, 'opp', 'st', 0), null);
+
+  shrinkGame.field.me.mon[0].faceDown = true;
+  shrinkGame.field.opp.mon[0].faceDown = true;
+  assert.equal(getFieldEffectTarget(shrinkGame, 'me', 'mon', 0), null);
+  assert.equal(getFieldEffectTarget(shrinkGame, 'opp', 'mon', 0), null);
+});
+
+test('allows De-Spell and Remove Trap to drag only to face-up Spells or face-up Traps respectively', () => {
+  const faceUpSpell = { instance_id: 'spell-1', category: 'spell', faceDown: false };
+  const faceUpTrap = { instance_id: 'trap-1', category: 'trap', faceDown: false };
+  const faceDownCard = { instance_id: 'set-1', category: 'spell', faceDown: true };
+
+  const deSpellGame = createGame('face-up-spell', { instance_id: 'mon-1', faceDown: false }, null, faceUpSpell);
+  deSpellGame.pendingEffect.card = { id: 's-de-spell' };
+  deSpellGame.field.me.st[0] = faceUpTrap;
+  deSpellGame.field.opp.st[1] = faceDownCard;
+  assert.equal(getFieldEffectTarget(deSpellGame, 'opp', 'st', 0)?.instanceId, 'spell-1');
+  assert.equal(getFieldEffectTarget(deSpellGame, 'me', 'st', 0), null);
+  assert.equal(getFieldEffectTarget(deSpellGame, 'opp', 'st', 1), null);
+  assert.equal(getFieldEffectTarget(deSpellGame, 'me', 'mon', 0), null);
+
+  const removeTrapGame = createGame('face-up-trap', { instance_id: 'mon-1', faceDown: false }, null, faceUpSpell);
+  removeTrapGame.pendingEffect.card = { id: 's-remove-trap' };
+  removeTrapGame.field.me.st[0] = faceUpTrap;
+  removeTrapGame.field.opp.st[1] = { ...faceDownCard, category: 'trap' };
+  assert.equal(getFieldEffectTarget(removeTrapGame, 'me', 'st', 0)?.instanceId, 'trap-1');
+  assert.equal(getFieldEffectTarget(removeTrapGame, 'opp', 'st', 0), null);
+  assert.equal(getFieldEffectTarget(removeTrapGame, 'opp', 'st', 1), null);
+  assert.equal(getFieldEffectTarget(removeTrapGame, 'me', 'mon', 0), null);
+});
+
+test('allows Catapult Turtle to target other friendly monsters only and never itself', () => {
+  const turtle = { instance_id: 'turtle-1', id: 'm-catapult-turtle', faceDown: false };
+  const ally = { instance_id: 'ally-1', id: 'm-beaver', faceDown: true };
+  const oppMonster = { instance_id: 'opp-1', id: 'm-beaver', faceDown: false };
+  const game = createGame('friendly-monster', turtle, oppMonster);
+  game.pendingEffect.sourceInstanceId = 'turtle-1';
+  game.pendingEffect.card = turtle;
+  game.field.me.mon[1] = ally;
+
+  assert.equal(getFieldEffectTarget(game, 'me', 'mon', 0), null);
+  assert.equal(getFieldEffectTarget(game, 'me', 'mon', 1)?.instanceId, 'ally-1');
+  assert.equal(getFieldEffectTarget(game, 'opp', 'mon', 0), null);
+});
+
+test('maps fallback target modes and checks Exodia hand completion without mutating state', () => {
+  assert.equal(getTargetMode({ id: 's-monster-reborn' }), 'grave-monster');
+  assert.equal(getTargetMode({ id: 's-twin-twisters' }), 'field-opponent-spell-trap');
+  assert.equal(getTargetMode({ id: 's-pot-of-greed' }), null);
+
+  const partialHand = [
+    { id: 'm-exodia-the-forbidden-one' },
+    { id: 'm-right-arm-of-the-forbidden-one' },
+    { id: 'm-left-arm-of-the-forbidden-one' },
+    { id: 'm-right-leg-of-the-forbidden-one' }
+  ];
+  assert.equal(hasAllExodiaPieces(partialHand), false);
+  assert.equal(
+    hasAllExodiaPieces([...partialHand, { id: 'm-left-leg-of-the-forbidden-one' }]),
+    true
   );
 });

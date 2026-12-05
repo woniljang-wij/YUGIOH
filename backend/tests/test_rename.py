@@ -11,7 +11,10 @@ if str(BACKEND_DIR) not in sys.path:
 from app import (
     INVENTORY_ITEMS,
     INVENTORY_SOURCE_LABELS,
+    MAX_RENAME_CARD_PURCHASE,
+    RENAME_CARD_GEM_PRICE,
     app as flask_app,
+    _item_shop_catalog,
     _rename_card_cost,
     _rename_card_purchase_price,
     _validated_player_name,
@@ -58,6 +61,16 @@ class RenameCardTests(unittest.TestCase):
         self.assertEqual(INVENTORY_SOURCE_LABELS["character_card"], "Điểm danh")
         self.assertEqual(INVENTORY_SOURCE_LABELS["exp"], "Điểm danh")
         self.assertEqual(INVENTORY_SOURCE_LABELS["rename_card"], "Shop Vật Phẩm")
+
+    def test_item_shop_catalog_exposes_authoritative_rename_card_pricing(self):
+        catalog = _item_shop_catalog()
+        rename_card = catalog["rename_card"]
+        self.assertEqual(rename_card["id"], "rename_card")
+        self.assertEqual(rename_card["name"], INVENTORY_ITEMS["rename_card"]["name"])
+        self.assertEqual(rename_card["image"], INVENTORY_ITEMS["rename_card"]["image"])
+        self.assertEqual(rename_card["unit_price"], RENAME_CARD_GEM_PRICE)
+        self.assertEqual(rename_card["currency"], "gems")
+        self.assertEqual(rename_card["max_quantity"], MAX_RENAME_CARD_PURCHASE)
 
     def test_purchase_endpoint_rejects_invalid_quantity_without_database_access(self):
         with flask_app.test_client() as client, patch(

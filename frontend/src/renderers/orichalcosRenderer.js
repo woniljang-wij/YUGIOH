@@ -259,8 +259,18 @@ function easeInOutQuad(t) {
   return t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
 }
 
-export async function mountOrichalcosBoardEffect(board) {
-  if (!board) return { destroy() {} };
+export async function mountOrichalcosBoardEffect(board, { onIntroComplete } = {}) {
+  if (!board) {
+    onIntroComplete?.();
+    return { destroy() {} };
+  }
+
+  let introCompleted = false;
+  const finishIntro = () => {
+    if (introCompleted) return;
+    introCompleted = true;
+    onIntroComplete?.();
+  };
 
   board.querySelectorAll('.duel-orichalcos-layer, .duel-orichalcos-bg-layer').forEach((el) => el.remove());
   board.classList.add('has-orichalcos');
@@ -559,6 +569,9 @@ export async function mountOrichalcosBoardEffect(board) {
     if (destroyed) return;
     const elapsedSec = Math.max(0, (now - startTime) / 1000);
     const tl = computeTimeline(elapsedSec);
+    if (!introCompleted && (reduceMotion || elapsedSec >= 7.05)) {
+      finishIntro();
+    }
 
     const canvasKey = `${tl.p1.toFixed(3)}|${tl.p2.toFixed(3)}|${tl.p3.toFixed(3)}|${tl.hexComplete}`;
     if (canvasKey !== lastCanvasKey) {
@@ -631,6 +644,7 @@ export async function mountOrichalcosBoardEffect(board) {
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      finishIntro();
       if (rafId) window.cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
       if (!resizeObserver) window.removeEventListener('resize', updateViewportSize);

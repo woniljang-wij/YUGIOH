@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import AttendanceCanvas from './AttendanceCanvas.jsx';
 import AttendanceConfirmDialog from './AttendanceConfirmDialog.jsx';
 import AttendanceRewardDialog from './AttendanceRewardDialog.jsx';
+import CurrencyBar from './CurrencyBar.jsx';
 
 const formatNumber = (value) => new Intl.NumberFormat('vi-VN').format(value ?? 0);
 
@@ -46,7 +47,7 @@ function RewardIcon({ reward, claimed = false }) {
   );
 }
 
-function AttendanceModal({ open, onClose, onWalletChange, onMissionsChange, presence }) {
+function AttendanceModal({ open, onClose, wallet, onWalletChange, onMissionsChange, presence }) {
   const panelRef = useRef(null);
   const [snapshot, setSnapshot] = useState(null);
   const [activeTab, setActiveTab] = useState('monthly');
@@ -165,7 +166,8 @@ function AttendanceModal({ open, onClose, onWalletChange, onMissionsChange, pres
     : '';
   const todayClaimed = claimsByDay.has(dayNumber);
   const makeupCost = snapshot?.makeup_cost || 100;
-  const canAffordMakeup = (snapshot?.wallet.gems || 0) >= makeupCost;
+  const currentGems = wallet?.gems ?? snapshot?.wallet?.gems ?? 0;
+  const canAffordMakeup = currentGems >= makeupCost;
 
   return (
     <section
@@ -196,10 +198,12 @@ function AttendanceModal({ open, onClose, onWalletChange, onMissionsChange, pres
             <h2 id="attendanceTitle">ĐIỂM DANH</h2>
             <p><span aria-hidden="true">◷</span> {snapshot ? dayLabel : 'Nhận thưởng mỗi ngày bạn trở lại đấu trường'}</p>
           </div>
-          <div className="attendance-modal__wallet" aria-label="Số dư hiện tại">
-            <span><img src="/assets/images/currency/gold.png" alt="" />{formatNumber(snapshot?.wallet.gold)}</span>
-            <span><img src="/assets/images/currency/gem.png" alt="" />{formatNumber(snapshot?.wallet.gems)}</span>
-          </div>
+          <CurrencyBar
+            wallet={wallet ?? snapshot?.wallet}
+            inline
+            active={open}
+            className="attendance-modal__currency"
+          />
           <button className="attendance-modal__close" type="button" onClick={onClose} aria-label="Đóng">×</button>
         </header>
 
@@ -413,8 +417,8 @@ function AttendanceModal({ open, onClose, onWalletChange, onMissionsChange, pres
             </div>
             <p>Chi phí điểm danh bù <strong className="attendance-dialog__cost">{formatNumber(makeupCost)} Gem</strong></p>
             <div className="attendance-dialog__balance">
-              <span>Gem hiện có <b>{formatNumber(snapshot.wallet.gems)}</b></span>
-              <span>Còn lại <b>{formatNumber(Math.max(0, snapshot.wallet.gems - makeupCost))}</b></span>
+              <span>Gem hiện có <b>{formatNumber(currentGems)}</b></span>
+              <span>Còn lại <b>{formatNumber(Math.max(0, currentGems - makeupCost))}</b></span>
             </div>
             {!canAffordMakeup && <p className="attendance-dialog__warning" role="alert">Bạn không đủ gem để điểm danh bù.</p>}
           </AttendanceConfirmDialog>

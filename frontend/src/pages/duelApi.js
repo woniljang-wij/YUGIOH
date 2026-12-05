@@ -3,8 +3,11 @@ import { EQUIP_SPELL_CARD_IDS } from './duelTargetDrag.js';
 
 const DUEL_PHASES = ['draw', 'standby', 'main1', 'battle', 'main2', 'end'];
 const POT_OF_GREED_ID = 's-pot-of-greed';
+const CARD_OF_SANCTITY_ID = 's-card-of-sanctity';
+const DRAW_SPELL_IDS = new Set([POT_OF_GREED_ID, CARD_OF_SANCTITY_ID]);
 const RELOAD_ID = 's-reload';
 const CARD_DESTRUCTION_ID = 's-card-destruction';
+const MORPHING_JAR_ID = 'm-morphing-jar';
 const SWORDS_OF_REVEALING_LIGHT_ID = 's-swords-of-revealing-light';
 const GRAVITY_BIND_ID = 't-gravity-bind';
 const DICE_STAT_MODIFIER_OPERATIONS = {
@@ -19,8 +22,49 @@ const TARGETED_ATTACK_LOCK_CARD_IDS = new Set([
   't-spellbinding-circle',
   't-shadow-spell',
   't-nightmare-wheel',
-  's-mask-of-the-accursed'
+  's-mask-of-the-accursed',
+  's-nibelungs-ring'
 ]);
+export const CHAIN_SPELL_TRAP_RESPONSE_IDS = new Set([
+  't-trap-jammer',
+  't-seven-tools-of-the-bandit',
+  't-solemn-judgment',
+  't-dark-bribe',
+  't-magic-jammer',
+  's-mystical-space-typhoon',
+  'm-kuriboh',
+  'm-electromagnetic-turtle'
+]);
+
+/**
+ * Filters Chain response options to valid counter/interrupt cards once the opponent has a Chain link.
+ */
+export function filterVisibleChainOptions(
+  responseOptions = [],
+  chainLinks = [],
+  oppSeat = 'ai',
+  resolveCardId = (option) => option?.card_id
+) {
+  const options = Array.isArray(responseOptions) ? responseOptions : [];
+  const hasOppChainLink = (Array.isArray(chainLinks) ? chainLinks : []).some(
+    (link) => link?.player === oppSeat
+  );
+  if (!hasOppChainLink) return options;
+  return options.filter((option) =>
+    CHAIN_SPELL_TRAP_RESPONSE_IDS.has(resolveCardId(option))
+  );
+}
+
+/**
+ * Computes PvP polling delay with exponential backoff on consecutive sync failures.
+ */
+export function getPvpPollRetryDelayMs(failureCount = 0, socketOpen = false) {
+  const failures = Math.max(0, Number(failureCount) || 0);
+  if (failures > 0) {
+    return Math.min(10000, 1200 * (2 ** Math.min(failures - 1, 4)));
+  }
+  return socketOpen ? 4500 : 600;
+}
 let drawMotionSequence = 0;
 
 function mapCard(card) {
@@ -40,7 +84,9 @@ function mapCard(card) {
     flipSummonedTurn: card.flip_summoned_turn,
     positionChangedTurn: card.position_changed_turn,
     allowPositionChangeOnSummonTurn: Boolean(card.allow_position_change_on_summon_turn),
-    summonMethod: card.summon_method
+    summonMethod: card.summon_method,
+    spellCounters: Number(card.spell_counters || 0),
+    summonSeq: Number(card.summon_seq || 0)
   };
 }
 
@@ -75,9 +121,10 @@ function withPlacementMotions(cards, previousCards, isInitialDeal) {
   );
   return cards.map((card) => {
     if (!card?.instance_id || previousIds.has(card.instance_id)) return card;
+    const isCloneToken = (card.card_id || card.id) === 'token-clone';
     return {
       ...card,
-      _motion: `${card.instance_id}-${++drawMotionSequence}-summon`
+      _motion: `${card.instance_id}-${++drawMotionSequence}-${isCloneToken ? 'clone' : 'summon'}`
     };
   });
 }
@@ -99,7 +146,9 @@ function mapPlayer(
     lp: player.lp,
     hand: withDrawMotions(hand, previousHand, isInitialDeal, forceRedraw),
     deck: hiddenCards(player.deck_count, `${side}-deck`),
-    extraDeck: (player.extra_deck || []).map(mapCard),
+    extraDeck: Array.isArray(player.extra_deck)
+      ? player.extra_deck.map(mapCard)
+      : hiddenCards(player.extra_deck_count || 0, `${side}-extra`),
     grave: player.graveyard.map(mapCard),
     banished: player.banished.map(mapCard),
     mon: withPlacementMotions(
@@ -125,12 +174,17 @@ export function mapDuelMatch(
   previousGame = null,
   { forceRedrawSides = [] } = {}
 ) {
+  const mySeat = match?.viewer_side === 'ai' ? 'ai' : 'player';
+  const oppSeat = mySeat === 'player' ? 'ai' : 'player';
+  const toSide = (seat) => (seat === mySeat ? 'me' : seat === oppSeat ? 'opp' : null);
+  const toRelativeSeat = (seat) => (seat === mySeat ? 'player' : seat === oppSeat ? 'ai' : seat ?? null);
+
   const previousMonsters = previousGame
     ? [...previousGame.field.me.mon, ...previousGame.field.opp.mon]
     : null;
   const players = {
     me: mapPlayer(
-      match.players.player,
+      match.players[mySeat],
       'me',
       previousGame?.hand.me,
       previousMonsters,
@@ -140,7 +194,7 @@ export function mapDuelMatch(
       forceRedrawSides.includes('me')
     ),
     opp: mapPlayer(
-      match.players.ai,
+      match.players[oppSeat],
       'opp',
       previousGame?.hand.opp,
       previousMonsters,
@@ -150,7 +204,19 @@ export function mapDuelMatch(
       forceRedrawSides.includes('opp')
     )
   };
-  const pendingDecision = match.pending_decision;
+  const pendingDecision = match.pending_decision
+    ? {
+      ...match.pending_decision,
+      ...(Array.isArray(match.pending_decision.eligible_cards)
+        ? {
+          eligible_cards: match.pending_decision.eligible_cards.map((entry) => ({
+            ...mapCard(entry),
+            zone: entry.zone
+          }))
+        }
+        : {})
+    }
+    : null;
   const pendingSource = pendingDecision
     ? [
       ...players.me.hand,
@@ -169,28 +235,65 @@ export function mapDuelMatch(
   const isTargetSelection = isFieldCardSelection
     || isGraveyardCardSelection
     || isDeckCardSelection
-    || isBlueEyesSummonSelection
+    || isBlueEyesSummonSelection;
+  const rawChain = match.chain;
+  const normalizedChain = rawChain ? {
+    ...rawChain,
+    priority_player: toRelativeSeat(rawChain.priority_player),
+    links: Array.isArray(rawChain.links)
+      ? rawChain.links.map((link) => (
+        link && typeof link === 'object'
+          ? { ...link, player: toRelativeSeat(link.player) }
+          : link
+      ))
+      : []
+  } : rawChain;
 
-  return {
+  const normalizeControlMonsters = (cards = []) => cards.map((card) => (
+    card?.temporary_control?.return_to
+      ? {
+        ...card,
+        temporary_control: {
+          ...card.temporary_control,
+          return_to: toSide(card.temporary_control.return_to) || card.temporary_control.return_to
+        }
+      }
+      : card
+  ));
+
+  const mappedGame = {
     authoritative: true,
     matchId: match.match_id,
+    mode: match.mode || previousGame?.mode || 'ai',
+    viewerSide: mySeat,
+    version: Number(match.version || 1),
+    abandonBy: toSide(match.abandon_by),
+    waitingForOpponentDecision: match.waiting_for_opponent_decision
+      ? {
+        ...match.waiting_for_opponent_decision,
+        player: toSide(match.waiting_for_opponent_decision.player)
+      }
+      : null,
     profile: {
       me: {
-        name: match.players.player.player_name
+        name: match.players[mySeat].player_name
           || previousGame?.profile?.me?.name
           || '',
-        selectedCharacterId: match.players.player.selected_character_id
+        selectedCharacterId: match.players[mySeat].selected_character_id
           || previousGame?.profile?.me?.selectedCharacterId
           || null
       },
       opp: {
-        name: match.players.ai.player_name
+        name: match.players[oppSeat].player_name
           || previousGame?.profile?.opp?.name
-          || 'Đối thủ AI'
+          || (match.mode === 'pvp' ? 'Đối thủ' : 'Đối thủ AI'),
+        selectedCharacterId: match.players[oppSeat].selected_character_id
+          || previousGame?.profile?.opp?.selectedCharacterId
+          || null
       }
     },
-    turn: match.turn_player === 'player' ? 'me' : 'opp',
-    firstPlayer: match.first_player === 'player' ? 'me' : 'opp',
+    turn: toSide(match.turn_player),
+    firstPlayer: toSide(match.first_player),
     phaseIndex: DUEL_PHASES.indexOf(match.phase),
     turnCount: match.turn,
     selected: null,
@@ -212,39 +315,47 @@ export function mapDuelMatch(
           targetMode: pendingDecision.target_mode || 'field-spell-trap',
           minTargets: pendingDecision.min_count ?? pendingDecision.count ?? 0,
           maxTargets: pendingDecision.max_count ?? pendingDecision.count,
+          ...(Number.isInteger(pendingDecision.dice_roll)
+            ? { diceRoll: pendingDecision.dice_roll }
+            : {}),
           singleTarget: (
             ['deck-own-spell', 'deck-or-hand-blue-eyes-summon', 'hand-deck-grave-blue-eyes', 'mana-dark-magician-girl-summon', 'hand-spellcaster', 'clone-dragon-field-monster'].includes(pendingDecision.target_mode)
+            || (
+              isGraveyardCardSelection
+              && (pendingDecision.max_count ?? pendingDecision.count ?? 1) <= 1
+            )
             || (
               pendingDecision.target_mode === 'field-opponent-monster'
               && pendingDecision.effect_card_id !== 's-dicephoon'
             )
             || (
-              pendingDecision.effect_card_id === 's-dicephoon'
+              ['s-dicephoon', 's-emergency-provisions'].includes(pendingDecision.effect_card_id)
               && (pendingDecision.max_count ?? 1) <= 1
             )
           ),
-          targetSide: pendingDecision.target_player === 'ai'
-            ? 'opp'
-            : pendingDecision.target_player === 'player'
-              ? 'me'
-              : null
+          targetSide: toSide(pendingDecision.target_player)
         }
         : {})
     } : null,
     pendingDiscardCount: pendingDecision?.count || 0,
     pendingDiscardIds: [],
-    chain: match.chain,
+    chain: normalizedChain,
     pendingDecision,
+    battleDestructionProtection: {
+      me: Boolean(match.battle_destruction_protection?.[mySeat]),
+      opp: Boolean(match.battle_destruction_protection?.[oppSeat])
+    },
     whiteStoneEffectUsed: Boolean(match.white_stone_effect_used),
     maidenEffectUsed: Boolean(match.maiden_effect_used),
     attacked: {
-      me: match.attacked.player,
-      opp: match.attacked.ai
+      me: match.attacked[mySeat],
+      opp: match.attacked[oppSeat]
     },
     normalSummonUsed: {
-      me: match.normal_summon_used.player,
-      opp: match.normal_summon_used.ai
+      me: match.normal_summon_used[mySeat],
+      opp: match.normal_summon_used[oppSeat]
     },
+    pendingBattleAttackerSide: toSide(match.pending_battle?.attacker_player),
     pendingBattle: match.pending_battle ? {
       attackerInstanceId: match.pending_battle.attacker_instance_id,
       defenderInstanceId: match.pending_battle.defender_instance_id,
@@ -255,15 +366,15 @@ export function mapDuelMatch(
       seq: Number(match.last_dice_roll.seq || 0),
       value: Number(match.last_dice_roll.value || 1),
       cardId: match.last_dice_roll.card_id || '',
-      player: match.last_dice_roll.player === 'ai' ? 'opp' : 'me',
+      player: toSide(match.last_dice_roll.player) || 'me',
       sourceInstanceId: match.last_dice_roll.source_instance_id || null
     } : null,
     lastSliferTriggers: Array.isArray(match.last_slifer_triggers)
       ? match.last_slifer_triggers.map((entry) => ({
         seq: Number(entry.seq || 0),
-        sliferSide: entry.slifer_player === 'ai' ? 'opp' : 'me',
+        sliferSide: toSide(entry.slifer_player) || 'me',
         sliferInstanceId: entry.slifer_instance_id || null,
-        targetSide: entry.target_player === 'ai' ? 'opp' : 'me',
+        targetSide: toSide(entry.target_player) || 'me',
         targetInstanceId: entry.target_instance_id || null,
         targetZoneIndex: Number.isInteger(entry.target_zone_index) ? entry.target_zone_index : 0,
         stat: entry.stat === 'def' ? 'def' : 'atk',
@@ -275,13 +386,184 @@ export function mapDuelMatch(
         monster: entry.monster ? mapCard(entry.monster) : null
       }))
       : [],
+    lastMobiusTriggers: Array.isArray(match.last_mobius_triggers)
+      ? match.last_mobius_triggers.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        sourceZoneIndex: Number.isInteger(entry.source_zone_index) ? entry.source_zone_index : -1,
+        targets: Array.isArray(entry.targets)
+          ? entry.targets.map((target) => ({
+            targetSide: toSide(target.target_player) || 'opp',
+            targetZone: target.target_zone === 'field_zone' ? 'fieldZone' : 'st',
+            targetZoneIndex: Number.isInteger(target.target_zone_index) ? target.target_zone_index : 0,
+            targetInstanceId: target.target_instance_id || null,
+            destroyed: Boolean(target.destroyed)
+          }))
+          : []
+      }))
+      : [],
+    lastBlackLusterTriggers: Array.isArray(match.last_black_luster_triggers)
+      ? match.last_black_luster_triggers.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        sourceZoneIndex: Number.isInteger(entry.source_zone_index) ? entry.source_zone_index : -1,
+        targetSide: toSide(entry.target_player) || 'opp',
+        targetZoneIndex: Number.isInteger(entry.target_zone_index) ? entry.target_zone_index : -1,
+        targetInstanceId: entry.target_instance_id || null,
+        banished: Boolean(entry.banished)
+      }))
+      : [],
+    lastChaosEmperorTriggers: Array.isArray(match.last_chaos_emperor_triggers)
+      ? match.last_chaos_emperor_triggers.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        sourceZoneIndex: Number.isInteger(entry.source_zone_index) ? entry.source_zone_index : -1,
+        targets: Array.isArray(entry.targets)
+          ? entry.targets.map((target) => ({
+            targetSide: toSide(target.target_player) || 'opp',
+            targetZone:
+              target.target_zone === 'monster_zone'
+                ? 'mon'
+                : target.target_zone === 'spell_trap_zone'
+                  ? 'st'
+                  : target.target_zone === 'field_zone'
+                    ? 'fieldZone'
+                    : 'hand',
+            targetZoneIndex: Number.isInteger(target.target_zone_index) ? target.target_zone_index : 0,
+            targetInstanceId: target.target_instance_id || null,
+            sent: Boolean(target.sent)
+          }))
+          : []
+      }))
+      : [],
+    lastRingOfDefenseEvents: Array.isArray(match.last_ring_of_defense_events)
+      ? match.last_ring_of_defense_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        zoneIndex: Number.isInteger(entry.zone_index) ? entry.zone_index : -1,
+        negatedDamage: Number(entry.negated_damage || 0),
+        card: entry.card ? mapCard(entry.card) : null
+      }))
+      : [],
+    lastLacoodaEvents: Array.isArray(match.last_lacooda_events)
+      ? match.last_lacooda_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        zoneIndex: Number.isInteger(entry.zone_index) ? entry.zone_index : -1,
+        kind: entry.kind || 'effect',
+        negatedCardId: entry.negated_card_id || null,
+        negatedSourceInstanceId: entry.negated_source_instance_id || null
+      }))
+      : [],
+    lastNibelungDrawEvents: Array.isArray(match.last_nibelung_draw_events)
+      ? match.last_nibelung_draw_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        drawnCount: Number(entry.drawn_count || 0),
+        discardedInstanceId: entry.discarded_instance_id || null,
+        discardedCard: entry.discarded_card ? mapCard(entry.discarded_card) : null
+      }))
+      : [],
+    lastCyberJarEvents: Array.isArray(match.last_cyber_jar_events)
+      ? match.last_cyber_jar_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        drawnCounts: {
+          me: Number(entry.drawn_counts?.[mySeat] ?? 0),
+          opp: Number(entry.drawn_counts?.[oppSeat] ?? 0)
+        },
+        summons: Array.isArray(entry.summons)
+          ? entry.summons.map((summon) => ({
+            side: toSide(summon.player) || 'me',
+            zoneIndex: Number.isInteger(summon.zone_index) ? summon.zone_index : 0,
+            instanceId: summon.instance_id || summon.card?.instance_id || null,
+            card: summon.card ? mapCard(summon.card) : null
+          }))
+          : []
+      }))
+      : [],
+    lastCatapultFireballs: Array.isArray(match.last_catapult_fireballs)
+      ? match.last_catapult_fireballs.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        damage: Number(entry.damage ?? 0)
+      }))
+      : [],
+    lastScarecrowEvents: Array.isArray(match.last_scarecrow_events)
+      ? match.last_scarecrow_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        trapSide: toSide(entry.trap_player) || 'me',
+        trapZoneIndex: Number.isInteger(entry.trap_zone_index) ? entry.trap_zone_index : -1,
+        trapInstanceId: entry.trap_instance_id || null,
+        trapCardId: entry.trap_card_id || 't-scrap-iron-scarecrow',
+        trapCard: entry.trap_card ? mapCard(entry.trap_card) : null,
+        attackerSide: toSide(entry.attacker_player) || 'me',
+        attackerInstanceId: entry.attacker_instance_id || null,
+        defenderInstanceId: entry.defender_instance_id || null
+      }))
+      : [],
+    kuribohLifeShield: {
+      me: Number(match.kuriboh_life_shield?.[mySeat] || 0),
+      opp: Number(match.kuriboh_life_shield?.[oppSeat] || 0)
+    },
+    lastKuribohLifeShieldEvents: Array.isArray(match.last_kuriboh_life_shield_events)
+      ? match.last_kuriboh_life_shield_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        instanceId: entry.kuriboh_instance_id || entry.instance_id || null,
+        zoneIndex: Number.isInteger(entry.zone_index) ? entry.zone_index : 0,
+        count: Number(entry.shield_count ?? entry.count ?? 0)
+      }))
+      : [],
+    lastLifeShieldBreakEvents: Array.isArray(match.last_life_shield_break_events)
+      ? match.last_life_shield_break_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        remainingCount: Number(entry.remaining_count || 0)
+      }))
+      : [],
+    lastSpellCounterEvents: Array.isArray(match.last_spell_counter_events)
+      ? match.last_spell_counter_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        cardId: entry.card_id || null,
+        instanceId: entry.source_instance_id || entry.instance_id || null,
+        zoneIndex: Number.isInteger(entry.zone_index) ? entry.zone_index : 0,
+        count: Number(entry.count || 0),
+        triggeredSummon: Boolean(entry.triggered_summon),
+        preTributeAtk: entry.pre_tribute_atk ?? null,
+        preTributeDef: entry.pre_tribute_def ?? null,
+        summonTargetId: entry.summoned_card_id || entry.summon_target_id || null,
+        summonedInstanceId: entry.summoned_instance_id || null,
+        summonedFromZone: entry.summoned_from_zone || null,
+        summonedZoneIndex: Number.isInteger(entry.summoned_zone_index) ? entry.summoned_zone_index : 0
+      }))
+      : [],
+    lastRebornEvents: Array.isArray(match.last_reborn_events)
+      ? match.last_reborn_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        sourceCardId: entry.source_card_id || 's-monster-reborn',
+        targetInstanceId: entry.target_instance_id || null,
+        graveSide: toSide(entry.grave_owner) || 'me',
+        zoneIndex: Number.isInteger(entry.zone_index) ? entry.zone_index : 0,
+        card: entry.card ? mapCard(entry.card) : null
+      }))
+      : [],
     drawnThisTurn: match.drawn_this_turn,
-    firstTurn: match.turn === 1 && match.first_player === 'player',
+    firstTurn: match.turn === 1 && match.first_player === mySeat,
     lp: { me: players.me.lp, opp: players.opp.lp },
     busy: false,
     over: match.over,
-    winner: match.winner === 'player' ? 'me' : match.winner === 'ai' ? 'opp' : null,
-    exodiaWinner: match.exodia_winner === 'player' ? 'me' : match.exodia_winner === 'ai' ? 'opp' : null,
+    winner: toSide(match.winner),
+    exodiaWinner: toSide(match.exodia_winner),
     deck: { me: players.me.deck, opp: players.opp.deck },
     extraDeck: { me: players.me.extraDeck, opp: players.opp.extraDeck },
     hand: { me: players.me.hand, opp: players.opp.hand },
@@ -289,12 +571,12 @@ export function mapDuelMatch(
     banished: { me: players.me.banished, opp: players.opp.banished },
     field: {
       me: {
-        mon: players.me.mon,
+        mon: normalizeControlMonsters(players.me.mon),
         st: players.me.st,
         fieldZone: players.me.fieldZone
       },
       opp: {
-        mon: players.opp.mon,
+        mon: normalizeControlMonsters(players.opp.mon),
         st: players.opp.st,
         fieldZone: players.opp.fieldZone
       }
@@ -305,21 +587,60 @@ export function mapDuelMatch(
     logOpen: previousGame?.logOpen || false,
     ready: true
   };
+
+  if (previousGame?.field) {
+    const returns = getFieldToHandReturns(previousGame, mappedGame);
+    if (returns.length) {
+      const stripMotion = (card) => {
+        if (!card || (card._motion == null && card._motionDelay == null)) return card;
+        const { _motion, _motionDelay, ...rest } = card;
+        return rest;
+      };
+      const returnedMeIds = new Set(
+        returns.filter((item) => item.toSide === 'me').map((item) => item.instanceId)
+      );
+      let remainingOppReturns = returns.filter((item) => item.toSide === 'opp').length;
+      const nextMeHand = returnedMeIds.size
+        ? mappedGame.hand.me.map((card) => (returnedMeIds.has(card?.instance_id) ? stripMotion(card) : card))
+        : mappedGame.hand.me;
+      const nextOppHand = remainingOppReturns > 0
+        ? mappedGame.hand.opp.slice().reverse().map((card) => {
+          if (remainingOppReturns > 0 && card?._motion?.endsWith('-draw')) {
+            remainingOppReturns -= 1;
+            return stripMotion(card);
+          }
+          return card;
+        }).reverse()
+        : mappedGame.hand.opp;
+      return {
+        ...mappedGame,
+        hand: {
+          ...mappedGame.hand,
+          me: nextMeHand,
+          opp: nextOppHand
+        }
+      };
+    }
+  }
+
+  return mappedGame;
 }
 
 export function mergeDuelPlayerProfile(match, user) {
+  const viewerSeat = match?.viewer_side === 'ai' ? 'ai' : 'player';
+  const currentPlayer = match?.players?.[viewerSeat] || {};
   return {
     ...match,
     players: {
       ...match.players,
-      player: {
-        ...match.players.player,
+      [viewerSeat]: {
+        ...currentPlayer,
         player_name: user.player_name
           || user.username
-          || match.players.player.player_name
+          || currentPlayer.player_name
           || '',
         selected_character_id: user.selected_character_id
-          ?? match.players.player.selected_character_id
+          ?? currentPlayer.selected_character_id
           ?? null
       }
     }
@@ -344,15 +665,33 @@ export function isMonsterAttackLockedBySpellTrap(game, side, monster) {
     && Number.isInteger(game?.turnCount)
     && monster.cannot_attack_until_turn >= game.turnCount
   ) return true;
+  if (
+    monster.id === 'm-black-luster-soldier-envoy-of-the-beginning'
+    && Number.isInteger(monster.cannot_attack_turn)
+    && Number.isInteger(game?.turnCount)
+    && monster.cannot_attack_turn === game.turnCount
+  ) return true;
   if (monster.faceDown) return false;
   const monsterInstanceId = monster.instance_id || monster.id;
   if (!monsterInstanceId) return false;
 
+  const unresolvedChainSourceIds = new Set(
+    game?.chain?.status === 'open'
+      ? (game.chain.links || [])
+        .map((link) => link?.source_instance_id)
+        .filter(Boolean)
+      : []
+  );
+  const isActiveLockCard = (card) => Boolean(
+    card
+    && !card.faceDown
+    && !card._transientPreview
+    && !unresolvedChainSourceIds.has(card.instance_id)
+  );
   const opposingSide = side === 'me' ? 'opp' : 'me';
   const opposingEffects = game?.field?.[opposingSide]?.st || [];
   if (opposingEffects.some(
-    (card) => card
-      && !card.faceDown
+    (card) => isActiveLockCard(card)
       && card.id === SWORDS_OF_REVEALING_LIGHT_ID
   )) return true;
 
@@ -360,8 +699,7 @@ export function isMonsterAttackLockedBySpellTrap(game, side, monster) {
   if (
     level >= 4
     && opposingEffects.some(
-      (card) => card
-        && !card.faceDown
+      (card) => isActiveLockCard(card)
         && card.id === GRAVITY_BIND_ID
         && !isTrapDisabledByJinzo(game, opposingSide)
     )
@@ -370,8 +708,7 @@ export function isMonsterAttackLockedBySpellTrap(game, side, monster) {
   return ['me', 'opp'].some((owner) =>
     (game?.field?.[owner]?.st || []).some((card) => {
       if (
-        !card
-        || card.faceDown
+        !isActiveLockCard(card)
         || !TARGETED_ATTACK_LOCK_CARD_IDS.has(card.id)
         || card.target_instance_id !== monsterInstanceId
       ) return false;
@@ -416,9 +753,37 @@ export function getAiActivatedSpellTrap(previousGame, stageGame) {
   const previousGraveIds = new Set(
     (previousGame?.grave?.opp || []).map((card) => card?.instance_id)
   );
-  const newGraveCard = (stageGame?.grave?.opp || []).find(
+  const newGraveCards = (stageGame?.grave?.opp || []).filter(
     (card) => card?.instance_id
       && !previousGraveIds.has(card.instance_id)
+  );
+  const previousOppStCards = (previousGame?.field?.opp?.st || []).filter(Boolean);
+  const previousOppStIds = new Set(previousOppStCards.map((card) => card.instance_id));
+  const faceUpPrevOppStIds = new Set(
+    previousOppStCards.filter((card) => !card.faceDown).map((card) => card.instance_id)
+  );
+  const previousOppMonIds = new Set(
+    (previousGame?.field?.opp?.mon || []).filter(Boolean).map((card) => card.instance_id)
+  );
+  const newGraveSpellTraps = newGraveCards.filter((card) =>
+    ['spell', 'trap'].includes(
+      String(card.category || card.type || '').toLowerCase()
+    )
+  );
+  // Khi bài Phép/Bẫy nguồn giải quyết xong mới vào Mộ (sau các lá bị phá hủy/bỏ làm cost),
+  // ưu tiên lá Phép/Bẫy ngửa trên sân hoặc lá Phép/Bẫy vào Mộ sau cùng không phải quái thú.
+  const newGraveCard = (
+    [...newGraveSpellTraps]
+      .reverse()
+      .find((card) => faceUpPrevOppStIds.has(card.instance_id))
+    || [...newGraveSpellTraps]
+      .reverse()
+      .find((card) => previousOppStIds.has(card.instance_id))
+    || [...newGraveSpellTraps]
+      .reverse()
+      .find((card) => !previousOppMonIds.has(card.instance_id))
+    || [...newGraveCards].reverse()[0]
+    || null
   );
   if (newGraveCard) {
     const index = (previousGame?.field?.opp?.st || []).findIndex(
@@ -492,14 +857,118 @@ export function getRevivedJamCards(previousGame, nextGame) {
   return revived;
 }
 
+export function getElmaReturningCards(previousGame, resolvedGame) {
+  if (!previousGame?.field || !resolvedGame?.field) return [];
+  const results = [];
+  for (const side of ['opp', 'me']) {
+    for (const [index, card] of (previousGame.field[side]?.st || []).entries()) {
+      if (!card?.instance_id || card.id !== 's-butterfly-dagger-elma' || !card.target_instance_id) {
+        continue;
+      }
+      const stillOnField = ['me', 'opp'].some((checkSide) =>
+        (resolvedGame.field[checkSide]?.st || []).some(
+          (currentCard) => currentCard?.instance_id === card.instance_id
+        )
+      );
+      if (stillOnField) continue;
+      const inGraveOrBanished = ['me', 'opp'].some((checkSide) =>
+        (resolvedGame.grave?.[checkSide] || []).some(
+          (entry) => entry?.instance_id === card.instance_id
+        )
+        || (resolvedGame.banished?.[checkSide] || []).some(
+          (entry) => entry?.instance_id === card.instance_id
+        )
+      );
+      if (inGraveOrBanished) continue;
+      const targetWasOnField = ['me', 'opp'].some((monSide) =>
+        (previousGame.field[monSide]?.mon || []).some(
+          (mon) => mon?.instance_id === card.target_instance_id
+        )
+      );
+      const targetDestroyedToGraveOrBanished = ['me', 'opp'].some((destSide) =>
+        (resolvedGame.grave?.[destSide] || []).some(
+          (entry) => entry?.instance_id === card.target_instance_id
+        )
+        || (resolvedGame.banished?.[destSide] || []).some(
+          (entry) => entry?.instance_id === card.target_instance_id
+        )
+      );
+      if (!targetWasOnField || !targetDestroyedToGraveOrBanished) continue;
+      const returnedToHandSide = (resolvedGame.hand?.me || []).some(
+        (handCard) => handCard?.instance_id === card.instance_id
+      )
+        ? 'me'
+        : (
+          side === 'opp'
+          && (resolvedGame.hand?.opp?.length || 0) > (previousGame.hand?.opp?.length || 0)
+        )
+          ? 'opp'
+          : null;
+      if (!returnedToHandSide) continue;
+      results.push({
+        side,
+        index,
+        card,
+        instanceId: card.instance_id,
+        returnedToHandSide
+      });
+    }
+  }
+  return results;
+}
+
+export function stageElmaInGraveyard(resolvedGame, elmaCards) {
+  if (!resolvedGame || !elmaCards?.length) return null;
+  const hand = {
+    me: (resolvedGame.hand?.me || []).slice(),
+    opp: (resolvedGame.hand?.opp || []).slice()
+  };
+  const grave = {
+    me: (resolvedGame.grave?.me || []).slice(),
+    opp: (resolvedGame.grave?.opp || []).slice()
+  };
+  elmaCards.forEach(({ card, instanceId, returnedToHandSide }) => {
+    if (returnedToHandSide === 'me') {
+      hand.me = hand.me.filter((handCard) => handCard?.instance_id !== instanceId);
+    } else if (returnedToHandSide === 'opp' && hand.opp.length) {
+      hand.opp = hand.opp.slice(0, -1);
+    }
+    if (!grave[returnedToHandSide].some((entry) => entry?.instance_id === instanceId)) {
+      grave[returnedToHandSide].push({ ...card, faceDown: false });
+    }
+  });
+  return {
+    ...resolvedGame,
+    busy: true,
+    hand,
+    grave
+  };
+}
+
+export function isTokenCard(card) {
+  const cardId = card?.card_id || card?.id;
+  return Boolean(card?.is_token || cardId === 'token-kuriboh' || cardId === 'token-clone');
+}
+
 export function getAiDestroyedFieldCards(previousGame, stageGame) {
   const activatedSpellTrap = getAiActivatedSpellTrap(previousGame, stageGame);
   const activatedSourceId = activatedSpellTrap?.card?.instance_id || null;
+  const prevChainLinks = previousGame?.chain?.links || [];
+  const topChainSourceId = prevChainLinks.length
+    ? prevChainLinks[prevChainLinks.length - 1]?.source_instance_id || null
+    : null;
+  const lowerChainSourceIds = new Set(
+    prevChainLinks
+      .slice(0, -1)
+      .map((link) => link?.source_instance_id)
+      .filter(Boolean)
+  );
+  const triggerFirst = [];
   const effectDestroyed = [];
   const sourceDestroyed = [];
 
-  ['opp', 'me'].forEach((side) => {
-    ['mon', 'st'].forEach((kind) => {
+  ['mon', 'st', 'fieldZone'].forEach((kind) => {
+    ['opp', 'me'].forEach((side) => {
       const previousCards = previousGame?.field?.[side]?.[kind] || [];
       const currentIds = new Set(
         ['opp', 'me'].flatMap((checkSide) =>
@@ -508,25 +977,35 @@ export function getAiDestroyedFieldCards(previousGame, stageGame) {
             .map((card) => card.instance_id)
         )
       );
-      const previousGraveIds = new Set(
-        ['opp', 'me'].flatMap((checkSide) =>
-          (previousGame?.grave?.[checkSide] || []).map((card) => card?.instance_id)
-        )
+      const previousRemovedIds = new Set(
+        ['opp', 'me'].flatMap((checkSide) => [
+          ...(previousGame?.grave?.[checkSide] || []),
+          ...(previousGame?.banished?.[checkSide] || [])
+        ]).map((card) => card?.instance_id)
       );
-      const currentGraveIds = new Set(
-        ['opp', 'me'].flatMap((checkSide) =>
-          (stageGame?.grave?.[checkSide] || []).map((card) => card?.instance_id)
-        )
+      const currentRemovedCards = ['opp', 'me'].flatMap((checkSide) => [
+        ...(stageGame?.grave?.[checkSide] || []),
+        ...(stageGame?.banished?.[checkSide] || [])
+      ]);
+      const currentRemovedIds = new Set(
+        currentRemovedCards.map((card) => card?.instance_id)
       );
 
       previousCards.forEach((card, index) => {
         if (
           !card?.instance_id
           || currentIds.has(card.instance_id)
-          || previousGraveIds.has(card.instance_id)
-          || !currentGraveIds.has(card.instance_id)
+          || previousRemovedIds.has(card.instance_id)
+          || (!currentRemovedIds.has(card.instance_id) && !isTokenCard(card))
         ) return;
         const entry = { side, kind, index, instanceId: card.instance_id };
+        const graveCard = currentRemovedCards.find(
+          (candidate) => candidate?.instance_id === card.instance_id
+        );
+        const isTriggerFirstMonster = kind === 'mon'
+          && (card.id === 'm-cyber-jar' || graveCard?.id === 'm-cyber-jar');
+        const isLowerNegatedChainSource = kind === 'st' && lowerChainSourceIds.has(card.instance_id);
+        const isTopChainSource = kind === 'st' && card.instance_id === topChainSourceId;
         const isAiSourceSpellTrap = kind === 'st' && card.instance_id === activatedSourceId;
         const isPlayerActivatedTrapDuringAiStage = !activatedSourceId
           && side === 'me'
@@ -535,7 +1014,11 @@ export function getAiDestroyedFieldCards(previousGame, stageGame) {
             card.faceDown
             || String(card.category || card.type || '').toLowerCase() === 'trap'
           );
-        if (isAiSourceSpellTrap || isPlayerActivatedTrapDuringAiStage) {
+        if (isTriggerFirstMonster) {
+          triggerFirst.push(entry);
+        } else if (isLowerNegatedChainSource) {
+          effectDestroyed.push(entry);
+        } else if (isTopChainSource || isAiSourceSpellTrap || isPlayerActivatedTrapDuringAiStage) {
           sourceDestroyed.push(entry);
         } else {
           effectDestroyed.push(entry);
@@ -544,14 +1027,83 @@ export function getAiDestroyedFieldCards(previousGame, stageGame) {
     });
   });
 
-  return [...effectDestroyed, ...sourceDestroyed];
+  getElmaReturningCards(previousGame, stageGame).forEach(({ side, index, instanceId }) => {
+    if (!sourceDestroyed.some((entry) => entry.instanceId === instanceId)) {
+      sourceDestroyed.push({ side, kind: 'st', index, instanceId });
+    }
+  });
+
+  return [...triggerFirst, ...effectDestroyed, ...sourceDestroyed];
 }
 
-export function getMillCountsBetweenStages(
+export function didResolveMorphingJar(previousGame, nextGame) {
+  if (!previousGame?.field || !nextGame?.grave || !nextGame?.hand) return false;
+  const triggeredSide = ['me', 'opp'].some((side) => {
+    const prevJars = (previousGame.field?.[side]?.mon || []).filter(
+      (card) => card?.id === MORPHING_JAR_ID && card?.instance_id
+    );
+    if (!prevJars.length) return false;
+    const nextGraveIds = new Set(
+      (nextGame.grave?.[side] || []).map((card) => card?.instance_id).filter(Boolean)
+    );
+    const prevGraveIds = new Set(
+      (previousGame.grave?.[side] || []).map((card) => card?.instance_id).filter(Boolean)
+    );
+    return prevJars.some((jar) => {
+      const sentToGrave = nextGraveIds.has(jar.instance_id) && !prevGraveIds.has(jar.instance_id);
+      const flippedFaceUp = Boolean(jar.faceDown) && (nextGame.field?.[side]?.mon || []).some(
+        (card) => card?.instance_id === jar.instance_id && !card.faceDown
+      );
+      return sentToGrave || flippedFaceUp;
+    });
+  });
+  if (!triggeredSide) return false;
+
+  const prevMeHand = previousGame.hand?.me || [];
+  const nextMeHandIds = new Set(
+    (nextGame.hand?.me || []).map((card) => card?.instance_id).filter(Boolean)
+  );
+  const nextMeGraveIds = new Set(
+    (nextGame.grave?.me || []).map((card) => card?.instance_id).filter(Boolean)
+  );
+  const meDiscardedAll = prevMeHand.every(
+    (card) => card?.instance_id
+      && nextMeGraveIds.has(card.instance_id)
+      && !nextMeHandIds.has(card.instance_id)
+  );
+  if (!meDiscardedAll) return false;
+
+  const prevOppHandLen = previousGame.hand?.opp?.length || 0;
+  const oppGraveIncrease = (nextGame.grave?.opp?.length || 0) - (previousGame.grave?.opp?.length || 0);
+  const oppDeckDecrease = (previousGame.deck?.opp?.length || 0) - (nextGame.deck?.opp?.length || 0);
+  const meDeckDecrease = (previousGame.deck?.me?.length || 0) - (nextGame.deck?.me?.length || 0);
+  if (prevOppHandLen > 0 && oppGraveIncrease < prevOppHandLen) return false;
+  return (nextGame.hand?.me?.length || 0) <= 5
+    && (nextGame.hand?.opp?.length || 0) <= 5
+    && (meDeckDecrease > 0 || oppDeckDecrease > 0);
+}
+
+function didResolveHandResetEffect(previousGame, nextGame) {
+  if (!previousGame || !nextGame) return false;
+  if (didResolveMorphingJar(previousGame, nextGame)) return true;
+  return ['me', 'opp'].some((side) => {
+    const prevIds = new Set(
+      (previousGame.grave?.[side] || []).map((card) => card?.instance_id).filter(Boolean)
+    );
+    return (nextGame.grave?.[side] || []).some(
+      (card) => card?.id === CARD_DESTRUCTION_ID
+        && card?.instance_id
+        && !prevIds.has(card.instance_id)
+    );
+  });
+}
+
+export function getMillEventsBetweenStages(
   previousGame,
   nextGame,
   excludedSides = []
 ) {
+  if (didResolveHandResetEffect(previousGame, nextGame)) return [];
   return ['me', 'opp'].filter((side) => !excludedSides.includes(side)).flatMap((side) => {
     const previousDeck = previousGame?.deck?.[side];
     const nextDeck = nextGame?.deck?.[side];
@@ -572,18 +1124,92 @@ export function getMillCountsBetweenStages(
       ...(previousGame.hand?.[side] || []),
       ...(previousGame.field?.[side]?.mon || []),
       ...(previousGame.field?.[side]?.st || []),
+      ...(previousGame.field?.[side]?.fieldZone || []),
       ...(previousGame.banished?.[side] || []),
       ...(previousGame.extraDeck?.[side] || [])
     ].map((card) => card?.instance_id).filter(Boolean));
-    const newGraveCards = nextGrave.filter(
-      (card) => card?.instance_id && !previousGraveIds.has(card.instance_id)
+    const newDeckToGraveCards = nextGrave.filter(
+      (card) => card?.instance_id
+        && !previousGraveIds.has(card.instance_id)
+        && !previousNonDeckIds.has(card.instance_id)
     );
-    const graveIncrease = newGraveCards.filter(
-      (card) => !previousNonDeckIds.has(card.instance_id)
-    ).length;
-    const count = Math.max(0, Math.min(deckDecrease, graveIncrease));
-    return count > 0 ? [{ side, count }] : [];
+    const count = Math.max(0, Math.min(deckDecrease, newDeckToGraveCards.length));
+    return count > 0 ? [{ side, count, cards: newDeckToGraveCards.slice(0, count) }] : [];
   });
+}
+
+export function getMillCountsBetweenStages(
+  previousGame,
+  nextGame,
+  excludedSides = []
+) {
+  return getMillEventsBetweenStages(previousGame, nextGame, excludedSides).map(
+    ({ side, count }) => ({ side, count })
+  );
+}
+
+export function holdMilledCardsForStaging(
+  previousGame,
+  nextGame,
+  excludedSides = []
+) {
+  const millEvents = getMillEventsBetweenStages(previousGame, nextGame, excludedSides);
+  if (!millEvents.length || !nextGame) {
+    return { stagedGame: nextGame, millEvents: [] };
+  }
+  const deck = { ...nextGame.deck };
+  const grave = { ...nextGame.grave };
+  millEvents.forEach(({ side, cards }) => {
+    const milledIds = new Set(cards.map((card) => card?.instance_id).filter(Boolean));
+    grave[side] = (nextGame.grave?.[side] || []).filter(
+      (card) => !milledIds.has(card?.instance_id)
+    );
+    const currentDeck = nextGame.deck?.[side] || [];
+    const extraPlaceholders = cards.map((_, idx) => ({
+      id: `${side}-deck-pending-mill-${idx}`,
+      faceDown: true
+    }));
+    deck[side] = [...currentDeck, ...extraPlaceholders];
+  });
+  return {
+    stagedGame: {
+      ...nextGame,
+      deck,
+      grave
+    },
+    millEvents
+  };
+}
+
+export function applySingleMilledCard(
+  currentGame,
+  targetGame,
+  side,
+  milledCard
+) {
+  if (!currentGame || !targetGame || !milledCard) return currentGame;
+  const targetDeckLen = targetGame.deck?.[side]?.length ?? 0;
+  const currentDeck = currentGame.deck?.[side] || [];
+  const nextDeck = currentDeck.length > targetDeckLen
+    ? currentDeck.slice(0, currentDeck.length - 1)
+    : currentDeck;
+  const currentGrave = currentGame.grave?.[side] || [];
+  const alreadyPresent = milledCard.instance_id
+    && currentGrave.some((card) => card?.instance_id === milledCard.instance_id);
+  const nextGrave = alreadyPresent
+    ? currentGrave
+    : [...currentGrave, milledCard];
+  return {
+    ...currentGame,
+    deck: {
+      ...currentGame.deck,
+      [side]: nextDeck
+    },
+    grave: {
+      ...currentGame.grave,
+      [side]: nextGrave
+    }
+  };
 }
 
 export function createAiTurnStages(previousGame, match, aiStages = []) {
@@ -718,17 +1344,28 @@ export function stageEquipSpellResolution(
   targetInstanceId = null
 ) {
   if (!['me', 'opp'].includes(side)) return null;
-  const equipIndex = stageGame?.field?.[side]?.st?.findIndex((card) => {
-    if (!EQUIP_SPELL_CARD_IDS.has(card?.id) || card.faceDown) return false;
-    const previousCard = previousGame?.field?.[side]?.st?.find(
-      (candidate) => candidate?.instance_id === card.instance_id
-    );
-    return !previousCard || previousCard.faceDown;
-  }) ?? -1;
-  if (equipIndex < 0) return null;
+  const opposingSide = side === 'me' ? 'opp' : 'me';
+  let equipSide = null;
+  let equipIndex = -1;
+  for (const checkSide of [side, opposingSide]) {
+    const idx = stageGame?.field?.[checkSide]?.st?.findIndex((card) => {
+      if (!EQUIP_SPELL_CARD_IDS.has(card?.id) || card.faceDown) return false;
+      if (checkSide !== side && card.id !== 's-nibelungs-ring') return false;
+      const previousCard = previousGame?.field?.[checkSide]?.st?.find(
+        (candidate) => candidate?.instance_id === card.instance_id
+      );
+      return !previousCard || previousCard.faceDown;
+    }) ?? -1;
+    if (idx >= 0) {
+      equipSide = checkSide;
+      equipIndex = idx;
+      break;
+    }
+  }
+  if (equipIndex < 0 || !equipSide) return null;
 
-  const equipCard = stageGame.field[side].st[equipIndex];
-  const previousEquipCard = previousGame?.field?.[side]?.st?.find(
+  const equipCard = stageGame.field[equipSide].st[equipIndex];
+  const previousEquipCard = previousGame?.field?.[equipSide]?.st?.find(
     (card) => card?.instance_id === equipCard.instance_id
   );
 
@@ -740,18 +1377,21 @@ export function stageEquipSpellResolution(
 
   const field = {
     me: {
+      ...stageGame.field.me,
       mon: stageGame.field.me.mon.slice(),
       st: stageGame.field.me.st.slice()
     },
     opp: {
+      ...stageGame.field.opp,
       mon: stageGame.field.opp.mon.slice(),
       st: stageGame.field.opp.st.slice()
     }
   };
   field[targetLocation.side].mon[targetLocation.index] = previousTarget.card;
-  field[side].st[equipIndex] = {
+  field[equipSide].st[equipIndex] = {
     ...equipCard,
     target_instance_id: equippedMonsterId,
+    faceDown: false,
     ...(!previousEquipCard && !equipCard._motion
       ? { _motion: `${equipCard.instance_id}-equip-summon` }
       : {})
@@ -760,6 +1400,13 @@ export function stageEquipSpellResolution(
   return {
     ...stageGame,
     field,
+    ...(equipCard.id === 's-nibelungs-ring'
+      ? {
+        pendingDecision: null,
+        pendingEffect: null,
+        effectMode: null
+      }
+      : {}),
     busy: true
   };
 }
@@ -781,8 +1428,9 @@ export function stageSpellTrapActivation(previousGame, match, action) {
 
   const stagedGame = mapDuelMatch(match, previousGame);
   const holdDiceStats = Boolean(DICE_STAT_MODIFIER_OPERATIONS[sourceCard?.id]);
+  const holdDrawSpellHands = DRAW_SPELL_IDS.has(sourceCard?.id);
   const finishActivationStage = (activationGame) => {
-    const baseStage = holdDiceStats
+    let baseStage = holdDiceStats
       ? {
         ...activationGame,
         field: {
@@ -792,6 +1440,19 @@ export function stageSpellTrapActivation(previousGame, match, action) {
         }
       }
       : activationGame;
+    if (holdDrawSpellHands) {
+      baseStage = {
+        ...baseStage,
+        hand: {
+          me: previousGame.hand.me.filter((card) => card?.instance_id !== sourceInstanceId),
+          opp: previousGame.hand.opp.slice()
+        },
+        deck: {
+          me: previousGame.deck.me.slice(),
+          opp: previousGame.deck.opp.slice()
+        }
+      };
+    }
     const summonStage = stageMonsterSummonResolution(previousGame, baseStage);
     return stageFieldDestructionResolution(
       previousGame,
@@ -811,6 +1472,42 @@ export function stageSpellTrapActivation(previousGame, match, action) {
   );
   if (equipStage) return finishActivationStage(equipStage);
   if (activatedCard) return finishActivationStage({ ...stagedGame, busy: true });
+
+  const previousStIndex = previousGame.field.me.st.findIndex(
+    (card) => card?.instance_id === sourceInstanceId
+  );
+  if (
+    previousStIndex >= 0
+    && !TEMPORARY_CONTROL_SPELL_IDS.has(sourceCard.id)
+    && !stagedGame.field.me.st[previousStIndex]
+    && stagedGame.grave.me.some((card) => card?.instance_id === sourceInstanceId)
+  ) {
+    const field = {
+      me: {
+        ...stagedGame.field.me,
+        mon: stagedGame.field.me.mon.slice(),
+        st: stagedGame.field.me.st.slice()
+      },
+      opp: {
+        ...stagedGame.field.opp,
+        mon: stagedGame.field.opp.mon.slice(),
+        st: stagedGame.field.opp.st.slice()
+      }
+    };
+    field.me.st[previousStIndex] = {
+      ...sourceCard,
+      faceDown: false
+    };
+    return finishActivationStage({
+      ...stagedGame,
+      field,
+      grave: {
+        ...stagedGame.grave,
+        me: stagedGame.grave.me.filter((card) => card?.instance_id !== sourceInstanceId)
+      },
+      busy: true
+    });
+  }
 
   if (
     previousGame.hand.me.some((card) => card?.instance_id === sourceInstanceId)
@@ -837,7 +1534,10 @@ export function stageSpellTrapActivation(previousGame, match, action) {
       };
       field.me.st[activationZoneIndex] = {
         ...sourceCard,
-        faceDown: false
+        faceDown: false,
+        ...(!sourceCard._motion || !sourceCard._motion.endsWith('-summon')
+          ? { _motion: `${sourceCard.instance_id}-summon` }
+          : {})
       };
       return finishActivationStage({
         ...stagedGame,
@@ -871,10 +1571,12 @@ export function stageSpellTrapActivation(previousGame, match, action) {
   const transfers = getTemporaryControlTransfers(previousGame, stagedGame);
   const field = {
     me: {
+      ...stagedGame.field.me,
       mon: stagedGame.field.me.mon.slice(),
       st: stagedGame.field.me.st.slice()
     },
     opp: {
+      ...stagedGame.field.opp,
       mon: stagedGame.field.opp.mon.slice(),
       st: stagedGame.field.opp.st.slice()
     }
@@ -889,7 +1591,10 @@ export function stageSpellTrapActivation(previousGame, match, action) {
 
   field.me.st[activationZoneIndex] = {
     ...sourceCard,
-    faceDown: false
+    faceDown: false,
+    ...(!sourceCard._motion || !sourceCard._motion.endsWith('-summon')
+      ? { _motion: `${sourceCard.instance_id}-summon` }
+      : {})
   };
   return finishActivationStage({
     ...stagedGame,
@@ -925,6 +1630,64 @@ function getControlOwnerSide(control) {
 
 function getTemporaryControl(card) {
   return card?.temporary_control || card?.temporaryControl || null;
+}
+
+export function getFieldToHandReturns(previousGame, updatedGame) {
+  if (!previousGame?.field || !updatedGame?.field) return [];
+
+  const collectIds = (cards = []) => new Set(
+    (cards || []).map((card) => card?.instance_id).filter(Boolean)
+  );
+  const nextGraveBanished = new Set([
+    ...collectIds(updatedGame.grave?.me),
+    ...collectIds(updatedGame.grave?.opp),
+    ...collectIds(updatedGame.banished?.me),
+    ...collectIds(updatedGame.banished?.opp)
+  ]);
+  const nextFieldIds = new Set();
+  ['me', 'opp'].forEach((side) => {
+    ['mon', 'st'].forEach((kind) => {
+      (updatedGame.field?.[side]?.[kind] || []).forEach((card) => {
+        if (card?.instance_id) nextFieldIds.add(card.instance_id);
+      });
+    });
+    if (updatedGame.field?.[side]?.fieldZone?.instance_id) {
+      nextFieldIds.add(updatedGame.field[side].fieldZone.instance_id);
+    }
+  });
+
+  const meHandIds = collectIds(updatedGame.hand?.me);
+  const meHandGrew = (updatedGame.hand?.me?.length || 0) > (previousGame.hand?.me?.length || 0);
+  const oppHandGrew = (updatedGame.hand?.opp?.length || 0) > (previousGame.hand?.opp?.length || 0);
+  const returns = [];
+
+  ['me', 'opp'].forEach((side) => {
+    ['mon', 'st'].forEach((kind) => {
+      (previousGame.field?.[side]?.[kind] || []).forEach((card, index) => {
+        if (!card?.instance_id || isTokenCard(card)) return;
+        if (nextFieldIds.has(card.instance_id) || nextGraveBanished.has(card.instance_id)) return;
+        let toSide = null;
+        if (meHandIds.has(card.instance_id) && meHandGrew) {
+          toSide = 'me';
+        } else if (oppHandGrew && !meHandIds.has(card.instance_id)) {
+          toSide = 'opp';
+        } else if (meHandGrew) {
+          toSide = 'me';
+        }
+        if (!toSide) return;
+        returns.push({
+          instanceId: card.instance_id,
+          card,
+          fromSide: side,
+          zoneKind: kind,
+          fromIndex: index,
+          toSide
+        });
+      });
+    });
+  });
+
+  return returns;
 }
 
 export function getTemporaryControlTransfers(previousGame, updatedGame) {
@@ -1007,39 +1770,45 @@ export function stageTemporaryControlTransfers(previousGame, updatedGame) {
     },
     busy: true
   };
-  const resolvedControlSpell = [
-    ...previousGame.hand.me,
-    ...previousGame.field.me.st
-  ].find((card) =>
-    TEMPORARY_CONTROL_SPELL_IDS.has(card?.id)
-    && updatedGame.grave.me.some(
-      (graveCard) => graveCard?.instance_id === card.instance_id
-    )
-  );
-  if (resolvedControlSpell) {
-    const existingZoneIndex = previousGame.field.me.st.findIndex(
+  for (const controlSide of ['me', 'opp']) {
+    const resolvedControlSpell = [
+      ...(previousGame.hand?.[controlSide] || []),
+      ...(previousGame.field?.[controlSide]?.st || [])
+    ].find((card) =>
+      TEMPORARY_CONTROL_SPELL_IDS.has(card?.id)
+      && (updatedGame.grave?.[controlSide] || []).some(
+        (graveCard) => graveCard?.instance_id === card.instance_id
+      )
+    );
+    if (!resolvedControlSpell) continue;
+    const existingZoneIndex = (previousGame.field?.[controlSide]?.st || []).findIndex(
       (card) => card?.instance_id === resolvedControlSpell.instance_id
     );
     const zoneIndex = existingZoneIndex >= 0
       ? existingZoneIndex
-      : previousGame.field.me.st.findIndex((card) => !card);
+      : (previousGame.field?.[controlSide]?.st || []).findIndex((card) => !card);
     if (
       zoneIndex >= 0
       && (
-        !stageGame.field.me.st[zoneIndex]
-        || stageGame.field.me.st[zoneIndex].instance_id === resolvedControlSpell.instance_id
+        !stageGame.field[controlSide].st[zoneIndex]
+        || stageGame.field[controlSide].st[zoneIndex].instance_id === resolvedControlSpell.instance_id
       )
     ) {
-      stageGame.field.me.st[zoneIndex] = {
+      stageGame.field[controlSide] = {
+        ...stageGame.field[controlSide],
+        st: stageGame.field[controlSide].st.slice()
+      };
+      stageGame.field[controlSide].st[zoneIndex] = {
         ...resolvedControlSpell,
         faceDown: false
       };
-      stageGame.grave.me = stageGame.grave.me.filter(
+      stageGame.grave[controlSide] = (stageGame.grave?.[controlSide] || []).filter(
         (card) => card?.instance_id !== resolvedControlSpell.instance_id
       );
-      stageGame.hand.me = stageGame.hand.me.filter(
+      stageGame.hand[controlSide] = (stageGame.hand?.[controlSide] || []).filter(
         (card) => card?.instance_id !== resolvedControlSpell.instance_id
       );
+      break;
     }
   }
 
@@ -1079,6 +1848,8 @@ export function getLightningStormDestroyedZones(previousGame, updatedGame, actio
 
 export function didResolveCardDestruction(previousGame, match, action) {
   if (match.chain?.status !== 'closed') return false;
+  const mySeat = match?.viewer_side === 'ai' ? 'ai' : 'player';
+  const oppSeat = mySeat === 'player' ? 'ai' : 'player';
 
   const directSource = action.type === 'activate_effect'
     ? previousGame.hand.me.find(
@@ -1094,7 +1865,7 @@ export function didResolveCardDestruction(previousGame, match, action) {
     || chainLink?.source_instance_id;
   if (!sourceInstanceId) return false;
 
-  const playerGraveyard = match.players.player.graveyard;
+  const playerGraveyard = match.players[mySeat].graveyard;
   const playerGraveIds = new Set(
     playerGraveyard.map((card) => card.instance_id)
   );
@@ -1110,7 +1881,7 @@ export function didResolveCardDestruction(previousGame, match, action) {
   const priorAiGraveIds = new Set(
     previousGame.grave.opp.map((card) => card.instance_id)
   );
-  const newlyDiscardedAiCards = match.players.ai.graveyard.filter(
+  const newlyDiscardedAiCards = match.players[oppSeat].graveyard.filter(
     (card) => !priorAiGraveIds.has(card.instance_id)
   );
   return newlyDiscardedAiCards.length >= previousGame.hand.opp.length;
@@ -1121,22 +1892,26 @@ export function stagePotOfGreedResolution(previousGame, updatedGame) {
     const graveyard = updatedGame.grave[side];
     const candidates = previousGame.field[side].st
       .map((card, zoneIndex) => ({ card, zoneIndex }))
-      .filter(({ card }) => card?.id === POT_OF_GREED_ID
+      .filter(({ card }) => DRAW_SPELL_IDS.has(card?.id)
         && graveyard.some((graveCard) =>
           graveCard?.instance_id === card.instance_id
         ));
-    const previousIds = new Set(
-      previousGame.hand[side].map((card) => card.instance_id || card.id)
-    );
-    const drawnCards = updatedGame.hand[side].filter(
-      (card) => !previousIds.has(card.instance_id || card.id)
-    );
-    if (candidates.length !== 1 || drawnCards.length !== 2) continue;
+    if (candidates.length !== 1) continue;
 
     const { card, zoneIndex } = candidates[0];
     if (updatedGame.field[side].st[zoneIndex]) continue;
+    const previousIds = new Set(
+      previousGame.hand[side].map((handCard) => handCard.instance_id || handCard.id)
+    );
+    const drawnCount = side === 'me'
+      ? updatedGame.hand.me.filter(
+        (handCard) => !previousIds.has(handCard.instance_id || handCard.id)
+      ).length
+      : Math.max(0, updatedGame.hand.opp.length - previousGame.hand.opp.length);
+    if (card.id === POT_OF_GREED_ID && drawnCount !== 2) continue;
+
     const spellTrapZone = updatedGame.field[side].st.slice();
-    spellTrapZone[zoneIndex] = card;
+    spellTrapZone[zoneIndex] = { ...card, faceDown: false };
     return {
       ...updatedGame,
       busy: true,
@@ -1168,10 +1943,15 @@ export function stageFieldDestructionResolution(previousGame, resolvedGame) {
     me: resolvedGame.banished.me.slice(),
     opp: resolvedGame.banished.opp.slice()
   };
+  const hand = {
+    me: (resolvedGame.hand?.me || []).slice(),
+    opp: (resolvedGame.hand?.opp || []).slice()
+  };
   let stagedAny = false;
 
   for (const side of ['me', 'opp']) {
-    for (const kind of ['mon', 'st']) {
+    for (const kind of ['mon', 'st', 'fieldZone']) {
+      if (!Array.isArray(resolvedGame.field?.[side]?.[kind])) continue;
       const zone = resolvedGame.field[side][kind].slice();
       for (const [index, card] of (previousGame.field[side][kind] || []).entries()) {
         if (!card?.instance_id) continue;
@@ -1192,7 +1972,49 @@ export function stageFieldDestructionResolution(previousGame, resolvedGame) {
             )
           )
           : null;
-        if (!graveOwnerSide && !banishedOwnerSide) continue;
+        if (!graveOwnerSide && !banishedOwnerSide) {
+          if (kind === 'mon' && isTokenCard(card)) {
+            zone[index] = { ...card };
+            stagedAny = true;
+            continue;
+          }
+          const isElmaReturningAfterEquippedDestruction = Boolean(
+            kind === 'st'
+            && card.id === 's-butterfly-dagger-elma'
+            && card.target_instance_id
+            && ['me', 'opp'].some((monSide) =>
+              (previousGame.field[monSide]?.mon || []).some(
+                (mon) => mon?.instance_id === card.target_instance_id
+              )
+            )
+            && ['me', 'opp'].some((destSide) =>
+              (resolvedGame.grave?.[destSide] || []).some(
+                (entry) => entry?.instance_id === card.target_instance_id
+              )
+              || (resolvedGame.banished?.[destSide] || []).some(
+                (entry) => entry?.instance_id === card.target_instance_id
+              )
+            )
+          );
+          if (!isElmaReturningAfterEquippedDestruction) continue;
+          const returnedToHandSide = hand.me.some(
+            (handCard) => handCard?.instance_id === card.instance_id
+          )
+            ? 'me'
+            : (
+              side === 'opp'
+              && hand.opp.length > (previousGame.hand?.opp?.length || 0)
+            )
+              ? 'opp'
+              : null;
+          if (!returnedToHandSide) continue;
+          zone[index] = { ...card, _transientPreview: true };
+          hand[returnedToHandSide] = returnedToHandSide === 'me'
+            ? hand.me.filter((handCard) => handCard?.instance_id !== card.instance_id)
+            : hand.opp.slice(0, -1);
+          stagedAny = true;
+          continue;
+        }
 
         const graveCard = graveOwnerSide
           ? grave[graveOwnerSide].find((graveEntry) => graveEntry?.instance_id === card.instance_id)
@@ -1207,9 +2029,12 @@ export function stageFieldDestructionResolution(previousGame, resolvedGame) {
           && previousGame.pendingBattle?.defenderInstanceId === card.instance_id
           && previousGame.pendingBattle?.revealedFaceDown
         );
-        zone[index] = wasBattleRevealedFaceUp
+        const restoredCard = wasBattleRevealedFaceUp
           ? { ...(graveCard || banishedCard || card), faceDown: false }
           : card;
+        zone[index] = kind === 'st'
+          ? { ...restoredCard, _transientPreview: true }
+          : restoredCard;
         if (graveOwnerSide) {
           grave[graveOwnerSide] = grave[graveOwnerSide].filter(
             (graveCard) => graveCard?.instance_id !== card.instance_id
@@ -1227,7 +2052,7 @@ export function stageFieldDestructionResolution(previousGame, resolvedGame) {
   }
 
   return stagedAny
-    ? { ...resolvedGame, busy: true, field, grave, banished }
+    ? { ...resolvedGame, busy: true, field, grave, banished, hand }
     : null;
 }
 
@@ -1293,8 +2118,12 @@ export function stageDiceStatModification(previousGame, resolvedGame, diceRoll) 
   };
 }
 
-export function stageMonsterSummonResolution(previousGame, resolvedGame) {
-  if (!hasNewlySummonedMonster(previousGame, resolvedGame)) return null;
+export function stageMonsterSummonResolution(
+  previousGame,
+  resolvedGame,
+  { includeFaceDown = false } = {}
+) {
+  if (!hasNewlySummonedMonster(previousGame, resolvedGame, { includeFaceDown })) return null;
 
   const field = {
     me: { ...resolvedGame.field.me, mon: resolvedGame.field.me.mon.slice() },
@@ -1311,7 +2140,11 @@ export function stageMonsterSummonResolution(previousGame, resolvedGame) {
 
   for (const side of ['me', 'opp']) {
     field[side].mon = field[side].mon.map((card) => {
-      if (!card?.instance_id || card.faceDown || previousIds.has(card.instance_id)) {
+      if (
+        !card?.instance_id
+        || (!includeFaceDown && card.faceDown)
+        || previousIds.has(card.instance_id)
+      ) {
         return card;
       }
       stagedAny = true;
@@ -1324,7 +2157,11 @@ export function stageMonsterSummonResolution(previousGame, resolvedGame) {
     : null;
 }
 
-export function hasNewlySummonedMonster(previousGame, resolvedGame) {
+export function hasNewlySummonedMonster(
+  previousGame,
+  resolvedGame,
+  { includeFaceDown = false } = {}
+) {
   if (!previousGame?.field || !resolvedGame?.field) return false;
   const previousIds = new Set(
     ['me', 'opp'].flatMap((side) =>
@@ -1335,9 +2172,60 @@ export function hasNewlySummonedMonster(previousGame, resolvedGame) {
   );
   return ['me', 'opp'].some((side) =>
     resolvedGame.field[side].mon.some((card) =>
-      card?.instance_id && !card.faceDown && !previousIds.has(card.instance_id)
+      card?.instance_id
+      && (includeFaceDown || !card.faceDown)
+      && !previousIds.has(card.instance_id)
     )
   );
+}
+
+export function stagePlayerSummonBeforeTrapHole(previousGame, match) {
+  const oppSeat = match?.viewer_side === 'ai' ? 'player' : 'ai';
+  if (
+    !previousGame?.field
+    || match?.chain?.status !== 'open'
+    || !(match.chain.links || []).some(
+      (link) => ['t-trap-hole', 't-cloning'].includes(link?.card_id) && link?.player === oppSeat
+    )
+  ) {
+    return null;
+  }
+
+  const mappedMatch = mapDuelMatch(match, previousGame);
+  const prevMeIds = new Set(
+    (previousGame.field.me.mon || [])
+      .map((card) => card?.instance_id)
+      .filter(Boolean)
+  );
+  const hasNewOrFlippedMeMonster = (mappedMatch.field.me.mon || []).some((card, index) => {
+    if (!card?.instance_id) return false;
+    if (!prevMeIds.has(card.instance_id)) return true;
+    const prevCard = previousGame.field.me.mon[index];
+    return Boolean(prevCard?.instance_id === card.instance_id && prevCard.faceDown && !card.faceDown);
+  });
+  if (!hasNewOrFlippedMeMonster) return null;
+
+  return {
+    ...mappedMatch,
+    busy: true,
+    chain: {
+      status: 'closed',
+      links: [],
+      priority_player: null,
+      consecutive_passes: 0
+    },
+    field: {
+      ...mappedMatch.field,
+      me: {
+        ...mappedMatch.field.me,
+        st: previousGame.field.me.st.slice()
+      },
+      opp: {
+        ...mappedMatch.field.opp,
+        st: previousGame.field.opp.st.slice()
+      }
+    }
+  };
 }
 
 export function stageReloadActivation(previousGame, activationGame, sourceInstanceId) {
@@ -1419,19 +2307,18 @@ export function stageReloadResolution(
 export function stageAiReloadResolution(
   previousGame,
   updatedGame,
-  sourceHandIndex
+  sourceHandIndex = null
 ) {
+  if (!previousGame || !updatedGame) return null;
+  const fromHand = Number.isInteger(sourceHandIndex);
   if (
-    !previousGame
-    || !updatedGame
-    || !Number.isInteger(sourceHandIndex)
-    || sourceHandIndex < 0
-    || sourceHandIndex >= previousGame.hand.opp.length
+    fromHand
+    && (sourceHandIndex < 0 || sourceHandIndex >= previousGame.hand.opp.length)
   ) return null;
 
-  const returnedCards = previousGame.hand.opp.filter(
-    (_, index) => index !== sourceHandIndex
-  );
+  const returnedCards = fromHand
+    ? previousGame.hand.opp.filter((_, index) => index !== sourceHandIndex)
+    : previousGame.hand.opp.slice();
   if (!returnedCards.length) return null;
   const drawnCount = updatedGame.hand.opp.length;
   if (drawnCount > returnedCards.length) return null;
@@ -1523,9 +2410,16 @@ export function getMagicCylinderRedirect(previousGame, updatedGame, action) {
   const chainSourceId = previousGame.chain?.links?.find(
     (link) => link.card_id === 't-magic-cylinder'
   )?.source_instance_id;
-  const sourceInstanceId = action.type === 'activate_effect'
-    ? action.source_instance_id
-    : chainSourceId;
+  const actionSourceIsMagicCylinder = action.type === 'activate_effect'
+    && typeof action.source_instance_id === 'string'
+    && ['me', 'opp'].some((side) =>
+      previousGame.field[side].st.some(
+        (card) => card?.instance_id === action.source_instance_id
+          && (!card.id || card.id === 't-magic-cylinder')
+      )
+    );
+  const sourceInstanceId = chainSourceId
+    || (actionSourceIsMagicCylinder ? action.source_instance_id : null);
   const resolvedTrap = ['me', 'opp'].flatMap((side) =>
     previousGame.field[side].st
       .filter((card) =>
@@ -1548,7 +2442,9 @@ export function getMagicCylinderRedirect(previousGame, updatedGame, action) {
   );
   const damage = Math.max(0, Number(attacker?.atk) || 0);
   const lifePointLoss = previousGame.lp[attackerSide] - updatedGame.lp[attackerSide];
-  if (lifePointLoss < damage) return null;
+  const remainingLp = updatedGame.lp[attackerSide];
+  if (damage > 0 && lifePointLoss <= 0) return null;
+  if (lifePointLoss < damage && remainingLp > 0) return null;
 
   return { attackerSide, attackerInstanceId };
 }
@@ -1585,6 +2481,70 @@ export function getLacoodaBattleNegation(previousGame, updatedGame, attackerSide
   };
 }
 
+const COUNTER_NEGATE_TRAP_IDS = new Set([
+  't-dark-bribe',
+  't-seven-tools-of-the-bandit',
+  't-trap-jammer',
+  't-solemn-judgment'
+]);
+
+export function shouldPlayTransientNegateAttackChain(
+  previousGame,
+  nextGame,
+  attackerSide,
+  attackerInstanceId
+) {
+  if (!previousGame?.field || !nextGame?.grave || !attackerInstanceId) return null;
+  // DUEL_PHASES index 3 is 'battle' (0: draw, 1: standby, 2: main1, 3: battle).
+  if (previousGame.phaseIndex !== 3) return null;
+  if (!['me', 'opp'].includes(attackerSide)) return null;
+
+  const prevChainIds = new Set(
+    (previousGame.chain?.links || [])
+      .map((link) => link?.source_instance_id || link?.sourceInstanceId)
+      .filter(Boolean)
+  );
+  const wasActiveOrFaceDown = (trapCard) => Boolean(
+    trapCard?.instance_id
+    && (trapCard.faceDown || prevChainIds.has(trapCard.instance_id))
+  );
+
+  const counterTrapNegated = (previousGame.field[attackerSide]?.st || []).some(
+    (previousTrap) =>
+      wasActiveOrFaceDown(previousTrap)
+      && (nextGame.grave[attackerSide] || []).some(
+        (graveCard) =>
+          graveCard?.instance_id === previousTrap.instance_id
+          && COUNTER_NEGATE_TRAP_IDS.has(graveCard.id)
+      )
+  );
+  if (counterTrapNegated) return null;
+
+  const defenderSide = attackerSide === 'me' ? 'opp' : 'me';
+  const negateAttackActivated = (previousGame.field[defenderSide]?.st || []).some(
+    (previousTrap) =>
+      wasActiveOrFaceDown(previousTrap)
+      && (nextGame.grave[defenderSide] || []).some(
+        (graveCard) =>
+          graveCard?.instance_id === previousTrap.instance_id
+          && graveCard.id === 't-negate-attack'
+      )
+  );
+  if (!negateAttackActivated) return null;
+
+  const attackerIndex = (previousGame.field[attackerSide]?.mon || []).findIndex(
+    (card) => card?.instance_id === attackerInstanceId
+  );
+  if (attackerIndex < 0) return null;
+
+  const attackerCard = previousGame.field[attackerSide].mon[attackerIndex];
+  return {
+    instanceId: String(attackerInstanceId),
+    zoneKey: `${attackerSide}-mon-${attackerIndex}`,
+    position: attackerCard?.position === 'defense' ? 'defense' : 'attack'
+  };
+}
+
 export function stageSliferPreTriggerResolution(previousGame, resolvedGame, handledSliferSeq = 0) {
   const triggers = (resolvedGame?.lastSliferTriggers || []).filter(
     (entry) => entry?.seq > handledSliferSeq && entry.monster && entry.targetInstanceId
@@ -1613,6 +2573,14 @@ export function stageSliferPreTriggerResolution(previousGame, resolvedGame, hand
   let stagedAny = false;
 
   triggers.forEach((trigger) => {
+    const srcSide = trigger.side;
+    if (trigger.sourceInstanceId && Array.isArray(field[srcSide]?.mon)) {
+      field[srcSide].mon = field[srcSide].mon.map((card) =>
+        card?.instance_id === trigger.sourceInstanceId
+          ? { ...card, cannot_attack_turn: undefined }
+          : card
+      );
+    }
     const side = trigger.targetSide;
     const zoneIndex = field[side].mon.findIndex(
       (card) => card?.instance_id === trigger.targetInstanceId
@@ -1662,6 +2630,327 @@ export function stageSliferPreTriggerResolution(previousGame, resolvedGame, hand
     : null;
 }
 
+export function stageMobiusPreTriggerResolution(previousGame, resolvedGame, handledMobiusSeq = 0) {
+  const triggers = (resolvedGame?.lastMobiusTriggers || []).filter(
+    (entry) => entry?.seq > handledMobiusSeq
+      && Array.isArray(entry.targets)
+      && entry.targets.some((target) => target?.destroyed && target.targetInstanceId)
+  );
+  if (!triggers.length || !resolvedGame?.field) return null;
+
+  const field = {
+    me: {
+      ...resolvedGame.field.me,
+      st: (resolvedGame.field.me?.st || []).slice(),
+      fieldZone: (resolvedGame.field.me?.fieldZone || [null]).slice()
+    },
+    opp: {
+      ...resolvedGame.field.opp,
+      st: (resolvedGame.field.opp?.st || []).slice(),
+      fieldZone: (resolvedGame.field.opp?.fieldZone || [null]).slice()
+    }
+  };
+  const grave = {
+    me: (resolvedGame.grave?.me || []).slice(),
+    opp: (resolvedGame.grave?.opp || []).slice()
+  };
+  const banished = {
+    me: (resolvedGame.banished?.me || []).slice(),
+    opp: (resolvedGame.banished?.opp || []).slice()
+  };
+  let stagedAny = false;
+
+  triggers.forEach((trigger) => {
+    trigger.targets.forEach((target) => {
+      if (!target?.destroyed || !target.targetInstanceId) return;
+      const side = target.targetSide;
+      const zoneKind = target.targetZone === 'fieldZone' ? 'fieldZone' : 'st';
+      const zoneList = field[side]?.[zoneKind];
+      if (!Array.isArray(zoneList)) return;
+      const idx = target.targetZoneIndex;
+      if (idx < 0 || idx >= zoneList.length) return;
+      if (zoneList[idx]?.instance_id === target.targetInstanceId) return;
+      if (zoneList[idx]) return;
+
+      const prevCard = (previousGame?.field?.[side]?.[zoneKind] || []).find(
+        (card) => card?.instance_id === target.targetInstanceId
+      );
+      const removedCard = ['me', 'opp'].flatMap((checkSide) => [
+        ...(grave[checkSide] || []),
+        ...(banished[checkSide] || [])
+      ]).find((card) => card?.instance_id === target.targetInstanceId);
+      const restoredCard = prevCard || removedCard;
+      if (!restoredCard) return;
+
+      zoneList[idx] = { ...restoredCard, _motion: undefined };
+      ['me', 'opp'].forEach((checkSide) => {
+        grave[checkSide] = grave[checkSide].filter(
+          (card) => card?.instance_id !== target.targetInstanceId
+        );
+        banished[checkSide] = banished[checkSide].filter(
+          (card) => card?.instance_id !== target.targetInstanceId
+        );
+      });
+      stagedAny = true;
+    });
+  });
+
+  return stagedAny
+    ? { ...resolvedGame, busy: true, field, grave, banished }
+    : null;
+}
+
+export function stageBlackLusterPreTriggerResolution(
+  previousGame,
+  resolvedGame,
+  handledSeq = 0
+) {
+  const triggers = (resolvedGame?.lastBlackLusterTriggers || []).filter(
+    (entry) => entry?.seq > handledSeq && entry.banished && entry.targetInstanceId
+  );
+  if (!triggers.length || !resolvedGame?.field) return null;
+
+  const field = {
+    me: {
+      ...resolvedGame.field.me,
+      mon: (resolvedGame.field.me?.mon || []).slice(),
+      st: (resolvedGame.field.me?.st || []).slice()
+    },
+    opp: {
+      ...resolvedGame.field.opp,
+      mon: (resolvedGame.field.opp?.mon || []).slice(),
+      st: (resolvedGame.field.opp?.st || []).slice()
+    }
+  };
+  const grave = {
+    me: (resolvedGame.grave?.me || []).slice(),
+    opp: (resolvedGame.grave?.opp || []).slice()
+  };
+  const banished = {
+    me: (resolvedGame.banished?.me || []).slice(),
+    opp: (resolvedGame.banished?.opp || []).slice()
+  };
+  let stagedAny = false;
+
+  triggers.forEach((trigger) => {
+    const srcSide = trigger.side;
+    if (trigger.sourceInstanceId && Array.isArray(field[srcSide]?.mon)) {
+      field[srcSide].mon = field[srcSide].mon.map((card) =>
+        card?.instance_id === trigger.sourceInstanceId
+          ? { ...card, cannot_attack_turn: undefined }
+          : card
+      );
+    }
+    const side = trigger.targetSide;
+    const zoneList = field[side]?.mon;
+    if (!Array.isArray(zoneList)) return;
+    const idx = trigger.targetZoneIndex;
+    if (idx < 0 || idx >= zoneList.length) return;
+    if (zoneList[idx]?.instance_id === trigger.targetInstanceId || zoneList[idx]) return;
+
+    const prevCard = (previousGame?.field?.[side]?.mon || []).find(
+      (card) => card?.instance_id === trigger.targetInstanceId
+    );
+    const removedCard = ['me', 'opp']
+      .flatMap((checkSide) => banished[checkSide] || [])
+      .find((card) => card?.instance_id === trigger.targetInstanceId);
+    const restoredCard = prevCard || removedCard;
+    if (!restoredCard) return;
+
+    zoneList[idx] = { ...restoredCard, _motion: undefined };
+    ['me', 'opp'].forEach((checkSide) => {
+      banished[checkSide] = banished[checkSide].filter(
+        (card) => card?.instance_id !== trigger.targetInstanceId
+      );
+    });
+    ['me', 'opp'].forEach((stSide) => {
+      const prevSt = previousGame?.field?.[stSide]?.st || [];
+      const nextSt = field[stSide]?.st;
+      if (!Array.isArray(nextSt)) return;
+      prevSt.forEach((stCard, stIndex) => {
+        if (!stCard?.instance_id || nextSt[stIndex]) return;
+        const attachedTargetId = stCard.target_instance_id || stCard.equipped_to;
+        if (attachedTargetId !== trigger.targetInstanceId) return;
+        const stillOnField = nextSt.some((c) => c?.instance_id === stCard.instance_id);
+        if (stillOnField) return;
+        nextSt[stIndex] = { ...stCard, _motion: undefined };
+        ['me', 'opp'].forEach((checkSide) => {
+          grave[checkSide] = grave[checkSide].filter(
+            (card) => card?.instance_id !== stCard.instance_id
+          );
+          banished[checkSide] = banished[checkSide].filter(
+            (card) => card?.instance_id !== stCard.instance_id
+          );
+        });
+      });
+    });
+    stagedAny = true;
+  });
+
+  return stagedAny
+    ? { ...resolvedGame, busy: true, field, grave, banished }
+    : null;
+}
+
+export function stageChaosEmperorPreTriggerResolution(
+  previousGame,
+  resolvedGame,
+  handledSeq = 0
+) {
+  const triggers = (resolvedGame?.lastChaosEmperorTriggers || []).filter(
+    (entry) => entry?.seq > handledSeq
+      && Array.isArray(entry.targets)
+      && entry.targets.some((target) => target?.sent && target.targetInstanceId)
+  );
+  if (!triggers.length || !resolvedGame?.field) return null;
+
+  const field = {
+    me: {
+      ...resolvedGame.field.me,
+      mon: (resolvedGame.field.me?.mon || []).slice(),
+      st: (resolvedGame.field.me?.st || []).slice(),
+      fieldZone: (resolvedGame.field.me?.fieldZone || [null]).slice()
+    },
+    opp: {
+      ...resolvedGame.field.opp,
+      mon: (resolvedGame.field.opp?.mon || []).slice(),
+      st: (resolvedGame.field.opp?.st || []).slice(),
+      fieldZone: (resolvedGame.field.opp?.fieldZone || [null]).slice()
+    }
+  };
+  const hand = {
+    me: (resolvedGame.hand?.me || []).slice(),
+    opp: (resolvedGame.hand?.opp || []).slice()
+  };
+  const grave = {
+    me: (resolvedGame.grave?.me || []).slice(),
+    opp: (resolvedGame.grave?.opp || []).slice()
+  };
+  let stagedAny = false;
+
+  triggers.forEach((trigger) => {
+    trigger.targets.forEach((target) => {
+      if (!target?.sent || !target.targetInstanceId) return;
+      const side = target.targetSide;
+      const prevPool = target.targetZone === 'hand'
+        ? (previousGame?.hand?.[side] || [])
+        : (previousGame?.field?.[side]?.[target.targetZone] || []);
+      const prevCard = prevPool.find(
+        (card) => card?.instance_id === target.targetInstanceId
+      );
+      const removedCard = ['me', 'opp']
+        .flatMap((checkSide) => grave[checkSide] || [])
+        .find((card) => card?.instance_id === target.targetInstanceId);
+      const restoredCard = prevCard || removedCard;
+      if (!restoredCard) return;
+
+      if (target.targetZone === 'hand') {
+        if (hand[side].some((card) => card?.instance_id === target.targetInstanceId)) return;
+        hand[side].push({
+          ...restoredCard,
+          ...(side === 'opp' ? { faceDown: true } : {}),
+          _motion: undefined
+        });
+      } else {
+        const zoneList = field[side]?.[target.targetZone];
+        const idx = target.targetZoneIndex;
+        if (!Array.isArray(zoneList) || idx < 0 || idx >= zoneList.length) return;
+        if (zoneList[idx]?.instance_id === target.targetInstanceId || zoneList[idx]) return;
+        zoneList[idx] = { ...restoredCard, _motion: undefined };
+      }
+
+      ['me', 'opp'].forEach((checkSide) => {
+        grave[checkSide] = grave[checkSide].filter(
+          (card) => card?.instance_id !== target.targetInstanceId
+        );
+      });
+      stagedAny = true;
+    });
+  });
+
+  if (!stagedAny) return null;
+  const activatorSide = triggers[0]?.side === 'opp' ? 'opp' : 'me';
+  const opponentSide = activatorSide === 'me' ? 'opp' : 'me';
+  const heldLp = previousGame?.lp && resolvedGame?.lp
+    ? {
+        ...previousGame.lp,
+        [activatorSide]: resolvedGame.lp[activatorSide],
+        [opponentSide]: previousGame.lp[opponentSide]
+      }
+    : resolvedGame.lp;
+
+  return {
+    ...resolvedGame,
+    busy: true,
+    lp: heldLp,
+    field,
+    hand,
+    grave
+  };
+}
+
+export function stageRingOfDefensePreTriggerResolution(
+  previousGame,
+  resolvedGame,
+  handledSeq = 0
+) {
+  const events = (resolvedGame?.lastRingOfDefenseEvents || []).filter(
+    (entry) => entry?.seq > handledSeq
+      && entry.sourceInstanceId
+      && entry.zoneIndex >= 0
+  );
+  if (!events.length || !resolvedGame?.field) return null;
+
+  const field = {
+    me: {
+      ...resolvedGame.field.me,
+      st: (resolvedGame.field.me?.st || []).slice()
+    },
+    opp: {
+      ...resolvedGame.field.opp,
+      st: (resolvedGame.field.opp?.st || []).slice()
+    }
+  };
+  const grave = {
+    me: (resolvedGame.grave?.me || []).slice(),
+    opp: (resolvedGame.grave?.opp || []).slice()
+  };
+  let stagedAny = false;
+
+  events.forEach((ev) => {
+    const side = ev.side === 'opp' ? 'opp' : 'me';
+    const stList = field[side]?.st;
+    const idx = ev.zoneIndex;
+    if (!Array.isArray(stList) || idx < 0 || idx >= stList.length) return;
+    if (stList[idx]?.instance_id === ev.sourceInstanceId || stList[idx]) return;
+
+    const prevCard = (previousGame?.field?.[side]?.st || []).find(
+      (card) => card?.instance_id === ev.sourceInstanceId
+    );
+    const removedCard = ['me', 'opp']
+      .flatMap((checkSide) => grave[checkSide] || [])
+      .find((card) => card?.instance_id === ev.sourceInstanceId);
+    const restoredCard = prevCard || removedCard || ev.card;
+    if (!restoredCard) return;
+
+    stList[idx] = {
+      ...restoredCard,
+      faceDown: true,
+      _motion: undefined
+    };
+    ['me', 'opp'].forEach((checkSide) => {
+      grave[checkSide] = grave[checkSide].filter(
+        (card) => card?.instance_id !== ev.sourceInstanceId
+      );
+    });
+    stagedAny = true;
+  });
+
+  return stagedAny
+    ? { ...resolvedGame, busy: true, field, grave }
+    : null;
+}
+
 export function applySliferTriggerStatReduction(baseGame, trigger) {
   if (!baseGame?.field || !trigger?.targetInstanceId) return null;
   const side = trigger.targetSide;
@@ -1695,6 +2984,171 @@ export function applySliferTriggerStatReduction(baseGame, trigger) {
   };
 }
 
+export function buildCyberJarPresentationStages(
+  previousGame,
+  resolvedGame,
+  lastHandledSeq = 0
+) {
+  const events = (resolvedGame?.lastCyberJarEvents || [])
+    .filter((entry) => entry?.seq > lastHandledSeq)
+    .sort((a, b) => a.seq - b.seq);
+  if (!events.length || !previousGame?.field || !resolvedGame?.field) return null;
+
+  const summons = events.flatMap((entry) =>
+    (entry.summons || []).filter((summon) => summon?.instanceId && summon?.card)
+  );
+  const summonedIds = new Set(summons.map((summon) => summon.instanceId));
+  const drawnMe = events.reduce((sum, entry) => sum + Number(entry.drawnCounts?.me || 0), 0);
+  const drawnOpp = events.reduce((sum, entry) => sum + Number(entry.drawnCounts?.opp || 0), 0);
+  const maxDrawnCount = Math.max(
+    0,
+    ...events.map((entry) => Math.max(
+      Number(entry.drawnCounts?.me || 0),
+      Number(entry.drawnCounts?.opp || 0)
+    ))
+  );
+
+  const preDrawField = {
+    me: {
+      ...resolvedGame.field.me,
+      mon: resolvedGame.field.me.mon.map((card) =>
+        card?.instance_id && summonedIds.has(card.instance_id) ? null : card
+      )
+    },
+    opp: {
+      ...resolvedGame.field.opp,
+      mon: resolvedGame.field.opp.mon.map((card) =>
+        card?.instance_id && summonedIds.has(card.instance_id) ? null : card
+      )
+    }
+  };
+
+  const preDrawGame = {
+    ...resolvedGame,
+    busy: true,
+    deck: {
+      me: previousGame.deck.me.slice(),
+      opp: previousGame.deck.opp.slice()
+    },
+    hand: {
+      me: previousGame.hand.me.slice(),
+      opp: previousGame.hand.opp.slice()
+    },
+    field: preDrawField
+  };
+
+  const oppSummonCount = summons.filter((summon) => summon.side === 'opp').length;
+  const resolvedHandMeIds = new Set(
+    (resolvedGame.hand.me || []).map((card) => card?.instance_id).filter(Boolean)
+  );
+  const meDrawnMonstersInHand = summons
+    .filter((summon) => summon.side === 'me' && !resolvedHandMeIds.has(summon.instanceId))
+    .map((summon) => summon.card);
+  const rawDrawHandMe = [...resolvedGame.hand.me, ...meDrawnMonstersInHand];
+  const rawDrawHandOpp = [
+    ...resolvedGame.hand.opp,
+    ...hiddenCards(oppSummonCount, `opp-cyber-draw-${events[events.length - 1].seq}`)
+  ];
+
+  const drawStage = {
+    ...preDrawGame,
+    busy: true,
+    deck: {
+      me: previousGame.deck.me.slice(0, Math.max(0, previousGame.deck.me.length - drawnMe)),
+      opp: previousGame.deck.opp.slice(0, Math.max(0, previousGame.deck.opp.length - drawnOpp))
+    },
+    hand: {
+      me: withDrawMotions(rawDrawHandMe, previousGame.hand.me, false, false),
+      opp: withDrawMotions(rawDrawHandOpp, previousGame.hand.opp, false, false)
+    }
+  };
+
+  const stripCardMotion = (card) => {
+    if (!card || (card._motion == null && card._motionDelay == null)) return card;
+    const { _motion, _motionDelay, ...cleanCard } = card;
+    return cleanCard;
+  };
+  const workingField = {
+    me: { ...preDrawField.me, mon: preDrawField.me.mon.slice() },
+    opp: { ...preDrawField.opp, mon: preDrawField.opp.mon.slice() }
+  };
+  const workingHand = {
+    me: drawStage.hand.me.map(stripCardMotion),
+    opp: drawStage.hand.opp.map(stripCardMotion)
+  };
+
+  const summonStages = [];
+  for (const summon of summons) {
+    workingField.me.mon = workingField.me.mon.map(stripCardMotion);
+    workingField.opp.mon = workingField.opp.mon.map(stripCardMotion);
+    if (summon.side === 'me') {
+      workingHand.me = workingHand.me.filter(
+        (card) => card?.instance_id !== summon.instanceId
+      );
+    } else if (workingHand.opp.length) {
+      workingHand.opp = workingHand.opp.slice(0, -1);
+    }
+    const targetMon = workingField[summon.side].mon.slice();
+    targetMon[summon.zoneIndex] = {
+      ...stripCardMotion(summon.card),
+      faceDown: false,
+      position: 'defense',
+      _motion: `${summon.instanceId}-${++drawMotionSequence}-summon`
+    };
+    workingField[summon.side] = {
+      ...workingField[summon.side],
+      mon: targetMon
+    };
+    summonStages.push({
+      ...drawStage,
+      busy: true,
+      hand: {
+        me: workingHand.me.slice(),
+        opp: workingHand.opp.slice()
+      },
+      field: {
+        me: { ...workingField.me, mon: workingField.me.mon.slice() },
+        opp: { ...workingField.opp, mon: workingField.opp.mon.slice() }
+      }
+    });
+  }
+
+  const settledGame = {
+    ...resolvedGame,
+    hand: {
+      me: resolvedGame.hand.me.map(stripCardMotion),
+      opp: resolvedGame.hand.opp.map(stripCardMotion)
+    },
+    field: {
+      me: {
+        ...resolvedGame.field.me,
+        mon: resolvedGame.field.me.mon.map((card) =>
+          card?.instance_id && summonedIds.has(card.instance_id)
+            ? stripCardMotion(card)
+            : card
+        )
+      },
+      opp: {
+        ...resolvedGame.field.opp,
+        mon: resolvedGame.field.opp.mon.map((card) =>
+          card?.instance_id && summonedIds.has(card.instance_id)
+            ? stripCardMotion(card)
+            : card
+        )
+      }
+    }
+  };
+
+  return {
+    lastSeq: events[events.length - 1].seq,
+    preDrawGame,
+    drawStage,
+    maxDrawnCount,
+    summonStages,
+    settledGame
+  };
+}
+
 export async function requestDuelJson(url, options = {}) {
   const response = await fetch(url, {
     credentials: 'same-origin',
@@ -1711,7 +3165,9 @@ export async function requestDuelJson(url, options = {}) {
     throw new Error('Máy chủ không trả về dữ liệu Duel dạng JSON.');
   }
   if (!response.ok) {
-    throw new Error(result.error || 'Yêu cầu Duel không thành công.');
+    const error = new Error(result.error || 'Yêu cầu Duel không thành công.');
+    error.status = response.status;
+    throw error;
   }
   return result;
 }
@@ -1721,4 +3177,193 @@ export async function postDuelAction(matchId, action) {
     method: 'POST',
     body: JSON.stringify({ match_id: matchId, action })
   });
+}
+
+export async function getDuelState(matchId, sinceVersion = null) {
+  const query = new URLSearchParams({ match_id: matchId });
+  if (Number.isInteger(sinceVersion) && sinceVersion > 0) {
+    query.set('since_version', String(sinceVersion));
+  }
+  return requestDuelJson(`/api/duel/state?${query.toString()}`, {
+    method: 'GET'
+  });
+}
+
+export function applyOppHandDrawMotions(
+  targetGame,
+  drawnCount = 0,
+  forceRedraw = false
+) {
+  const handOpp = targetGame?.hand?.opp;
+  if (!Array.isArray(handOpp) || !handOpp.length) return targetGame;
+  const count = forceRedraw
+    ? handOpp.length
+    : Math.min(handOpp.length, Math.max(0, Number(drawnCount) || 0));
+  if (!count) return targetGame;
+  const startIdx = handOpp.length - count;
+  const nextHandOpp = handOpp.map((card, index) => {
+    if (index < startIdx) return card;
+    const motionIndex = index - startIdx;
+    return {
+      ...card,
+      _motion: `${card.instance_id || card.id}-${++drawMotionSequence}-draw`,
+      _motionDelay: motionIndex * DUEL_DRAW_STAGGER_MS
+    };
+  });
+  return {
+    ...targetGame,
+    hand: {
+      ...targetGame.hand,
+      opp: nextHandOpp
+    }
+  };
+}
+
+export function createPvpPollStages(
+  previousGame,
+  pvpEvents,
+  finalMatch,
+  lastSyncedVersion = 0
+) {
+  const incomingVersion = Number(finalMatch?.version || 0);
+  if (!finalMatch || (Number.isFinite(lastSyncedVersion) && incomingVersion <= lastSyncedVersion)) {
+    return null;
+  }
+
+  const rawEvents = Array.isArray(pvpEvents) && pvpEvents.length
+    ? pvpEvents.filter((ev) => Number(ev?.version || 0) > lastSyncedVersion)
+    : [];
+  const events = rawEvents.length
+    ? rawEvents
+    : [{
+      version: incomingVersion,
+      actor_side: 'opp',
+      action_type: 'sync',
+      match: finalMatch
+    }];
+
+  let cursorGame = previousGame;
+  let initialPreviousGame = previousGame;
+  const actionStages = [];
+
+  for (let idx = 0; idx < events.length; idx += 1) {
+    const ev = events[idx];
+    const isLast = idx === events.length - 1;
+    const stageMatch = isLast ? finalMatch : (ev.match || finalMatch);
+    const nextGame = {
+      ...mapDuelMatch(stageMatch, cursorGame),
+      busy: true
+    };
+    const isOppAction = ev.actor_side === 'opp';
+    if (!isOppAction) {
+      cursorGame = nextGame;
+      if (!actionStages.length) {
+        initialPreviousGame = nextGame;
+      } else {
+        actionStages.push({
+          type: 'phase',
+          attackerInstanceId: null,
+          defenderInstanceId: null,
+          game: nextGame
+        });
+      }
+      continue;
+    }
+
+    const actionType = ev.action_type || 'sync';
+    const prevPending = cursorGame?.pendingBattle;
+    const attackerInstanceId = ev.attacker_instance_id
+      || nextGame.pendingBattle?.attackerInstanceId
+      || prevPending?.attackerInstanceId
+      || null;
+    const defenderInstanceId = ev.defender_instance_id !== undefined
+      ? (ev.defender_instance_id || nextGame.pendingBattle?.defenderInstanceId || prevPending?.defenderInstanceId || null)
+      : (nextGame.pendingBattle?.defenderInstanceId || prevPending?.defenderInstanceId || null);
+
+    let stageType = 'effect';
+    if (actionType === 'abandon') {
+      stageType = 'abandon';
+    } else if (actionType === 'draw') {
+      stageType = 'draw';
+    } else if (actionType === 'attack') {
+      stageType = 'attack';
+    } else if (
+      actionType === 'resolve_battle'
+      || (
+        prevPending?.attackerInstanceId
+        && nextGame.chain?.status === 'closed'
+        && !nextGame.pendingBattle?.awaitingResolution
+        && [
+          'pass_chain',
+          'activate_effect',
+          'maiden_attack_effect',
+          'skip_maiden_attack_effect',
+          'complete_card_selection',
+          'complete_ordeal_traveler_guess'
+        ].includes(actionType)
+      )
+    ) {
+      stageType = 'attack_result';
+    } else if (actionType === 'advance_phase') {
+      if (nextGame.turnCount !== cursorGame?.turnCount) {
+        stageType = 'end';
+      } else if (
+        (nextGame.hand?.opp?.length || 0) > (cursorGame?.hand?.opp?.length || 0)
+        && cursorGame?.phaseIndex === 0
+      ) {
+        stageType = 'draw';
+      } else {
+        const boardChanged = JSON.stringify({
+          lp: cursorGame?.lp,
+          hand: [cursorGame?.hand?.me?.length, cursorGame?.hand?.opp?.length],
+          field: cursorGame?.field,
+          grave: [cursorGame?.grave?.me?.length, cursorGame?.grave?.opp?.length],
+          chain: cursorGame?.chain?.status
+        }) !== JSON.stringify({
+          lp: nextGame.lp,
+          hand: [nextGame.hand?.me?.length, nextGame.hand?.opp?.length],
+          field: nextGame.field,
+          grave: [nextGame.grave?.me?.length, nextGame.grave?.opp?.length],
+          chain: nextGame.chain?.status
+        });
+        stageType = boardChanged ? 'effect' : 'phase';
+      }
+    } else if (
+      actionType === 'summon'
+      || actionType === 'flip_summon'
+      || actionType === 'split_valkyrion'
+      || actionType === 'union_effect'
+      || actionType.startsWith('special_summon_')
+    ) {
+      const placedFaceDownOnly = actionType === 'summon'
+        && (nextGame.field?.opp?.mon || []).some((card, idxPos) => {
+          const prevCard = cursorGame?.field?.opp?.mon?.[idxPos];
+          return card && card.faceDown && prevCard?.instance_id !== card.instance_id;
+        });
+      stageType = placedFaceDownOnly ? 'set' : 'summon';
+    } else if (actionType === 'set_card') {
+      stageType = 'set';
+    } else if (actionType === 'change_position') {
+      stageType = 'position';
+    } else if (actionType === 'complete_discard' || actionType === 'discard') {
+      stageType = 'discard';
+    }
+
+    actionStages.push({
+      type: stageType,
+      attackerInstanceId,
+      defenderInstanceId,
+      sourceInstanceId: ev.source_instance_id || null,
+      targetInstanceIds: Array.isArray(ev.target_instance_ids) ? ev.target_instance_ids : [],
+      game: nextGame
+    });
+    cursorGame = nextGame;
+  }
+
+  return {
+    incomingVersion,
+    initialPreviousGame,
+    actionStages,
+    finalGame: mapDuelMatch(finalMatch, cursorGame)
+  };
 }

@@ -1408,3 +1408,911 @@
     min-height: 0;
   }
 }
+
+
+/* ============================================================
+   ĐẤU TRƯỜNG 3 MỤC (SIDEBAR + QUYẾT ĐẤU / ĐẤU MÁY / TẠO PHÒNG)
+   ============================================================ */
+.arena-screen {
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.arena-screen > .arena-screen__canvas {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.arena-screen > :where(:not(.arena-screen__canvas)) {
+  position: relative;
+  z-index: 1;
+}
+
+.arena-shell {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: clamp(138px, 14.5vw, 194px) minmax(0, 1fr);
+}
+
+.arena-sidebar {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: clamp(14px, 2.4vh, 24px);
+  padding: clamp(14px, 2.2vh, 24px) clamp(14px, 1.5vw, 22px);
+  overflow: visible;
+  border-right: 1px solid rgba(118, 200, 255, 0.28);
+  background: linear-gradient(180deg, rgba(8, 17, 41, 0.9), rgba(5, 11, 28, 0.94));
+  box-shadow: 6px 0 24px rgba(0, 0, 0, 0.35);
+}
+
+.arena-sidebar__item {
+  position: relative;
+  display: block;
+  flex: 0 0 auto;
+  width: min(100%, 20vh);
+  aspect-ratio: 1;
+  margin-inline: auto;
+  padding: 0;
+  overflow: visible;
+  border: 2px solid rgba(130, 175, 225, 0.45);
+  border-radius: 10px;
+  background: #0b142c;
+  color: #e4efff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 160ms ease, filter 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.arena-sidebar__item:hover,
+.arena-sidebar__item:focus-visible {
+  transform: translateX(2px);
+  filter: brightness(1.08);
+  border-color: rgba(140, 232, 255, 0.85);
+  outline: none;
+}
+
+.arena-sidebar__item.is-active {
+  border-color: #7df2b8;
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(82, 238, 168, 0.42), 0 8px 22px rgba(0, 0, 0, 0.55);
+}
+
+.arena-sidebar__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 8px;
+  pointer-events: none;
+}
+
+.arena-sidebar__ribbon {
+  position: absolute;
+  left: -10px;
+  right: -10px;
+  bottom: -6px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: clamp(26px, 3.4vh, 34px);
+  padding: 3px 10px;
+  border: 1px solid rgba(126, 226, 255, 0.68);
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(8, 36, 74, 0.96), rgba(14, 76, 134, 0.96) 50%, rgba(8, 42, 86, 0.96));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(190, 240, 255, 0.45);
+  transform: skewX(-7deg);
+  pointer-events: none;
+}
+
+.arena-sidebar__item.is-active .arena-sidebar__ribbon {
+  border-color: #9ff5ff;
+  background: linear-gradient(90deg, rgba(10, 56, 112, 0.98), rgba(20, 114, 184, 0.98) 50%, rgba(10, 58, 116, 0.98));
+}
+
+.arena-sidebar__label {
+  display: block;
+  transform: skewX(7deg);
+  font-family: var(--f-title, sans-serif);
+  font-style: italic;
+  font-size: clamp(12.5px, 1.25vw, 16px);
+  font-weight: 900;
+  letter-spacing: 0.015em;
+  color: #f4f8ff;
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.96), 0 0 8px rgba(45, 178, 255, 0.55);
+  white-space: nowrap;
+}
+
+.arena-sidebar__notch {
+  position: absolute;
+  top: 50%;
+  right: -10px;
+  z-index: 3;
+  width: 13px;
+  height: 13px;
+  border: 2px solid #ffffff;
+  background: linear-gradient(135deg, #bdf6ff, #42c2ff);
+  box-shadow: 0 0 10px rgba(96, 232, 255, 0.9);
+  transform: translateY(-50%) rotate(45deg);
+  pointer-events: none;
+}
+
+.arena-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.arena-main__pvp {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: transparent;
+}
+
+.arena-main__pvp-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(14px, 2.5vh, 28px) clamp(16px, 3vw, 32px);
+}
+
+.arena-mode-grid--single {
+  width: min(460px, 100%);
+  flex: 0 0 auto;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px 0;
+}
+
+.arena-screen--modes .arena-mode-card--room {
+  --mode-accent: #c79dff;
+  --mode-border: rgba(188, 134, 255, 0.78);
+  --mode-wash: rgba(126, 68, 214, 0.24);
+  background:
+    radial-gradient(ellipse at 50% 0, var(--mode-wash), transparent 62%),
+    linear-gradient(145deg, rgba(64, 48, 118, 0.48), rgba(20, 26, 58, 0.92)),
+    #131738;
+}
+
+.arena-screen--modes .arena-mode-card--room .arena-mode-card__eyebrow {
+  color: #d6b6ff;
+}
+
+.arena-screen--modes .arena-mode-card--room strong {
+  color: #f3e8ff;
+}
+
+.arena-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 58px;
+  padding: 8px clamp(14px, 2.2vw, 28px);
+  border-top: 1px solid rgba(132, 198, 255, 0.34);
+  background: linear-gradient(180deg, rgba(38, 52, 78, 0.88), rgba(22, 33, 56, 0.94));
+  box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.3);
+}
+
+.arena-subbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.arena-subbar__btn {
+  min-width: clamp(104px, 10.5vw, 136px);
+  min-height: 38px;
+  padding: 7px 14px;
+  border-radius: 6px;
+  color: #ffffff;
+  cursor: pointer;
+  font-family: var(--f-title, sans-serif);
+  font-size: clamp(12px, 1.05vw, 14px);
+  font-weight: 800;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.78);
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.arena-subbar__btn:hover,
+.arena-subbar__btn:focus-visible {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+  outline: none;
+}
+
+.arena-subbar__btn--green {
+  border: 1px solid #d5ff9d;
+  background: linear-gradient(180deg, #86cf3a, #4d9118 58%, #34680d);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.arena-subbar__btn--deck {
+  border: 1px solid #ffe49b;
+  background: linear-gradient(180deg, #f5b93a, #c77614 58%, #914e0a);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.arena-main__pve {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: transparent;
+}
+
+/* ---------------- TẠO PHÒNG (BỐ CỤC HÌNH 2 & HÌNH 3) ---------------- */
+.arena-room {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse at 50% 48%, rgba(255, 190, 88, 0.16), transparent 46%),
+    radial-gradient(ellipse at 50% 25%, rgba(38, 128, 196, 0.2), transparent 62%),
+    linear-gradient(180deg, rgba(4, 10, 26, 0.88), rgba(6, 13, 32, 0.94));
+}
+
+.arena-room__webgl {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.arena-room__webgl-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.arena-room__panel-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.arena-room__content {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: clamp(6px, 1.4vh, 14px);
+  padding: clamp(6px, 1.2vh, 14px) 0 clamp(14px, 2.4vh, 24px);
+}
+
+.arena-room__top {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: clamp(330px, 42vw, 520px);
+  min-height: clamp(142px, 24vh, 188px);
+  margin: 0 auto;
+  padding: 6px 26px 12px;
+}
+
+.arena-room__top-header {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 30px;
+  margin-bottom: 6px;
+}
+
+.arena-room__hp {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid #d5ff9d;
+  border-radius: 5px;
+  color: #ffffff;
+  background: linear-gradient(180deg, #86cf3a, #4d9118);
+  font-size: clamp(11px, 1vw, 13px);
+  font-weight: 800;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+.arena-room__code {
+  color: #ffe38e;
+  font-family: var(--f-title, sans-serif);
+  font-size: clamp(14px, 1.45vw, 19px);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+}
+
+.arena-room__top-body {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+}
+
+.arena-room__arena {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(6px, 1.4vw, 18px);
+  width: 100%;
+  padding-top: 28px;
+}
+
+.arena-room__wing {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: clamp(138px, 23vh, 182px);
+  padding: 12px 26px;
+}
+
+.arena-room__wing-duelist {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.arena-room__wing-meta {
+  position: absolute;
+  top: -34px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.arena-room__wins {
+  color: #ffe48d;
+  font-size: clamp(13px, 1.25vw, 16px);
+  font-weight: 800;
+  text-shadow: 0 2px 6px #000;
+}
+
+.arena-room__online {
+  position: relative;
+  z-index: 1;
+  color: #d8eeff;
+  font-size: clamp(10px, 0.95vw, 12px);
+  font-weight: 700;
+  text-shadow: 0 1px 4px #000;
+}
+
+.arena-room__host-tag {
+  position: relative;
+  z-index: 1;
+  color: #6ce8ff;
+  font-size: clamp(10px, 0.9vw, 11.5px);
+  font-weight: 700;
+  text-shadow: 0 1px 4px #000;
+}
+
+.arena-room__qmark {
+  position: relative;
+  z-index: 1;
+  color: #f6efc8;
+  font-family: var(--f-title, sans-serif);
+  font-size: clamp(46px, 5.2vw, 68px);
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 4px 12px rgba(0, 0, 0, 0.9), 0 0 18px rgba(255, 224, 146, 0.25);
+  user-select: none;
+}
+
+.arena-room__qmark--top {
+  font-size: clamp(42px, 4.6vw, 60px);
+}
+
+.arena-room__vs {
+  position: relative;
+  width: clamp(72px, 7.6vw, 104px);
+  height: clamp(72px, 7.6vw, 104px);
+  flex: 0 0 auto;
+}
+
+.arena-room__footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.arena-room__status {
+  margin: 0;
+  color: #eef5ff;
+  font-size: clamp(12px, 1.1vw, 14px);
+  font-weight: 700;
+  text-shadow: 0 1px 4px #000;
+}
+
+.arena-room__actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.arena-room__btn {
+  min-width: clamp(118px, 12vw, 152px);
+  min-height: 40px;
+  padding: 8px 18px;
+  border: 1px solid #d5ff9d;
+  border-radius: 7px;
+  color: #ffffff;
+  background: linear-gradient(180deg, #83cd39, #4d9018 58%, #34680d);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  font-family: var(--f-title, sans-serif);
+  font-size: clamp(12px, 1.1vw, 14px);
+  font-weight: 800;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
+  transition: transform 150ms ease, filter 150ms ease;
+}
+
+.arena-room__btn:hover,
+.arena-room__btn:focus-visible {
+  transform: translateY(-1px);
+  filter: brightness(1.1);
+  outline: none;
+}
+
+.arena-room__btn:active {
+  transform: translateY(0);
+}
+
+/* Chế độ thu gọn thanh Profile sảnh để đặt vừa vào các ô trong Tạo phòng */
+.pcard.pcard--room {
+  position: relative;
+  top: auto;
+  left: auto;
+  z-index: 2;
+  width: clamp(210px, 19.5vw, 256px);
+  height: auto;
+  aspect-ratio: 388 / 120;
+  margin: 0 auto;
+  cursor: default;
+  pointer-events: auto;
+}
+
+.pcard.pcard--room:hover {
+  transform: none;
+  filter: brightness(1.03);
+}
+
+.pcard.pcard--room .pcard__name {
+  font-size: clamp(10.5px, 1vw, 13px);
+}
+
+.pcard.pcard--room .pcard__lv {
+  font-size: clamp(9.5px, 0.9vw, 12px);
+}
+
+.pcard.pcard--room-wing {
+  width: clamp(210px, 20.5vw, 268px);
+}
+
+@media (max-width: 820px) {
+  .arena-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .arena-sidebar {
+    flex-direction: row;
+    gap: 14px;
+    padding: 10px 16px 14px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid rgba(118, 200, 255, 0.28);
+  }
+
+  .arena-sidebar__item {
+    flex: 0 0 84px;
+    width: 84px;
+    height: 84px;
+  }
+
+  .arena-sidebar__ribbon {
+    left: -6px;
+    right: -6px;
+    bottom: -5px;
+    min-height: 22px;
+    padding: 2px 6px;
+  }
+
+  .arena-sidebar__label {
+    font-size: 11px;
+  }
+
+  .arena-sidebar__notch {
+    display: none;
+  }
+
+  .arena-room__top {
+    width: min(94%, 420px);
+    min-height: 126px;
+    padding: 6px 14px 10px;
+  }
+
+  .arena-room__arena {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  .arena-room__wing {
+    min-height: 112px;
+    padding: 10px 14px;
+  }
+
+  .arena-room__wing-meta {
+    position: static;
+    transform: none;
+    flex-direction: row;
+    gap: 10px;
+  }
+
+  .arena-room__vs {
+    width: 58px;
+    height: 58px;
+    margin: 0 auto;
+  }
+
+  .pcard.pcard--room,
+  .pcard.pcard--room-wing {
+    width: clamp(195px, 52vw, 250px);
+  }
+}
+
+/* ---------------- HỘP THOẠI NHẬP MÃ PHÒNG & CHIẾN BÁO ---------------- */
+.arena-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(4, 9, 22, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.arena-dialog {
+  position: relative;
+  box-sizing: border-box;
+  isolation: isolate;
+}
+
+.arena-dialog__canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.arena-dialog > :where(:not(.arena-dialog__canvas)) {
+  position: relative;
+  z-index: 1;
+}
+
+.arena-dialog__close {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 34px;
+  border: 1px solid #ffd5cc;
+  border-radius: 5px;
+  color: #ffffff;
+  background: linear-gradient(180deg, #ff7056, #d42b1c 62%, #8e140a);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 900;
+}
+
+.arena-dialog__close--report {
+  top: 14px;
+  right: -2px;
+}
+
+.arena-dialog__close:hover {
+  filter: brightness(1.1);
+}
+
+.arena-dialog--keypad {
+  width: min(560px, 94vw);
+  padding: 34px 36px 24px;
+}
+
+.arena-keypad__display {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  margin-bottom: 18px;
+  padding: 6px 14px;
+  border: 2px solid #7f8ca8;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #252c3f, #181f30);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.65);
+  cursor: text;
+}
+
+.arena-keypad__display:focus-within {
+  border-color: #ffd577;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.65), 0 0 0 2px rgba(255, 213, 119, 0.22);
+}
+
+.arena-keypad__text {
+  color: #d6e2f8;
+  font-family: var(--f-title, sans-serif);
+  font-size: clamp(14px, 1.35vw, 17px);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.arena-keypad__field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.arena-keypad__label {
+  white-space: nowrap;
+}
+
+.arena-keypad__input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #fff3cc;
+  font: inherit;
+  letter-spacing: 0.14em;
+  caret-color: #ffd577;
+}
+
+.arena-keypad__input::placeholder {
+  color: rgba(214, 226, 248, 0.45);
+  letter-spacing: 0.14em;
+}
+
+.arena-keypad__clear {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: #ff473a;
+  cursor: pointer;
+  font-size: 20px;
+  font-weight: 900;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+.arena-keypad__clear:hover {
+  transform: scale(1.1);
+}
+
+.arena-keypad__grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(10px, 1.6vw, 18px);
+  margin-bottom: 20px;
+}
+
+.arena-keypad__key {
+  min-height: clamp(50px, 7vh, 66px);
+  border: 2px solid #96a0b6;
+  border-radius: 6px;
+  color: #322414;
+  background: linear-gradient(180deg, #ffffff 0%, #e7e9ee 62%, #c9ced8 100%);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.42), inset 0 1px 0 #ffffff;
+  cursor: pointer;
+  font-family: var(--f-title, sans-serif);
+  font-size: clamp(18px, 1.8vw, 24px);
+  font-weight: 900;
+  transition: transform 110ms ease, filter 110ms ease;
+}
+
+.arena-keypad__key:hover {
+  filter: brightness(1.04);
+}
+
+.arena-keypad__key:active {
+  transform: translateY(1px);
+}
+
+.arena-keypad__actions {
+  display: flex;
+  justify-content: center;
+}
+
+.arena-dialog--report {
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 94vw);
+  min-height: clamp(320px, 52vh, 440px);
+  padding: 0 24px 24px;
+}
+
+.arena-report__header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 auto 12px;
+}
+
+.arena-report__wing {
+  width: clamp(36px, 6vw, 68px);
+  height: 22px;
+  border-top: 2px solid #b5c6e8;
+  border-bottom: 2px solid #6c7ea3;
+  background: linear-gradient(180deg, #8797ba, #4f5e80);
+}
+
+.arena-report__wing--left {
+  clip-path: polygon(0 0, 100% 25%, 100% 100%, 28% 72%);
+}
+
+.arena-report__wing--right {
+  clip-path: polygon(0 25%, 100% 0, 72% 72%, 0 100%);
+}
+
+.arena-report__title {
+  margin: 0;
+  padding: 7px 34px;
+  border: 2px solid #9db4dc;
+  border-radius: 6px;
+  color: #ffe384;
+  background: linear-gradient(180deg, #1b418e, #0c225a 65%, #081740);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+  font-family: var(--f-title, sans-serif);
+  font-size: clamp(16px, 1.6vw, 20px);
+  font-weight: 800;
+  text-shadow: 0 2px 4px #000;
+}
+
+.arena-report__body {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+}
+
+.arena-report__empty {
+  margin: 0;
+  color: #edf3ff;
+  font-size: clamp(15px, 1.4vw, 18px);
+  font-weight: 800;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.75);
+}
+
+.arena-matchmaking-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 98;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  place-content: center;
+  padding: 20px;
+  background: radial-gradient(circle at 50% 44%, rgba(16, 44, 88, 0.42), rgba(3, 8, 20, 0.86) 68%);
+  backdrop-filter: blur(4px);
+}
+
+.arena-matchmaking {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(860px, 94vw);
+  margin: 0 auto;
+  gap: 10px;
+}
+
+.arena-matchmaking__stage {
+  position: relative;
+  width: 100%;
+  height: clamp(230px, 38vh, 330px);
+  overflow: hidden;
+}
+
+.arena-matchmaking__webgl {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 0 24px rgba(72, 202, 255, 0.36));
+}
+
+.arena-matchmaking__stage.is-matched .arena-matchmaking__webgl {
+  filter: drop-shadow(0 0 34px rgba(255, 224, 118, 0.65));
+}
+
+.arena-matchmaking__status {
+  margin: 0;
+  text-align: center;
+  color: #dff3ff;
+  font-size: clamp(14px, 1.35vw, 17px);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+}
+
+.arena-matchmaking__cancel {
+  min-width: clamp(170px, 18vw, 220px);
+  min-height: 48px;
+  margin-top: 4px;
+  padding: 10px 28px;
+  border: 2px solid #ffb3ab;
+  border-radius: 9px;
+  color: #ffffff;
+  background: linear-gradient(180deg, #ef5347, #b9241a 56%, #88140d);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 222, 218, 0.55),
+    0 8px 22px rgba(0, 0, 0, 0.62);
+  font-family: var(--f-title, sans-serif);
+  font-size: clamp(16px, 1.4vw, 20px);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.7);
+  cursor: pointer;
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.arena-matchmaking__cancel:not(:disabled):hover,
+.arena-matchmaking__cancel:not(:disabled):focus-visible {
+  transform: translateY(-2px);
+  filter: brightness(1.08);
+}
+
+.arena-matchmaking__cancel:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

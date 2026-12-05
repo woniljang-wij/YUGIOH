@@ -5,6 +5,9 @@ export const DRAGGABLE_EFFECT_TARGET_MODES = new Set([
   'field-card-any',
   'field-opponent-monster',
   'friendly-monster',
+  'face-up-monster',
+  'face-up-spell',
+  'face-up-trap',
   'clone-dragon-field-monster'
 ]);
 
@@ -13,7 +16,8 @@ export const EQUIP_SPELL_CARD_IDS = new Set([
   's-magic-formula',
   's-butterfly-dagger-elma',
   's-mask-of-the-accursed',
-  's-sword-of-deep-seated'
+  's-sword-of-deep-seated',
+  's-nibelungs-ring'
 ]);
 
 export function getEquipSpellTarget(game, sourceCard, who, kind, index) {
@@ -28,6 +32,16 @@ export function getEquipSpellTarget(game, sourceCard, who, kind, index) {
     || card.faceDown
     || !['monster', 'fusion'].includes(
       String(card.category || card.type || '').toLowerCase()
+    )
+  ) return null;
+  if (
+    sourceCard.id === 's-nibelungs-ring'
+    && (
+      who !== 'opp'
+      || (
+        Array.isArray(game?.field?.opp?.st)
+        && !game.field.opp.st.some((stCard) => !stCard)
+      )
     )
   ) return null;
   if (
@@ -89,6 +103,31 @@ export function getFieldEffectTarget(game, who, kind, index) {
     return null;
   }
   if (
+    pendingEffect.card?.id === 'm-catapult-turtle'
+    && card.instance_id === pendingEffect.sourceInstanceId
+  ) {
+    return null;
+  }
+  if (targetMode === 'face-up-monster' && (kind !== 'mon' || card.faceDown)) {
+    return null;
+  }
+  if (
+    targetMode === 'face-up-spell'
+    && (
+      kind !== 'st'
+      || card.faceDown
+      || String(card.category || card.type || '').toLowerCase() !== 'spell'
+    )
+  ) return null;
+  if (
+    targetMode === 'face-up-trap'
+    && (
+      kind !== 'st'
+      || card.faceDown
+      || String(card.category || card.type || '').toLowerCase() !== 'trap'
+    )
+  ) return null;
+  if (
     targetMode === 'clone-dragon-field-monster'
     && (kind !== 'mon' || card.faceDown)
   ) return null;
@@ -118,4 +157,62 @@ export function getFieldEffectTarget(game, who, kind, index) {
     instanceId: card.instance_id,
     zoneKey: `${who}-${kind}-${index}`
   };
+}
+
+const EXODIA_PIECE_IDS = [
+  'm-exodia-the-forbidden-one',
+  'm-right-arm-of-the-forbidden-one',
+  'm-left-arm-of-the-forbidden-one',
+  'm-right-leg-of-the-forbidden-one',
+  'm-left-leg-of-the-forbidden-one'
+];
+
+export function hasAllExodiaPieces(hand = []) {
+  const handIds = new Set((hand || []).map((card) => card?.id).filter(Boolean));
+  return EXODIA_PIECE_IDS.every((id) => handIds.has(id));
+}
+
+const CARD_TARGET_MODES = {
+  's-change-of-heart': 'field-opponent-monster',
+  's-brain-control': 'field-opponent-monster',
+  'm-odd-eyes-advance-dragon': 'field-opponent-monster',
+  's-soul-exchange': 'field-opponent-monster',
+  'm-night-assailant': 'field-opponent-monster',
+  't-trap-hole': 'field-opponent-monster',
+  'm-blue-eyes-alternative-white-dragon': 'field-opponent-monster',
+  's-magical-dimension': 'friendly-monster',
+  's-multiply': 'friendly-monster',
+  'm-catapult-turtle': 'friendly-monster',
+  's-twin-twisters': 'field-opponent-spell-trap',
+  's-dicephoon': 'field-spell-trap',
+  't-heavy-storm-duster': 'field-spell-trap',
+  's-soul-release': 'grave-any',
+  't-graverobber': 'grave-opponent-any',
+  'm-blizzard-dragon': 'opponent-monster',
+  's-thousand-knives': 'opponent-monster',
+  't-ring-of-destruction': 'opponent-monster',
+  's-monster-reborn': 'grave-monster',
+  't-call-of-the-haunted': 'grave-monster',
+  's-return-of-the-dragon-lords': 'grave-dragon-level-7-8',
+  's-a-wingbeat-of-giant-dragon': 'face-up-monster',
+  's-diffusion-wave-motion': 'face-up-monster',
+  's-shrink': 'face-up-monster',
+  's-horn-of-the-unicorn': 'face-up-monster',
+  's-magic-formula': 'face-up-monster',
+  's-butterfly-dagger-elma': 'face-up-monster',
+  's-mask-of-the-accursed': 'face-up-monster',
+  's-sword-of-deep-seated': 'face-up-monster',
+  's-nibelungs-ring': 'opponent-face-up-monster',
+  's-mystical-space-typhoon': 'spell-trap',
+  's-soul-taker': 'opponent-face-up-monster',
+  't-spellbinding-circle': 'opponent-face-up-monster',
+  't-shadow-spell': 'opponent-face-up-monster',
+  't-nightmare-wheel': 'opponent-face-up-monster',
+  's-remove-trap': 'face-up-trap',
+  's-de-spell': 'face-up-spell',
+  't-compulsory-evacuation-device': 'any-monster'
+};
+
+export function getTargetMode(card) {
+  return CARD_TARGET_MODES[card?.id] || null;
 }

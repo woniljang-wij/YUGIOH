@@ -1,8 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import MissionChestsCanvas from './MissionChestsCanvas.jsx';
+import MissionPanelCanvas from './MissionPanelCanvas.jsx';
 
 const ACTIVITY_ICON = '/assets/images/progression/activity-points.png';
+const CUSTOM_MISSION_HERO = '/assets/images/missions/mission-hero.png';
+const FALLBACK_MISSION_HERO = '/assets/images/hero/muto-yugi.png';
 const formatNumber = (value) => new Intl.NumberFormat('vi-VN').format(value ?? 0);
+
+function getSegmentedProgressPercent(activityPoints, milestones) {
+  if (!milestones.length) return 0;
+  const count = milestones.length;
+  const maxPos = 90;
+  if (activityPoints <= 0) return 0;
+  let prevThreshold = 0;
+  let prevPos = 0;
+  for (let i = 0; i < count; i += 1) {
+    const threshold = milestones[i].threshold;
+    const pos = count <= 1 ? 50 : 10 + (i / (count - 1)) * 80;
+    if (activityPoints <= threshold) {
+      const span = Math.max(1, threshold - prevThreshold);
+      return prevPos + ((activityPoints - prevThreshold) / span) * (pos - prevPos);
+    }
+    prevThreshold = threshold;
+    prevPos = pos;
+  }
+  return Math.min(100, maxPos + 10);
+}
 
 async function missionRequest(url, options) {
   const response = await fetch(url, { credentials: 'same-origin', ...options });
@@ -53,6 +76,7 @@ function MissionModal({
   const [hoveredChestId, setHoveredChestId] = useState('');
   const [celebration, setCelebration] = useState(null);
   const [closing, setClosing] = useState(false);
+  const [heroSrc, setHeroSrc] = useState(CUSTOM_MISSION_HERO);
 
   const applySnapshot = useCallback((nextSnapshot) => {
     setSnapshot(nextSnapshot);
@@ -74,6 +98,7 @@ function MissionModal({
     window.clearTimeout(closeTimerRef.current);
     closingRef.current = false;
     setClosing(false);
+    setHeroSrc(CUSTOM_MISSION_HERO);
     setLoading(true);
     setError('');
     loadSnapshot()
@@ -175,8 +200,8 @@ function MissionModal({
 
   const currentChest = snapshot?.chests.find((chest) => chest.id === detailChestId);
   const activityPoints = snapshot?.activity_points ?? 0;
-  const progressPercent = Math.min(100, activityPoints * 100 / 500);
   const chestMilestones = snapshot?.chests || [];
+  const progressPercent = getSegmentedProgressPercent(activityPoints, chestMilestones);
   const missionRows = snapshot?.missions || [];
   const badgeCount = snapshot?.pending_rewards || 0;
 
@@ -197,6 +222,7 @@ function MissionModal({
     >
       <button className="mission-modal__scrim" type="button" onClick={() => close()} aria-label="Đóng nền nhiệm vụ" />
       <div className="mission-panel" ref={panelRef} tabIndex="-1">
+        <MissionPanelCanvas panelRef={panelRef} active={open} />
         <header className="mission-panel__header">
           <div className="mission-panel__title">
             <span>TRUNG TÂM NHIỆM VỤ</span>
@@ -208,72 +234,100 @@ function MissionModal({
         <div className="mission-panel__scroll">
           {error && <p className="mission-error" role="alert">{error}</p>}
           <section className="activity-section" aria-labelledby="activityTitle">
-            <div className="activity-section__heading">
-              <img src={ACTIVITY_ICON} alt="" aria-hidden="true" />
-              <div>
-                <h3 id="activityTitle">ĐIỂM NĂNG ĐỘNG</h3>
-                <p>Chu kỳ tuần · {snapshot?.week_start || 'Đang tải'} – {snapshot?.week_end || ''}</p>
-                <p className="activity-current-progress">
-                  Tiến trình hiện tại: {formatNumber(activityPoints)}
-                </p>
-              </div>
+            <div
+              className={`activity-section__hero-wrap${heroSrc === FALLBACK_MISSION_HERO ? ' is-fallback' : ''}`}
+              aria-hidden="true"
+            >
+              <img
+                className="activity-section__hero"
+                src={heroSrc}
+                alt=""
+                onError={() => {
+                  if (heroSrc !== FALLBACK_MISSION_HERO) {
+                    setHeroSrc(FALLBACK_MISSION_HERO);
+                  }
+                }}
+              />
             </div>
+            <div className="activity-section__body">
+              <div className="activity-section__heading">
+                <img src={ACTIVITY_ICON} alt="" aria-hidden="true" />
+                <div>
+                  <h3 id="activityTitle">ĐIỂM NĂNG ĐỘNG</h3>
+                  <p>
+                    <span className="activity-meta-icon" aria-hidden="true">📅</span>
+                    Chu kỳ tuần: <b>{snapshot?.week_start || 'Đang tải'} ~ {snapshot?.week_end || ''}</b>
+                  </p>
+                  <p className="activity-current-progress">
+                    <span className="activity-meta-icon" aria-hidden="true">☰</span>
+                    Tiến trình hiện tại: <b>{formatNumber(activityPoints)}</b>
+                  </p>
+                </div>
+              </div>
 
-            <div className="mission-chests" aria-label="Rương mốc điểm năng động">
-              {snapshot && (
-                <MissionChestsCanvas
-                  chests={chestMilestones}
-                  hoveredChestId={hoveredChestId}
-                />
-              )}
-              <div className="mission-chests__buttons">
+              <div className="mission-chests" aria-label="Rương mốc điểm năng động">
+                {snapshot && (
+                  <MissionChestsCanvas
+                    chests={chestMilestones}
+                    hoveredChestId={hoveredChestId}
+                  />
+                )}
+                <div className="mission-chests__buttons">
+                  {chestMilestones.map((chest, index) => {
+                    const chestStatus = chest.claimed ? 'Đã nhận' : chest.unlocked ? 'Nhận thưởng' : 'Chưa đủ điểm';
+                    const chestPosition = chestMilestones.length <= 1
+                      ? 50
+                      : 10 + (index / Math.max(1, chestMilestones.length - 1)) * 80;
+                    return (
+                      <button
+                        className={`mission-chest${chest.unlocked && !chest.claimed ? ' is-unlocked' : ''}${chest.claimed ? ' is-claimed' : ''}`}
+                        type="button"
+                        key={chest.id}
+                        disabled={Boolean(pendingAction)}
+                        onClick={() => setDetailChestId(chest.id)}
+                        onMouseEnter={() => setHoveredChestId(chest.id)}
+                        onMouseLeave={() => setHoveredChestId('')}
+                        onFocus={() => setHoveredChestId(chest.id)}
+                        onBlur={() => setHoveredChestId('')}
+                        style={{ left: `${chestPosition}%` }}
+                        aria-label={`Xem phần thưởng rương ${index + 1}, mốc ${chest.threshold} điểm, ${chestStatus}`}
+                      >
+                        <span className="mission-chest__status">{chest.claimed ? '✓ ĐÃ NHẬN' : chest.unlocked ? 'NHẬN THƯỞNG' : 'KHÓA'}</span>
+                        <strong>{formatNumber(chest.threshold)}</strong>
+                        <small>{chest.claimed ? 'Đã mở' : 'Xem phần thưởng'}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                className="activity-progress"
+                role="progressbar"
+                aria-label="Tiến trình điểm năng động tuần"
+                aria-valuemin="0"
+                aria-valuemax="500"
+                aria-valuenow={Math.min(activityPoints, 500)}
+              >
+                <div className="activity-progress__track">
+                  <i style={{ width: `${progressPercent}%` }} />
+                </div>
                 {chestMilestones.map((chest, index) => {
-                  const chestStatus = chest.claimed ? 'Đã nhận' : chest.unlocked ? 'Nhận thưởng' : 'Chưa đủ điểm';
-                  const chestPosition = 5 + chest.threshold / 500 * 90;
+                  const markerPos = chestMilestones.length <= 1
+                    ? 50
+                    : 10 + (index / Math.max(1, chestMilestones.length - 1)) * 80;
                   return (
-                    <button
-                      className={`mission-chest${chest.unlocked && !chest.claimed ? ' is-unlocked' : ''}${chest.claimed ? ' is-claimed' : ''}`}
-                      type="button"
+                    <span
+                      className={`activity-progress__marker${chest.unlocked ? ' is-active' : ''}`}
                       key={chest.id}
-                      disabled={Boolean(pendingAction)}
-                      onClick={() => setDetailChestId(chest.id)}
-                      onMouseEnter={() => setHoveredChestId(chest.id)}
-                      onMouseLeave={() => setHoveredChestId('')}
-                      onFocus={() => setHoveredChestId(chest.id)}
-                      onBlur={() => setHoveredChestId('')}
-                      style={{ left: `${chestPosition}%` }}
-                      aria-label={`Xem phần thưởng rương ${index + 1}, mốc ${chest.threshold} điểm, ${chestStatus}`}
+                      style={{ left: `${markerPos}%` }}
                     >
-                      <span className="mission-chest__status">{chest.claimed ? '✓ ĐÃ NHẬN' : chest.unlocked ? 'NHẬN THƯỞNG' : 'KHÓA'}</span>
-                      <strong>{formatNumber(chest.threshold)}</strong>
-                      <small>{chest.claimed ? 'Đã nhận' : chest.unlocked ? 'Sẵn sàng' : 'Xem phần thưởng'}</small>
-                    </button>
+                      <i />
+                      <b>{chest.threshold}</b>
+                    </span>
                   );
                 })}
               </div>
-            </div>
-
-            <div
-              className="activity-progress"
-              role="progressbar"
-              aria-label="Tiến trình điểm năng động tuần"
-              aria-valuemin="0"
-              aria-valuemax="500"
-              aria-valuenow={Math.min(activityPoints, 500)}
-            >
-              <div className="activity-progress__track">
-                <i style={{ width: `${progressPercent}%` }} />
-              </div>
-              {chestMilestones.map((chest) => (
-                <span
-                  className={`activity-progress__marker${chest.unlocked ? ' is-active' : ''}`}
-                  key={chest.id}
-                  style={{ left: `${5 + chest.threshold / 500 * 90}%` }}
-                >
-                  <i />
-                  <b>{chest.threshold}</b>
-                </span>
-              ))}
             </div>
           </section>
 
@@ -282,12 +336,13 @@ function MissionModal({
               <p className="mission-status" role="status">Đang tải nhiệm vụ…</p>
             ) : missionRows.map((mission, index) => {
               const isComplete = mission.progress >= mission.target;
-              const action = mission.id === 'daily_attendance' || mission.id === 'weekly_attendance'
+              const isAttendanceVisit = mission.id === 'daily_attendance' || mission.id === 'weekly_attendance';
+              const action = isAttendanceVisit
                 ? onOpenAttendance
                 : mission.id === 'daily_pack' || mission.id === 'daily_packs_10'
                   ? onOpenShop
                   : null;
-              const actionLabel = mission.id === 'daily_attendance' || mission.id === 'weekly_attendance'
+              const actionLabel = isAttendanceVisit
                 ? 'Mở điểm danh'
                 : 'Mở cửa hàng';
               return (
@@ -328,7 +383,21 @@ function MissionModal({
                       disabled={Boolean(pendingAction)}
                       onClick={() => openAction(action)}
                     >
-                      {actionLabel}
+                      <span className="mission-action__inner">
+                        {isAttendanceVisit ? (
+                          <svg viewBox="0 0 16 16" aria-hidden="true">
+                            <rect x="2" y="3" width="12" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+                            <path d="M5 1.5v3M11 1.5v3M2 6.5h12" stroke="currentColor" strokeWidth="1.4" />
+                          </svg>
+                        ) : (
+                          <svg viewBox="0 0 16 16" aria-hidden="true">
+                            <path d="M1.5 2.5h2l1.6 7.5h7.4l1.5-5.2H4.2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+                            <circle cx="6.2" cy="12.8" r="1.2" fill="currentColor" />
+                            <circle cx="11.8" cy="12.8" r="1.2" fill="currentColor" />
+                          </svg>
+                        )}
+                        {actionLabel}
+                      </span>
                     </button>
                   ) : (
                     <span className="mission-action mission-action--progress">ĐANG THỰC HIỆN</span>
@@ -353,7 +422,7 @@ function MissionModal({
             </header>
             <div className="mission-chest-detail__summary">
               <span className="mission-chest-detail__art" aria-hidden="true">
-                <MissionChestsCanvas chests={[currentChest]} />
+                <MissionChestsCanvas key={currentChest.id} chests={[currentChest]} />
               </span>
               <div>
                 <strong>Năng động đạt {formatNumber(currentChest.threshold)}</strong>

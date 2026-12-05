@@ -216,7 +216,7 @@ function drawItemSlot(context, rect, item, image, selected, hovered) {
 
   const count = formatQuantity(item.quantity);
   const countFont = Math.max(11, Math.min(15, width * 0.09));
-  context.font = `800 ${countFont}px Arial, sans-serif`;
+  context.font = `700 ${countFont}px "Chakra Petch", "Be Vietnam Pro", Arial, sans-serif`;
   context.textAlign = 'right';
   context.textBaseline = 'middle';
   const countWidth = context.measureText(count).width + 10;
@@ -230,7 +230,7 @@ function drawItemSlot(context, rect, item, image, selected, hovered) {
 
   const label = item.name || '';
   const labelFont = Math.max(10, Math.min(13, width * 0.085));
-  context.font = `700 ${labelFont}px Arial, sans-serif`;
+  context.font = `600 ${labelFont}px "Chakra Petch", "Be Vietnam Pro", Arial, sans-serif`;
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   context.fillStyle = 'rgba(6, 12, 30, 0.68)';

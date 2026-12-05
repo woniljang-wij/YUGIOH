@@ -35,6 +35,7 @@ from app import (
     _load_card_catalog,
     _level_for_experience,
     _pack_payment,
+    _shop_pack_cards,
     _validate_deck_cards,
     app as flask_app,
 )
@@ -428,6 +429,7 @@ class DeckValidationTests(unittest.TestCase):
             "s-dicephoon": (3493058, "SR", "jonouchi"),
             "m-revival-jam": (31709826, "UR", "yugi"),
             "t-gravity-bind": (85742772, "SR", "yugi"),
+            "s-nibelungs-ring": (None, "UR", "kaiba"),
         }
         catalog = {
             card["id"]: card
@@ -451,6 +453,16 @@ class DeckValidationTests(unittest.TestCase):
         self.assertEqual(dice_card["name"], "Xúc Xắc Định Mệnh")
         self.assertEqual(dice_card["category"], "spell")
         self.assertEqual(dice_card["spellType"], "Thường")
+
+        nibelungs_ring = catalog["s-nibelungs-ring"]
+        self.assertEqual(nibelungs_ring["name"], "Chiếc Nhẫn Của Nibelung")
+        self.assertEqual(nibelungs_ring["category"], "spell")
+        self.assertEqual(nibelungs_ring["spellType"], "Trang bị")
+        self.assertEqual(nibelungs_ring["maxCopies"], 1)
+        self.assertIn(
+            "s-nibelungs-ring",
+            {card["id"] for card in _shop_pack_cards(SHOP_PACKS["kaiba"])},
+        )
 
         kunai_skill = catalog["t-kunai-with-chain"]["skills"][0]
         self.assertEqual(kunai_skill["activation"]["selection"], "choose_one_or_both")
@@ -671,6 +683,76 @@ class DuelDeckSelectionTests(unittest.TestCase):
         self.assertEqual(connection.commits, 0)
         self.assertFalse(any("INSERT INTO dbo.PlayerDuelPreferences" in query
                              for query, _ in connection.test_cursor.statements))
+
+    def test_api_decks_auto_unlocks_starter_deck_one_when_missing(self):
+        class MissingDeckCursor(SnapshotCursor):
+            def __init__(self):
+                super().__init__(owned_card_id="m-dark-magician")
+                self.deck_one_unlocked = False
+                self.statements = []
+
+            def execute(self, query, *parameters):
+                self.statements.append((query, parameters))
+                if "SELECT Id FROM dbo.Users WHERE Id = ?" in query:
+                    self.rows = [SimpleNamespace(Id=7)]
+                    return self
+                if "SELECT IsUnlocked" in query and "FROM dbo.PlayerDecks" in query:
+                    self.rows = (
+                        [SimpleNamespace(IsUnlocked=self.deck_one_unlocked)]
+                        if self.deck_one_unlocked
+                        else []
+                    )
+                    return self
+                if "INSERT INTO dbo.PlayerDecks" in query:
+                    self.deck_one_unlocked = True
+                    self.rows = []
+                    return self
+                if "FROM dbo.PlayerDecks" in query:
+                    self.rows = (
+                        [SimpleNamespace(
+                            DeckNumber=1,
+                            Name="Bộ Bài 1",
+                            Notes="",
+                            IsUnlocked=True,
+                            Version=1,
+                        )]
+                        if self.deck_one_unlocked
+                        else []
+                    )
+                    return self
+                return super().execute(query, *parameters)
+
+        class MissingDeckConnection:
+            def __init__(self):
+                self.test_cursor = MissingDeckCursor()
+                self.commits = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def cursor(self):
+                return self.test_cursor
+
+            def commit(self):
+                self.commits += 1
+
+        connection = MissingDeckConnection()
+        with patch("app._current_user", return_value={"id": 7}), \
+                patch("app._ensure_schema"), \
+                patch("app._connection_string", return_value="connection"), \
+                patch("app.pyodbc.connect", return_value=connection):
+            response = flask_app.test_client().get("/api/decks")
+
+        self.assertEqual(response.status_code, 200)
+        decks = response.get_json()["snapshot"]["decks"]
+        self.assertTrue(decks[0]["unlocked"])
+        self.assertEqual(decks[0]["name"], "Bộ Bài 1")
+        self.assertEqual(connection.commits, 1)
+        self.assertTrue(any("INSERT INTO dbo.PlayerDecks" in query
+                            for query, _ in connection.test_cursor.statements))
 
 
 if __name__ == "__main__":

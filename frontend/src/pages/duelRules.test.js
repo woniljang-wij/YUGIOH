@@ -1,17 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyLifePointChange,
-  applySliferSummonEffect,
-  calculateBattle,
-  calculateDirectAttack,
-  calculateRaLifePointBoost,
-  calculateRaTributeStats,
   canBeTargetedByEffects,
+  canSatisfyTributes,
+  canSummonLavaGolemFromHand,
   getLegalActions,
   getRequiredTributes,
+  getSelectedTributeValue,
+  getValidTributeCombinations,
   hasFaceUpOpponentMonster,
-  getSliferStats,
   getTributeValue,
   validateTributes
 } from './duelRules.js';
@@ -144,100 +141,9 @@ test('legal summon actions use attribute-specific double tributes', () => {
   }
 });
 
-test('battle calculations handle attack, defense, ties, and piercing-free damage', () => {
-  assert.deepEqual(calculateBattle({ atk: 2000 }, { atk: 1500 }), {
-    destroyed: ['defender'],
-    damage: { attacker: 0, defender: 500 }
-  });
-  assert.deepEqual(calculateBattle({ atk: 1500 }, { atk: 2000 }), {
-    destroyed: ['attacker'],
-    damage: { attacker: 500, defender: 0 }
-  });
-  assert.deepEqual(calculateBattle({ atk: 1800 }, { def: 1800 }, 'defense'), {
-    destroyed: [],
-    damage: { attacker: 0, defender: 0 }
-  });
-  assert.deepEqual(calculateBattle({ atk: 1000 }, { def: 1500 }, 'defense'), {
-    destroyed: [],
-    damage: { attacker: 500, defender: 0 }
-  });
-});
-
-test('monster battle skills apply piercing and destruction protection', () => {
-  assert.deepEqual(
-    calculateBattle(
-      { id: 'm-lancer-lindwurm', atk: 1900 },
-      { id: 'm-wall', def: 1200, position: 'defense' },
-      'defense'
-    ),
-    { destroyed: ['defender'], damage: { attacker: 0, defender: 700 } }
-  );
-  assert.deepEqual(
-    calculateBattle(
-      { id: 'm-attacker', atk: 2000 },
-      { id: 'm-celtic-guardian', atk: 1400, def: 1200 },
-      'attack'
-    ),
-    { destroyed: [], damage: { attacker: 0, defender: 600 } }
-  );
-  assert.deepEqual(
-    calculateBattle(
-      { id: 'm-attacker', atk: 1200 },
-      { id: 'm-marshmallon', atk: 300, position: 'attack' },
-      'attack'
-    ),
-    { destroyed: [], damage: { attacker: 0, defender: 900 } }
-  );
-});
-
-test('direct attacks are blocked by any opposing monster', () => {
-  assert.deepEqual(calculateDirectAttack({ atk: 2500 }, [null, { id: 'defender' }]), {
-    legal: false,
-    damage: 0
-  });
-  assert.deepEqual(calculateDirectAttack({ atk: 2500 }, [null, null]), {
-    legal: true,
-    damage: 2500
-  });
-});
-
-test('Slifer scales with hand size and reduces the stat matching the summon posture', () => {
-  assert.deepEqual(getSliferStats({ id: 'm-slifer-the-sky-dragon' }, 4), {
-    atk: 4000,
-    def: 4000
-  });
-  assert.deepEqual(applySliferSummonEffect({ atk: 1900, def: 2100 }, 'attack'), {
-    monster: { atk: 0, def: 2100 },
-    destroyed: true,
-    stat: 'atk'
-  });
-  assert.deepEqual(applySliferSummonEffect({ atk: 1900, def: 2500 }, 'defense'), {
-    monster: { atk: 1900, def: 500 },
-    destroyed: false,
-    stat: 'def'
-  });
-});
-
-test('Ra tribute and LP effects preserve exact stats and leave 100 LP', () => {
-  assert.deepEqual(calculateRaTributeStats([
-    { atk: 1000, def: 500 },
-    { atk: 1500, def: 1000 },
-    { atk: 2000, def: 1500 }
-  ]), { atk: 4500, def: 3000 });
-  assert.deepEqual(calculateRaLifePointBoost(8000), {
-    remainingLP: 100,
-    atkBoost: 7900,
-    defBoost: 7900
-  });
+test('Obelisk cannot be targeted by effects while Slifer can', () => {
   assert.equal(canBeTargetedByEffects({ id: 'm-obelisk-the-tormentor' }), false);
   assert.equal(canBeTargetedByEffects({ id: 'm-slifer-the-sky-dragon' }), true);
-});
-
-test('LP reaching zero ends the duel and identifies the winner', () => {
-  const result = applyLifePointChange({ lp: { me: 8000, opp: 1000 } }, 'opp', 1000);
-  assert.deepEqual(result.lp, { me: 8000, opp: 0 });
-  assert.equal(result.over, true);
-  assert.equal(result.winner, 'me');
 });
 
 test('legal action generation honors tribute cost and excludes Fusion Summon', () => {
@@ -387,4 +293,119 @@ test('Dragon Capture Jar prevents Dragons from changing battle position while ac
   });
 
   assert.equal(getLegalActions(game).some((action) => action.type === 'changePosition'), false);
+});
+
+test('Flip Summoned monsters can attack in the Battle Phase of the same turn', () => {
+  const mainGame = makeGame({
+    turnCount: 3,
+    phaseIndex: 2,
+    field: {
+      me: {
+        mon: [{ id: 'taken-monster', atk: 1800, position: 'attack', faceDown: false, flipSummonedTurn: 3 }, null, null, null, null],
+        st: Array(5).fill(null)
+      },
+      opp: {
+        mon: Array(5).fill(null),
+        st: Array(5).fill(null)
+      }
+    }
+  });
+  assert.equal(getLegalActions(mainGame).some((action) => action.type === 'changePosition'), false);
+
+  const battleGame = makeGame({
+    ...mainGame,
+    phaseIndex: 3
+  });
+  assert.deepEqual(
+    getLegalActions(battleGame).filter((action) => action.type === 'attack'),
+    [{ type: 'attack', attackerIndex: 0, targetIndex: null, direct: true }]
+  );
+});
+
+test('single Kaiser Sea Horse satisfies Blue-Eyes two-tribute helpers cleanly', () => {
+  const seahorse = { id: 'm-kaiser-seahorse', type: 'monster', attribute: 'LIGHT', level: 4 };
+  const blueEyes = { id: 'm-blue-eyes-white-dragon', type: 'monster', attribute: 'LIGHT', level: 8 };
+  const darkMagician = { id: 'm-dark-magician', type: 'monster', attribute: 'DARK', level: 7 };
+  const boardWithOneSeahorse = [null, seahorse, null, null, null];
+
+  assert.equal(canSatisfyTributes(boardWithOneSeahorse, blueEyes), true);
+  assert.deepEqual(getValidTributeCombinations(boardWithOneSeahorse, blueEyes), [[1]]);
+  assert.equal(getSelectedTributeValue(boardWithOneSeahorse, [1], blueEyes), 2);
+
+  assert.equal(canSatisfyTributes(boardWithOneSeahorse, darkMagician), false);
+  assert.deepEqual(getValidTributeCombinations(boardWithOneSeahorse, darkMagician), []);
+  assert.equal(getSelectedTributeValue(boardWithOneSeahorse, [1], darkMagician), 1);
+});
+
+test('canSummonLavaGolemFromHand allows board drag whenever opponent controls at least 2 monsters even after normal summon', () => {
+  const golem = { id: 'm-lava-golem', instance_id: 'golem-1', type: 'monster', level: 8 };
+  const readyGame = makeGame({
+    phaseIndex: 2,
+    normalSummonUsed: { me: true, opp: false },
+    chain: { status: 'closed', links: [] },
+    hand: { me: [golem], opp: [] },
+    field: {
+      me: {
+        mon: Array.from({ length: 5 }, (_, idx) => ({ id: `me-${idx}`, instance_id: `me-${idx}` })),
+        st: Array(5).fill(null)
+      },
+      opp: {
+        mon: [{ id: 'o1', instance_id: 'o1' }, { id: 'o2', instance_id: 'o2' }, null, null, null],
+        st: Array(5).fill(null)
+      }
+    }
+  });
+  assert.equal(canSummonLavaGolemFromHand(readyGame, golem), true);
+
+  const oneOppMonsterGame = {
+    ...readyGame,
+    field: {
+      ...readyGame.field,
+      opp: {
+        ...readyGame.field.opp,
+        mon: [{ id: 'o1', instance_id: 'o1' }, null, null, null, null]
+      }
+    }
+  };
+  assert.equal(canSummonLavaGolemFromHand(oneOppMonsterGame, golem), false);
+});
+
+test('Nibelung Ring blocks bound monster attack/position change and allows direct attack when no other opp monsters remain', () => {
+  const nibelungGame = makeGame({
+    phaseIndex: 3,
+    turnCount: 3,
+    field: {
+      me: {
+        mon: [{ id: 'm-blue-eyes-white-dragon', instance_id: 'me-mon-1', type: 'monster', atk: 3000, position: 'attack' }],
+        st: Array(5).fill(null)
+      },
+      opp: {
+        mon: [{ id: 'm-kaibaman', instance_id: 'opp-mon-1', type: 'monster', atk: 200, position: 'attack' }],
+        st: [{ id: 's-nibelungs-ring', instance_id: 'ring-1', faceDown: false, target_instance_id: 'opp-mon-1', nibelung_activator: 'player' }, null, null, null, null]
+      }
+    }
+  });
+  assert.deepEqual(
+    getLegalActions(nibelungGame).filter((action) => action.type === 'attack'),
+    [{ type: 'attack', attackerIndex: 0, targetIndex: null, direct: true }]
+  );
+
+  const boundMeGame = makeGame({
+    phaseIndex: 2,
+    turnCount: 3,
+    field: {
+      me: {
+        mon: [{ id: 'm-kaibaman', instance_id: 'me-mon-1', type: 'monster', atk: 200, position: 'attack', summonedTurn: 1 }],
+        st: [{ id: 's-nibelungs-ring', instance_id: 'ring-1', faceDown: false, target_instance_id: 'me-mon-1', nibelung_activator: 'ai' }, null, null, null, null]
+      },
+      opp: {
+        mon: Array(5).fill(null),
+        st: Array(5).fill(null)
+      }
+    }
+  });
+  assert.equal(
+    getLegalActions(boundMeGame).some((action) => action.type === 'changePosition'),
+    false
+  );
 });

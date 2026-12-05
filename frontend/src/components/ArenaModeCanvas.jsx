@@ -14,6 +14,11 @@ const colors = {
     accent: 'rgba(163, 234, 255, 0.86)',
     bright: 'rgba(215, 247, 255, 0.72)',
     muted: 'rgba(117, 207, 255, 0.14)'
+  },
+  room: {
+    accent: 'rgba(196, 148, 255, 0.86)',
+    bright: 'rgba(232, 212, 255, 0.76)',
+    muted: 'rgba(155, 102, 245, 0.16)'
   }
 };
 
@@ -187,11 +192,11 @@ function drawPerson(context, x, y, color, size = 1) {
   context.stroke();
 }
 
-function drawModeIcon(context, width, height, ai) {
+function drawModeIcon(context, width, height, mode) {
   const centerX = width / 2;
   const centerY = height / 2;
   const radius = Math.min(width, height) * 0.46;
-  const palette = ai ? colors.ai : colors.pvp;
+  const palette = mode === 'ai' ? colors.ai : mode === 'room' ? colors.room : colors.pvp;
 
   context.save();
   context.lineWidth = 1;
@@ -213,23 +218,39 @@ function drawModeIcon(context, width, height, ai) {
   }
 
   const iconScale = Math.min(width / 112, height / 68);
-  drawPerson(context, centerX - 20 * iconScale, centerY - 16 * iconScale, palette.bright, iconScale);
-  if (ai) {
-    const boxX = centerX + 16 * iconScale;
-    const boxY = centerY - 25 * iconScale;
-    const boxSize = 23 * iconScale;
+  if (mode === 'room') {
     context.strokeStyle = palette.bright;
-    context.strokeRect(boxX, boxY, boxSize, boxSize * 0.82);
+    context.lineWidth = 1.6;
+    const archW = 24 * iconScale;
+    const archH = 26 * iconScale;
     context.beginPath();
-    context.moveTo(boxX + boxSize * 0.28, boxY + boxSize * 0.32);
-    context.lineTo(boxX + boxSize * 0.34, boxY + boxSize * 0.32);
-    context.moveTo(boxX + boxSize * 0.66, boxY + boxSize * 0.32);
-    context.lineTo(boxX + boxSize * 0.72, boxY + boxSize * 0.32);
-    context.moveTo(boxX + boxSize * 0.3, boxY + boxSize * 0.58);
-    context.lineTo(boxX + boxSize * 0.7, boxY + boxSize * 0.58);
+    context.moveTo(centerX - archW, centerY + archH * 0.55);
+    context.lineTo(centerX - archW, centerY - archH * 0.1);
+    context.arc(centerX, centerY - archH * 0.1, archW, Math.PI, 0);
+    context.lineTo(centerX + archW, centerY + archH * 0.55);
+    context.stroke();
+    context.beginPath();
+    context.arc(centerX, centerY + 2 * iconScale, 12 * iconScale, 0, Math.PI * 2);
     context.stroke();
   } else {
-    drawPerson(context, centerX + 20 * iconScale, centerY - 16 * iconScale, palette.bright, iconScale);
+    drawPerson(context, centerX - 20 * iconScale, centerY - 16 * iconScale, palette.bright, iconScale);
+    if (mode === 'ai') {
+      const boxX = centerX + 16 * iconScale;
+      const boxY = centerY - 25 * iconScale;
+      const boxSize = 23 * iconScale;
+      context.strokeStyle = palette.bright;
+      context.strokeRect(boxX, boxY, boxSize, boxSize * 0.82);
+      context.beginPath();
+      context.moveTo(boxX + boxSize * 0.28, boxY + boxSize * 0.32);
+      context.lineTo(boxX + boxSize * 0.34, boxY + boxSize * 0.32);
+      context.moveTo(boxX + boxSize * 0.66, boxY + boxSize * 0.32);
+      context.lineTo(boxX + boxSize * 0.72, boxY + boxSize * 0.32);
+      context.moveTo(boxX + boxSize * 0.3, boxY + boxSize * 0.58);
+      context.lineTo(boxX + boxSize * 0.7, boxY + boxSize * 0.58);
+      context.stroke();
+    } else {
+      drawPerson(context, centerX + 20 * iconScale, centerY - 16 * iconScale, palette.bright, iconScale);
+    }
   }
 
   strokeDiamond(context, centerX, centerY + 1, 6 * iconScale, palette.accent);
@@ -494,7 +515,7 @@ function drawCanvas(canvas, variant) {
 
   if (variant === 'screen') {
     drawScreen(context, bounds.width, bounds.height);
-  } else if (variant === 'pvp' || variant === 'ai') {
+  } else if (variant === 'pvp' || variant === 'ai' || variant === 'room') {
     drawPanel(context, bounds.width, bounds.height, colors[variant]);
   } else if (variant === 'ai-stage') {
     drawArenaStage(context, bounds.width, bounds.height);
@@ -503,7 +524,8 @@ function drawCanvas(canvas, variant) {
   } else if (variant === 'controls') {
     drawControls(context, bounds.width, bounds.height);
   } else {
-    drawModeIcon(context, bounds.width, bounds.height, variant === 'ai-icon');
+    const iconMode = variant === 'ai-icon' ? 'ai' : variant === 'room-icon' ? 'room' : 'pvp';
+    drawModeIcon(context, bounds.width, bounds.height, iconMode);
   }
 }
 

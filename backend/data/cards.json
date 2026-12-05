@@ -284,7 +284,11 @@
       "skills": [
         {
           "name": "Lá Chắn Kuriboh",
-          "description": "Trong lúc tính toán thiệt hại, nếu quái thú của đối thủ tấn công: Bạn có thể gửi lá bài này từ tay xuống Mộ để không nhận thiệt hại chiến đấu từ trận chiến đó."
+          "description": "Khi đối thủ phát động tấn công, bạn có thể bỏ lá bài này. Tất cả quái thú của bạn trong lượt này sẽ không bị tiêu diệt trong trận đấu."
+        },
+        {
+          "name": "Khiên Sinh Mệnh",
+          "description": "Khi lá bài này được triệu hồi lên sân, bạn nhận được Khiên Sinh Mệnh. Khi đối thủ tuyên bố tấn công trực tiếp bạn. Sát thương đó sẽ bằng 0."
         }
       ],
       "fusion": [],
@@ -894,7 +898,7 @@
       "id": "t-mirror-force",
       "externalId": 44095762,
       "category": "trap",
-      "name": "Lá Chắn Phản Đòn: Gương Phản Chiếu",
+      "name": "Gương Phản Chiếu",
       "image": "assets/images/artwork/Mirror%20Force.png",
       "monsterType": null,
       "attribute": null,
@@ -911,7 +915,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Khi quái thú của đối thủ tuyên bố tấn công: Phá hủy tất cả quái thú ở thế Công kích mà đối thủ điều khiển."
+          "description": "Khi quái thú của đối thủ tuyên bố tấn công: Phá hủy tất cả quái thú ở thế Tấn Công mà đối thủ điều khiển."
         }
       ],
       "fusion": [],
@@ -1275,7 +1279,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Lật: Chọn 1 quái thú đối thủ điều khiển; phá hủy nó. Khi lá bài này bị phá hủy và gửi vào Mộ: Chọn 1 lá bài trong Mộ của bạn, ngoại trừ lá bài này; trả nó về tay."
+          "description": "Khi lá bài này được triệu hồi: Nhắm mục tiêu một quái thú trên sân đối thủ điều khiển; phá hủy nó. Khi lá bài này bị phá hủy và gửi vào Mộ: Chọn 1 lá bài trong Mộ của bạn, ngoại trừ lá bài này; trả nó về tay."
         }
       ],
       "fusion": [],
@@ -1356,7 +1360,7 @@
       "skills": [
         {
           "name": "Ngọn Lửa Của Địa Ngục",
-          "description": "Không thể Triệu hồi Thường hoặc Úp. Phải được Triệu hồi Đặc biệt từ tay bằng cách loại bỏ 1 quái thú ÁNH SÁNG và 1 quái thú BÓNG TỐI khỏi Mộ. Mỗi lượt 1 lần: Bạn có thể trả 1000 LP; gửi càng nhiều lá bài trên tay và sân của cả hai người chơi vào Mộ càng tốt, sau đó gây 300 sát thương cho đối thủ với mỗi lá được gửi vào Mộ của họ bằng hiệu ứng này."
+          "description": "Không thể Triệu hồi Thường hoặc Úp. Phải được Triệu hồi Đặc biệt từ tay bằng cách loại bỏ 1 quái thú ÁNH SÁNG và 1 quái thú BÓNG TỐI khỏi Mộ. Bạn có thể trả 1000 LP; gửi càng nhiều lá bài trên tay và sân của cả hai người chơi vào Mộ càng tốt, sau đó gây 300 sát thương cho đối thủ với mỗi lá được gửi vào Mộ của họ bằng hiệu ứng này."
         }
       ],
       "fusion": [],
@@ -1685,7 +1689,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Lật: Phá hủy tất cả quái thú trên sân. Sau đó, cả hai người chơi rút 5 lá trên cùng Bộ bài của mình; Triệu hồi Đặc biệt tất cả quái thú Cấp 4 trở xuống được lật ra ở thế Tấn công ngửa hoặc Phòng thủ úp, rồi thêm các lá còn lại lên tay. Nếu Bộ bài của người chơi có dưới 5 lá, lật càng nhiều càng tốt."
+          "description": "Khi lá bài này bị phá hủy và đưa vào Mộ: Phá hủy tất cả quái thú trên sân đối thủ. Sau đó, cả hai người chơi rút 5 lá. Triệu hồi Đặc biệt tất cả quái thú Cấp 4 trở xuống lên sân ở thế Phòng thủ ngửa được rút từ hiệu ứng này."
         }
       ],
       "fusion": [],
@@ -1712,7 +1716,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Khi đối thủ tuyên bố tấn công: Nhắm mục tiêu quái thú đang tấn công đó; phá hủy nó, sau đó gây thiệt hại cho đối thủ bằng lượng ATK của quái thú đó vào điểm LP."
+          "description": "Khi đối thủ tuyên bố tấn công: Nhắm mục tiêu quái thú đang tấn công đó; phá hủy nó, sau đó gây thiệt hại cho đối thủ bằng lượng ATK của quái thú đó."
         }
       ],
       "fusion": [],
@@ -2133,7 +2137,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Chọn 1 quái thú Rồng Cấp 7 hoặc 8 trong Mộ của bạn; Triệu hồi Đặc biệt nó. Nếu quái thú Rồng bạn điều khiển sắp bị phá hủy trong chiến đấu hoặc bởi hiệu ứng lá bài, bạn có thể loại bỏ lá bài này khỏi Mộ thay thế."
+          "description": "Chọn 1 quái thú Rồng Cấp 7 hoặc 8 trong Mộ của bạn; Triệu hồi Đặc biệt nó. Nếu quái thú Rồng bạn điều khiển sắp bị phá hủy trong chiến đấu hoặc bởi hiệu ứng lá bài, hoặc bị loại bỏ bởi hiệu ứng lá bài, bạn có thể loại bỏ lá bài này khỏi Mộ thay thế."
         }
       ],
       "fusion": [],
@@ -2364,7 +2368,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Khi đối thủ của bạn Triệu hồi Thường hoặc Đặc Biệt quái thú: Chọn quái thú mặt ngửa đó; Triệu hồi Đặc biệt 1 “Clone Token” có cùng Loại, Thuộc tính, Cấp, ATK và DEF ban đầu với mục tiêu đó. Khi mục tiêu đó bị phá hủy và được gửi đến Mộ, hãy phá hủy Token này."
+          "description": "Khi đối thủ của bạn Triệu hồi Thường hoặc Đặc Biệt quái thú: Chọn quái thú mặt ngửa đó; Triệu hồi Đặc biệt 1 “Clone Token” có cùng Loại, Thuộc tính, Cấp, ATK và DEF ban đầu với mục tiêu đó."
         }
       ],
       "fusion": [],
@@ -2864,7 +2868,7 @@
               "id": "banish_monster",
               "name": "Hiệu ứng 1 — Loại bỏ quái thú",
               "activationType": "activated",
-              "description": "Chọn 1 quái thú trên sân; loại bỏ nó.",
+              "description": "Chọn 1 quái thú trên sân đối thủ; loại bỏ nó.",
               "restriction": "Lá bài này không thể tấn công trong lượt bạn kích hoạt hiệu ứng này."
             },
             {
@@ -2901,7 +2905,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "(Hiệu ứng Nhanh): Bạn có thể Triệu hồi Đặc biệt lá bài này từ tay nếu đối thủ kích hoạt một lá bài hoặc hiệu ứng. Khi lá bài này ngửa trên sân, quái thú Phù thủy bạn điều khiển không thể bị phá hủy bởi hiệu ứng bài. Nếu lá bài này bị phá hủy bởi chiến đấu hoặc hiệu ứng bài: Bạn có thể Triệu hồi Đặc biệt 1 “Nữ Phù Thủy Bóng Đêm” từ tay, Bộ Bài hoặc Mộ của bạn; nếu làm vậy, quái thú đó không thể bị phá hủy bởi chiến đấu."
+          "description": "(Hiệu ứng Nhanh): Bạn có thể Triệu hồi Đặc biệt lá bài này từ tay nếu đối thủ kích hoạt một lá bài hoặc hiệu ứng. Khi lá bài này ngửa trên sân, quái thú Phù thủy bạn điều khiển không bị ảnh hưởng bởi hiệu ứng bài. Nếu lá bài này bị phá hủy bởi chiến đấu hoặc hiệu ứng bài: Bạn có thể Triệu hồi Đặc biệt 1 “Nữ Phù Thủy Bóng Đêm” từ tay, Bộ Bài hoặc Mộ của bạn; nếu làm vậy, quái thú đó không thể bị phá hủy bởi chiến đấu."
         }
       ],
       "fusion": [],
@@ -2973,7 +2977,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Nếu bạn điều khiển “Phù Thủy Bóng Đêm”: Triệu hồi Đặc biệt 1 “Nữ Phù Thủy Bóng Đêm” từ tay, Bộ Bài hoặc Mộ của bạn, sau đó bạn có thể Úp 1 “Ngàn Lưỡi Dao Găm”, “Đòn Tấn Công Thiêu Đốt Bóng Tối”, “Ma Thuật Song Hỏa Bùng Nổ” hoặc “Ma Thuật Song Sinh Bóng Tối” từ Bộ Bài. Bạn có thể loại bỏ lá bài này khỏi Mộ (Hiệu ứng Nhanh): Trong lượt này, “Phù Thủy Bóng Đêm” và “Nữ Phù Thủy Bóng Đêm” bạn điều khiển không thể bị phá hủy trong chiến đấu hoặc bởi hiệu ứng bài của đối thủ."
+          "description": "Nếu bạn điều khiển “Phù Thủy Bóng Đêm”: Triệu hồi Đặc biệt 1 “Nữ Phù Thủy Bóng Đêm” từ tay, Bộ Bài hoặc Mộ của bạn, sau đó bạn có thể Úp 1 “Ngàn Lưỡi Dao Găm”, “Đòn Tấn Công Thiêu Đốt Bóng Tối”, “Ma Thuật Song Hỏa Bùng Nổ” hoặc “Ma Thuật Song Sinh Bóng Tối” từ Bộ Bài. Bạn có thể loại bỏ lá bài này khỏi Mộ (Hiệu ứng Nhanh): Trong lượt này, “Phù Thủy Bóng Đêm” và “Nữ Phù Thủy Bóng Đêm” bạn điều khiển không thể bị phá hủy trong chiến đấu và không bị ảnh hưởng bởi hiệu ứng bài của đối thủ."
         }
       ],
       "fusion": [],
@@ -3103,12 +3107,12 @@
       "trapType": null,
       "rarity": "SR",
       "keyword": "Phù thủy",
-      "description": "Chiến binh ma thuật tích lũy sức mạnh qua những Bộ đếm Phép trên người.",
+      "description": "Chiến binh ma thuật tích lũy sức mạnh qua Bộ đếm Phép trên người.",
       "maxCopies": 3,
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Khi lá bài này được Triệu hồi Thường hoặc Đặc biệt: Đặt 2 Bộ đếm Phép lên nó. Bạn có thể xóa bộ đếm phép, nhắm mục tiêu 1 lá bài trên sân (Hiệu ứng nhanh): Phủ nhận và phá hủy nó. Đồng thời lá bài này tăng 300 ATK."
+          "description": "Khi lá bài này được Triệu hồi Thường hoặc Đặc biệt: Đặt 1 Bộ đếm Phép lên nó. Bạn có thể xóa bộ đếm phép, nhắm mục tiêu 1 lá bài trên sân: Phủ nhận và phá hủy nó. Đồng thời lá bài này tăng 300 ATK."
         }
       ],
       "fusion": [],
@@ -3135,7 +3139,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Lật: Gửi 5 lá trên cùng Bộ Bài của đối thủ vào Mộ."
+          "description": "Khi lá bài này bị phá hủy và đưa vào Mộ, gửi 5 lá bài trên cùng Bộ Bài của đối thủ vào Mộ."
         }
       ],
       "fusion": [],
@@ -3216,7 +3220,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Triệu hồi đặc biệt lên sân đối thủ bằng cách hiến tế 2 quái thú của họ; người triệu hồi không thể Triệu hồi Thường lượt này. Gây 1000 sát thương cho người điều khiển trong mỗi Standby Phase của họ."
+          "description": "Triệu hồi đặc biệt lên sân đối thủ bằng cách hiến tế 2 quái thú của họ. Gây 1000 sát thương cho người điều khiển trong mỗi Standby Phase của họ."
         }
       ],
       "fusion": [],
@@ -3481,7 +3485,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Khi được Triệu hồi, có thể chọn và phá hủy tối đa 2 lá Phép hoặc Bẫy trên sân."
+          "description": "Khi được triệu hồi, ngẫu nhiên phá hủy tối đa 2 lá phép/bẫy trên sân đối thủ."
         }
       ],
       "fusion": [],
@@ -3643,7 +3647,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Mỗi khi một lá Phép được kích hoạt và giải quyết, đặt 1 Spell Counter lên lá này (tối đa 3). Hiến tế lá này khi có 3 Spell Counter để Triệu hồi Đặc biệt 1 Phù Thủy Bóng Đêm từ tay, Bộ bài hoặc Mộ."
+          "description": "Mỗi khi một lá Phép được kích hoạt và giải quyết, đặt 1 Spell Counter lên lá này (tối đa 3). Khi có đủ 3 Spell Counter, hiến tế lá này để Triệu hồi Đặc biệt 1 Phù Thủy Bóng Đêm từ tay, Bộ bài hoặc Mộ."
         }
       ],
       "fusion": [],
@@ -3778,7 +3782,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Mỗi khi một lá Phép được kích hoạt và giải quyết, đặt 1 Spell Counter lên lá này (tối đa 3). Hiến tế lá này khi có 3 Spell Counter để Triệu hồi Đặc biệt 1 Kiếm Sĩ Diệt Rồng từ tay, Bộ bài hoặc Mộ."
+          "description": "Mỗi khi một lá Phép được kích hoạt và giải quyết, đặt 1 Spell Counter lên lá này (tối đa 3). Khi có đủ 3 Spell Counter, hiến tế lá này để Triệu hồi Đặc biệt 1 Kiếm Sĩ Diệt Rồng từ tay, Bộ bài hoặc Mộ."
         }
       ],
       "fusion": [],
@@ -4021,7 +4025,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Kích hoạt bằng cách chọn 1 quái thú đối thủ điều khiển; quái thú đó không thể tấn công hoặc đổi Tư thế Chiến đấu. Khi nó rời sân, phá hủy lá này. Mỗi Standby Phase, gây 500 sát thương cho đối thủ nếu quái thú đó vẫn còn trên sân."
+          "description": "Kích hoạt bằng cách chọn 1 quái thú đối thủ điều khiển; quái thú đó không thể tấn công hoặc đổi Tư thế Chiến đấu. Khi nó rời sân, phá hủy lá này. Mỗi Standby Phase của đối thủ, gây 500 sát thương cho đối thủ nếu quái thú đó vẫn còn trên sân."
         }
       ],
       "fusion": [],
@@ -4445,6 +4449,33 @@
       ],
       "fusion": [],
       "characterIds": ["jonouchi"]
+    },
+    {
+      "id": "s-nibelungs-ring",
+      "externalId": null,
+      "category": "spell",
+      "name": "Chiếc Nhẫn Của Nibelung",
+      "image": "assets/images/artwork/Nibelung%27s%20Ring.png",
+      "monsterType": null,
+      "attribute": null,
+      "level": null,
+      "race": null,
+      "atk": null,
+      "def": null,
+      "spellType": "Trang bị",
+      "trapType": null,
+      "rarity": "UR",
+      "keyword": "Trang bị",
+      "description": "Chiếc nhẫn bị nguyền rủa trói buộc quái thú đối phương và hút cạn nguồn lực của kẻ điều khiển.",
+      "maxCopies": 1,
+      "skills": [
+        {
+          "name": "Kỹ năng",
+          "description": "Chỉ trang bị cho quái thú do đối thủ điều khiển. Khi kích hoạt lá bài này, đặt nó vào Vùng Phép & Bẫy của đối thủ. Bạn có thể rút 5 lá bài. Quái thú được trang bị không thể tấn công, không thể bị Hiến Tế, không thể thay đổi tư thế chiến đấu, không thể kích hoạt hiệu ứng và không thể trở thành mục tiêu tấn công. Quái thú được trang bị không bị ảnh hưởng bởi hiệu ứng của các lá bài khác. Nếu đối thủ không điều khiển quái thú nào khác, các quái thú do bạn điều khiển có thể tấn công trực tiếp. Trong mỗi Giai đoạn Rút Bài, người điều khiển quái thú được trang bị lá bài này rút 2 lá thay cho 1 lá rút thông thường. Nếu họ rút được bất kỳ lá bài Quái Thú nào bằng cách này, họ phải bỏ 1 lá bài Quái Thú."
+        }
+      ],
+      "fusion": [],
+      "characterIds": ["kaiba"]
     },
     {
       "id": "m-exodia-the-forbidden-one",

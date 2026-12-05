@@ -1,14 +1,19 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { drawCardFrame, drawCardTypeOrnament } from '../renderers/cardFrameRenderer.js';
+import {
+  drawCardAttributeOrb,
+  drawCardFrame,
+  drawCardSubtypeIcon,
+  drawCardTypeOrnament
+} from '../renderers/cardFrameRenderer.js';
 
 const cardAttributes = {
-  DARK: { label: '闇', className: 'dark' },
-  LIGHT: { label: '光', className: 'light' },
-  EARTH: { label: '地', className: 'earth' },
-  WATER: { label: '水', className: 'water' },
-  FIRE: { label: '炎', className: 'fire' },
-  WIND: { label: '風', className: 'wind' },
-  DIVINE: { label: '神', className: 'divine' }
+  DARK: { key: 'DARK', label: '闇', className: 'dark' },
+  LIGHT: { key: 'LIGHT', label: '光', className: 'light' },
+  EARTH: { key: 'EARTH', label: '地', className: 'earth' },
+  WATER: { key: 'WATER', label: '水', className: 'water' },
+  FIRE: { key: 'FIRE', label: '炎', className: 'fire' },
+  WIND: { key: 'WIND', label: '風', className: 'wind' },
+  DIVINE: { key: 'DIVINE', label: '神', className: 'divine' }
 };
 
 const rarityAliases = {
@@ -44,15 +49,27 @@ function resolveCardImageSource(image) {
 }
 
 function CardSubtypeIcon({ type }) {
-  const paths = {
-    continuous: <path className="card-detail__subtype-path" d="M3 12c0-6 7-8 9 0s9 6 9 0-7-8-9 0-9 6-9 0Z" />,
-    equip: <path className="card-detail__subtype-path" d="M12 4v16M4 12h16" />,
-    field: <><circle className="card-detail__subtype-path" cx="12" cy="12" r="8" /><path className="card-detail__subtype-path" d="M12 7v10M7 12h10" /></>,
-    quickplay: <path className="card-detail__subtype-path" d="m13 2-8 12h6l-1 8 9-13h-6l1-7Z" />,
-    ritual: <path className="card-detail__subtype-path" d="M12 22c-4 0-7-2.7-7-6.5 0-2.6 1.6-4.3 3.4-6.2.1 2.1 1 3 1.8 3.5C10 8.5 12 4.8 16 2c-.5 4.2 3 6.2 3 11.2 0 5-3 8.8-7 8.8Z" />,
-    counter: <path className="card-detail__subtype-path" d="M19 8a8 8 0 1 0 1 7M19 3v5h-5" />
-  };
-  return <svg className={`card-detail__subtype-icon card-detail__subtype-icon--${type}`} viewBox="0 0 24 24" aria-hidden="true">{paths[type]}</svg>;
+  const canvasRef = useRef(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const draw = () => drawCardSubtypeIcon(canvas, type);
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(draw) : null;
+    if (observer) observer.observe(canvas);
+    else window.addEventListener('resize', draw);
+    draw();
+    return () => {
+      observer?.disconnect();
+      if (!observer) window.removeEventListener('resize', draw);
+    };
+  }, [type]);
+  return (
+    <canvas
+      ref={canvasRef}
+      className={`card-detail__subtype-icon card-detail__subtype-icon--${type} notranslate`}
+      aria-hidden="true"
+    />
+  );
 }
 
 function useCardCanvas(renderer, category, monsterType) {
@@ -77,6 +94,32 @@ function CardFrameCanvas({ category, monsterType, ornament = false }) {
   const renderer = ornament ? drawCardTypeOrnament : drawCardFrame;
   const canvasRef = useCardCanvas(renderer, category, monsterType);
   return <canvas ref={canvasRef} className={ornament ? 'card-detail__type-ornament' : 'card-detail__frame-canvas'} aria-hidden="true"></canvas>;
+}
+
+function CardAttributeOrbCanvas({ orbKey, className, label }) {
+  const canvasRef = useRef(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const draw = () => drawCardAttributeOrb(canvas, orbKey);
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(draw) : null;
+    if (observer) observer.observe(canvas);
+    else window.addEventListener('resize', draw);
+    draw();
+    return () => {
+      observer?.disconnect();
+      if (!observer) window.removeEventListener('resize', draw);
+    };
+  }, [orbKey]);
+  return (
+    <canvas
+      ref={canvasRef}
+      className={`${className} notranslate`}
+      role="img"
+      aria-label={label}
+      title={label}
+    />
+  );
 }
 
 export function CardFace({ card, className = '', elementRef, fallbackImage, showNewBadge = false }) {
@@ -118,38 +161,58 @@ export function CardFace({ card, className = '', elementRef, fallbackImage, show
     const name = cardNameRef.current;
     const header = name?.parentElement;
     if (!name || !header) return undefined;
+    let disposed = false;
     const context = document.createElement('canvas').getContext('2d');
     const minimumFontSize = () => {
       const cardElement = name.closest('.card-detail__card');
-      if (!name.closest('.deck-builder') || !cardElement || cardElement.clientWidth > 100) {
-        return 8;
+      const cardWidth = cardElement?.clientWidth || 0;
+      if (cardWidth > 0 && cardWidth <= 95) {
+        return Math.max(3.5, cardWidth * 0.048);
       }
-      return Math.max(4, cardElement.clientWidth * 0.05);
+      if (cardWidth > 0 && cardWidth <= 140) {
+        return Math.max(4.5, cardWidth * 0.05);
+      }
+      return 6;
     };
     const fitName = () => {
+      if (disposed) return;
       name.style.removeProperty('--card-name-fit-size');
-      if (!name.clientWidth) return;
+      name.style.removeProperty('--card-name-fit-scale');
+      const clientWidth = name.clientWidth;
+      if (!clientWidth) return;
       const style = window.getComputedStyle(name);
       const baseFontSize = Number.parseFloat(style.fontSize);
-      const availableWidth = name.getBoundingClientRect().width;
-      let textWidth = name.scrollWidth;
+      const padLeft = Number.parseFloat(style.paddingLeft) || 0;
+      const padRight = Number.parseFloat(style.paddingRight) || 0;
+      const availableWidth = Math.max(0, clientWidth - padLeft - padRight - 2);
+      let textWidth = Math.max(0, name.scrollWidth - padLeft - padRight);
       if (context && Number.isFinite(baseFontSize)) {
         context.font = style.font;
-        textWidth = context.measureText(name.textContent || '').width;
+        textWidth = Math.max(textWidth, context.measureText(name.textContent || '').width);
       }
       if (textWidth > availableWidth && availableWidth > 0 && Number.isFinite(baseFontSize)) {
-        const fittedSize = Math.max(
-          minimumFontSize(),
-          baseFontSize * Math.max(0, availableWidth - 4) / textWidth
-        );
+        const idealSize = baseFontSize * availableWidth / textWidth;
+        const fittedSize = Math.max(minimumFontSize(), idealSize);
         name.style.setProperty('--card-name-fit-size', `${fittedSize}px`);
+        if (idealSize < fittedSize) {
+          const fitScale = Math.max(0.55, idealSize / fittedSize);
+          name.style.setProperty('--card-name-fit-scale', `${fitScale}`);
+        }
       }
     };
     fitName();
+    document.fonts?.ready?.then(() => {
+      if (!disposed) fitName();
+    });
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(fitName) : null;
-    if (observer) observer.observe(header);
-    else window.addEventListener('resize', fitName);
+    if (observer) {
+      observer.observe(header);
+      observer.observe(name);
+    } else {
+      window.addEventListener('resize', fitName);
+    }
     return () => {
+      disposed = true;
       observer?.disconnect();
       if (!observer) window.removeEventListener('resize', fitName);
     };
@@ -175,20 +238,18 @@ export function CardFace({ card, className = '', elementRef, fallbackImage, show
     <CardFrameCanvas category={category} monsterType={monsterType} />
     <header className="card-detail__card-header">
       <span ref={cardNameRef} className="card-detail__card-name" title={card.name}>{card.name}</span>
-      {attribute && <span className={`card-detail__attribute card-detail__attribute--${attribute.className}`} aria-label={`Thuộc tính ${attribute.label}`} title={`Thuộc tính ${attribute.label}`}>{attribute.label}</span>}
-      {hasSubtypeRail && <span className={`card-detail__type-badge card-detail__type-badge--${category}`} aria-label={category === 'spell' ? 'Bài Phép' : 'Bài Bẫy'} title={category === 'spell' ? 'Bài Phép' : 'Bài Bẫy'}>
-        <span className="card-detail__type-badge-label" lang="ja">{category === 'spell' ? '魔' : '罠'}</span>
-      </span>}
-      {(isMonster || hasSubtypeRail || rarity) && <span className="card-detail__card-stars" aria-label={isLinkMonster ? 'LINK Rating' : isMonster ? 'Cấp lá bài' : undefined}>
+      {attribute && <CardAttributeOrbCanvas orbKey={attribute.key} className={`card-detail__attribute card-detail__attribute--${attribute.className}`} label={`Thuộc tính ${attribute.label}`} />}
+      {hasSubtypeRail && <CardAttributeOrbCanvas orbKey={category === 'spell' ? 'SPELL' : 'TRAP'} className={`card-detail__type-badge card-detail__type-badge--${category}`} label={category === 'spell' ? 'Bài Phép' : 'Bài Bẫy'} />}
+      {(isMonster || hasSubtypeRail || rarity) && <span className="card-detail__card-stars notranslate" translate="no" aria-label={isLinkMonster ? 'LINK Rating' : isMonster ? 'Cấp lá bài' : undefined}>
         {isMonster
           ? isLinkMonster
-            ? <span className="card-detail__link-level">{String(linkRating ?? level).replace(/^LINK[-\s]*/i, '') || 'LINK'}</span>
+            ? <span className="card-detail__link-level notranslate" translate="no">{String(linkRating ?? level).replace(/^LINK[-\s]*/i, '') || 'LINK'}</span>
             : Array.from({ length: Math.min(12, levelCount) }, (_, index) => <span className="card-detail__star" key={index}>★</span>)
           : subtypeIcon && <CardSubtypeIcon type={subtypeIcon} />}
       </span>}
     </header>
     <div className="card-detail__card-art">
-      {rarity && <span className={`card-detail__rarity${rarityClass ? ` ${rarityClass}` : ''}`}>{rarity}</span>}
+      {rarity && <span className={`card-detail__rarity${rarityClass ? ` ${rarityClass}` : ''} notranslate`} translate="no">{rarity}</span>}
       {imageSource && !imageFailed
         ? <img src={imageSource} alt={card.name} draggable={false} onError={() => {
           if (card.image && fallbackImage && !fallbackApplied) setFallbackApplied(true);
@@ -197,20 +258,21 @@ export function CardFace({ card, className = '', elementRef, fallbackImage, show
         : <div className="card-detail__art-missing" aria-hidden="true">{isMonster ? '✦' : category === 'spell' ? '魔' : '罠'}<small>Ảnh bổ sung sau</small></div>}
       {card.monster_effects_negated && (
         <span
-          className="card-detail__effect-negated"
+          className="card-detail__effect-negated notranslate"
+          translate="no"
           aria-label="Hiệu ứng quái thú bị vô hiệu hóa"
           title="Hiệu ứng quái thú bị vô hiệu hóa"
         >
           VÔ HIỆU
         </span>
       )}
-      {showNewBadge && <span className="card-detail__new-label" aria-label="Thẻ mới">NEW</span>}
+      {showNewBadge && <span className="card-detail__new-label notranslate" translate="no" aria-label="Thẻ mới">NEW</span>}
     </div>
     <div className="card-detail__card-type">
       {hasSubtypeRail && <CardFrameCanvas category={category} monsterType={monsterType} ornament />}
       {hasSubtypeRail ? <span className="card-detail__card-type-label">{cardType}</span> : cardType}
     </div>
-    {isMonster && <div className="card-detail__stats">
+    {isMonster && <div className="card-detail__stats notranslate" translate="no">
       <div className={atkIncreased ? 'card-detail__stat--increased' : ''}><span>ATK</span><b>{card.atk ?? '?'}</b></div>
       <div className={defIncreased ? 'card-detail__stat--increased' : ''}><span>{isLinkMonster ? 'LINK' : 'DEF'}</span><b>{isLinkMonster ? linkRating ?? level : card.def ?? '?'}</b></div>
     </div>}
