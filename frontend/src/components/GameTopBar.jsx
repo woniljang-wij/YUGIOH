@@ -8,7 +8,7 @@ function resolveThreeUrl() {
     const parsed = JSON.parse(importMap?.textContent || '{}');
     if (parsed?.imports?.three) return parsed.imports.three;
   } catch {
-    // Fallback to bundled vendor path
+    // Dự phòng về đường dẫn vendor đóng gói sẵn
   }
   return '/assets/vendor/three/three.module.min.js';
 }
@@ -38,7 +38,7 @@ export default function GameTopBar({
     showBackRef.current = showBack;
   }, [showBack]);
 
-  // Canvas 2D brushed dark navy chassis, slanted cyan seam & animated specular trim
+  // Khung nền xanh navy tối chải kim loại trên Canvas 2D, đường nối cyan vát chéo & viền phản quang động
   useEffect(() => {
     if (!active) return undefined;
     const bar = barRef.current;
@@ -68,7 +68,7 @@ export default function GameTopBar({
 
       const t = reduceMotion ? 1.5 : now * 0.001;
 
-      // Dark indigo-slate brushed metallic chassis (matching reference Image 2)
+      // Khung kim loại chải xước màu chàm-xám tối (khớp ảnh tham chiếu 2)
       const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
       bgGrad.addColorStop(0, 'rgba(38, 48, 76, 0.96)');
       bgGrad.addColorStop(0.45, 'rgba(20, 29, 52, 0.97)');
@@ -77,7 +77,7 @@ export default function GameTopBar({
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Subtle diagonal tech striations
+      // Các vân sọc công nghệ chéo nhẹ
       ctx.save();
       ctx.strokeStyle = 'rgba(130, 178, 255, 0.05)';
       ctx.lineWidth = 1;
@@ -89,7 +89,7 @@ export default function GameTopBar({
       }
       ctx.restore();
 
-      // Top highlight hairline
+      // Đường viền sáng mảnh phía trên
       const topLine = ctx.createLinearGradient(0, 0, w, 0);
       topLine.addColorStop(0, 'rgba(145, 224, 255, 0.45)');
       topLine.addColorStop(0.5, 'rgba(182, 212, 255, 0.2)');
@@ -97,7 +97,7 @@ export default function GameTopBar({
       ctx.fillStyle = topLine;
       ctx.fillRect(0, 0, w, 1);
 
-      // Stepped metallic silver armor separator & 3 dark recessed vents matching Image 1
+      // Thanh ngăn giáp bạc kim loại bậc thang & 3 khe thoát khí tối lõm khớp Ảnh 1
       const backRect = showBackRef.current && backRef.current
         ? backRef.current.getBoundingClientRect()
         : null;
@@ -117,7 +117,7 @@ export default function GameTopBar({
           [wedgeRight + 6, h + 1]
         ];
 
-        // 3D metallic silver bracket rib along notched seam (crisp multi-facet bevel, no fuzzy blur)
+        // Thanh gờ khung bạc kim loại 3D dọc đường nối khấc (vát nhiều mặt sắc nét, không nhòe mờ)
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(innerPts[0][0] - 3, innerPts[0][1]);
@@ -137,7 +137,7 @@ export default function GameTopBar({
         ctx.fillStyle = metalGrad;
         ctx.fill();
 
-        // Tight dark shadow step directly outside the metal rib (sharp, zero fuzz)
+        // Lớp bóng tối sát ngay bên ngoài thanh gờ kim loại (sắc nét, không mờ)
         ctx.beginPath();
         ctx.moveTo(outerPts[0][0] + 2, outerPts[0][1]);
         for (let i = 1; i < outerPts.length; i += 1) {
@@ -147,7 +147,7 @@ export default function GameTopBar({
         ctx.lineWidth = 2.5;
         ctx.stroke();
 
-        // Razor-sharp inner white bevel rim & dark seam outline
+        // Viền vát trắng sắc nét bên trong & đường viền nối tối màu
         ctx.beginPath();
         ctx.moveTo(innerPts[0][0] + 0.5, innerPts[0][1]);
         for (let i = 1; i < innerPts.length; i += 1) {
@@ -166,7 +166,7 @@ export default function GameTopBar({
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        // 3 crisp slanted dark armor vents at the upper-right shoulder
+        // 3 khe giáp tối vát chéo sắc nét ở vai trên bên phải
         const ventBaseX = wedgeRight - 15;
         const ventY = 5;
         const ventH = Math.max(9, Math.round(h * 0.16));
@@ -187,7 +187,7 @@ export default function GameTopBar({
         ctx.restore();
       }
 
-      // Metallic silver-steel bottom trim rail + gliding specular glint
+      // Thanh viền đáy thép bạc kim loại + tia phản quang lướt ngang
       const railY = h - 3;
       const railGrad = ctx.createLinearGradient(0, railY, w, railY);
       railGrad.addColorStop(0, '#5a94c9');
@@ -227,7 +227,7 @@ export default function GameTopBar({
     };
   }, [active, showBack]);
 
-  // Three.js WebGL ambient cyber-energy particle drift & subtle prism sweep across the top bar
+  // Hạt năng lượng cyber trôi nổi & vệt lăng kính nhẹ bằng Three.js WebGL trên thanh trên cùng
   useEffect(() => {
     if (!active) return undefined;
     const host = webglHostRef.current;
@@ -267,7 +267,7 @@ export default function GameTopBar({
         host.innerHTML = '';
         host.appendChild(renderer.domElement);
 
-        // Drifting 3D cyber-energy motes
+        // Các hạt năng lượng cyber 3D trôi nổi
         const count = 42;
         const positions = new Float32Array(count * 3);
         const colors = new Float32Array(count * 3);
@@ -295,7 +295,7 @@ export default function GameTopBar({
         scene.add(points);
         disposables.push(pointsGeo, pointsMat);
 
-        // Sleek orbiting 3D specular ribbon accent on the far left/center-left
+        // Dải ruy-băng phản quang 3D mảnh chuyển động ở phía cực trái/giữa-trái
         const ribbonGeo = new THREE.PlaneGeometry(1.9, 0.08);
         const ribbonMat = new THREE.MeshBasicMaterial({
           color: 0x52d4ff,
@@ -363,7 +363,7 @@ export default function GameTopBar({
 
         renderThree(performance.now());
       } catch {
-        // Fallback gracefully to Canvas 2D layer if WebGL is unavailable
+        // Dự phòng mượt mà về lớp Canvas 2D nếu không khả dụng WebGL
       }
     };
 
@@ -377,6 +377,7 @@ export default function GameTopBar({
         item.dispose?.();
       }
       if (renderer) {
+        renderer.forceContextLoss?.();
         renderer.dispose();
         renderer.domElement?.remove();
       }

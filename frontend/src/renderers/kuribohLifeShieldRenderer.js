@@ -61,16 +61,17 @@ function createShockRingCanvas() {
 
 async function play2DBeamFallback({ startX, startY, endX, endY, durationMs, onImpact }) {
   const canvas = document.createElement('canvas');
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const z = window.__desktopZoomFactor || 1;
+  const width = (window.innerWidth || 1280) / z;
+  const height = (window.innerHeight || 720) / z;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
   Object.assign(canvas.style, {
     position: 'fixed',
     inset: '0',
-    width: '100vw',
-    height: '100vh',
+    width: 'calc(100 * var(--vw, 1vw))',
+    height: 'calc(100 * var(--vh, 1vh))',
     pointerEvents: 'none',
     zIndex: '85'
   });
@@ -138,8 +139,8 @@ async function play2DBeamFallback({ startX, startY, endX, endY, durationMs, onIm
 }
 
 /**
- * Launches a luminous blue-white beam orb from the summoned Kuriboh to the
- * player HUD frame, morphing into the protective shield on impact.
+ * Phóng quả cầu tia sáng xanh trắng rực rỡ từ Kuriboh vừa triệu hồi tới
+ * khung HUD người chơi, biến thành lớp khiên bảo vệ khi chạm vào.
  */
 export async function playKuribohLifeShieldBeam({
   sourceElement,
@@ -169,8 +170,9 @@ export async function playKuribohLifeShieldBeam({
     return;
   }
 
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const z = window.__desktopZoomFactor || 1;
+  const width = (window.innerWidth || 1280) / z;
+  const height = (window.innerHeight || 720) / z;
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
@@ -187,8 +189,8 @@ export async function playKuribohLifeShieldBeam({
   Object.assign(canvas.style, {
     position: 'fixed',
     inset: '0',
-    width: '100vw',
-    height: '100vh',
+    width: 'calc(100 * var(--vw, 1vw))',
+    height: 'calc(100 * var(--vh, 1vh))',
     pointerEvents: 'none',
     zIndex: '85'
   });
@@ -329,16 +331,17 @@ export async function playKuribohLifeShieldBeam({
 
 async function play2DShieldBreakFallback({ centerX, centerY, radiusPx, durationMs }) {
   const canvas = document.createElement('canvas');
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const z = window.__desktopZoomFactor || 1;
+  const width = (window.innerWidth || 1280) / z;
+  const height = (window.innerHeight || 720) / z;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
   Object.assign(canvas.style, {
     position: 'fixed',
     inset: '0',
-    width: '100vw',
-    height: '100vh',
+    width: 'calc(100 * var(--vw, 1vw))',
+    height: 'calc(100 * var(--vh, 1vh))',
     pointerEvents: 'none',
     zIndex: '86'
   });
@@ -399,8 +402,8 @@ async function play2DShieldBreakFallback({ centerX, centerY, radiusPx, durationM
 }
 
 /**
- * Plays a Three.js 3D shattering shield shell effect around the defended player frame
- * at the exact moment a direct attack collides with Kuriboh's Life Shield.
+ * Phát hiệu ứng vỏ khiên 3D vỡ tan bằng Three.js quanh khung người chơi được bảo vệ
+ * đúng khoảnh khắc đòn tấn công trực tiếp va chạm với Khiên Sinh Mệnh của Kuriboh.
  */
 export async function playKuribohLifeShieldBreak({
   targetElement,
@@ -420,8 +423,9 @@ export async function playKuribohLifeShieldBreak({
     return;
   }
 
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const z = window.__desktopZoomFactor || 1;
+  const width = (window.innerWidth || 1280) / z;
+  const height = (window.innerHeight || 720) / z;
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
@@ -438,8 +442,8 @@ export async function playKuribohLifeShieldBreak({
   Object.assign(canvas.style, {
     position: 'fixed',
     inset: '0',
-    width: '100vw',
-    height: '100vh',
+    width: 'calc(100 * var(--vw, 1vw))',
+    height: 'calc(100 * var(--vh, 1vh))',
     pointerEvents: 'none',
     zIndex: '86'
   });
@@ -465,7 +469,7 @@ export async function playKuribohLifeShieldBreak({
     ringTex.colorSpace = THREE.SRGBColorSpace;
   }
 
-  // Shockwave flash at moment of impact.
+  // Chớp sóng xung kích tại khoảnh khắc va chạm.
   const shockGeo = new THREE.PlaneGeometry(shieldRWorld * 2.8, shieldRWorld * 2.8);
   const shockMat = new THREE.MeshBasicMaterial({
     map: ringTex,
@@ -478,7 +482,7 @@ export async function playKuribohLifeShieldBreak({
   shockMesh.position.copy(centerWorld);
   scene.add(shockMesh);
 
-  // Deconstruct a low-poly icosahedron shell into individual flying triangular crystal shards!
+  // Tách lớp vỏ khối hai mươi mặt đa giác thấp thành từng mảnh pha lê tam giác bay ra!
   const shellGeo = new THREE.IcosahedronGeometry(shieldRWorld, 1).toNonIndexed();
   const posAttr = shellGeo.getAttribute('position');
   const shards = [];

@@ -41,7 +41,7 @@ function createFireCoreCanvas() {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Add swirling plasma streaks so the rotating 3D sphere looks visibly alive.
+  // Thêm các vệt plasma xoáy để khối cầu 3D đang xoay trông sống động rõ rệt.
   for (let i = 0; i < 24; i += 1) {
     const x = (Math.sin(i * 2.13) * 0.35 + 0.5) * 256;
     const y = (Math.cos(i * 1.71) * 0.35 + 0.5) * 256;
@@ -101,8 +101,9 @@ async function play2DFireballFallback({
   onImpact
 }) {
   const canvas = document.createElement('canvas');
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const z = window.__desktopZoomFactor || 1;
+  const width = (window.innerWidth || 1280) / z;
+  const height = (window.innerHeight || 720) / z;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
@@ -110,8 +111,8 @@ async function play2DFireballFallback({
   Object.assign(canvas.style, {
     position: 'fixed',
     inset: '0',
-    width: '100vw',
-    height: '100vh',
+    width: 'calc(100 * var(--vw, 1vw))',
+    height: 'calc(100 * var(--vh, 1vh))',
     pointerEvents: 'none',
     zIndex: '80'
   });
@@ -246,8 +247,9 @@ export async function playCatapultTurtleFireball({
     return;
   }
 
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const z = window.__desktopZoomFactor || 1;
+  const width = (window.innerWidth || 1280) / z;
+  const height = (window.innerHeight || 720) / z;
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({
@@ -279,8 +281,8 @@ export async function playCatapultTurtleFireball({
   Object.assign(canvas.style, {
     position: 'fixed',
     inset: '0',
-    width: '100vw',
-    height: '100vh',
+    width: 'calc(100 * var(--vw, 1vw))',
+    height: 'calc(100 * var(--vh, 1vh))',
     pointerEvents: 'none',
     zIndex: '80'
   });

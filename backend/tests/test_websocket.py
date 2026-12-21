@@ -99,7 +99,7 @@ class TestRealtimeWebSocketHubUnit(unittest.TestCase):
         self.assertEqual(delivered, 2)
         self.assertEqual(sent_a[-1], {"type": "room_update", "room": {"code": "123456", "viewer": 1}})
         self.assertEqual(sent_b[-1], {"type": "room_update", "room": {"code": "123456", "viewer": 2}})
-        # Dead socket was evicted automatically on failure
+        # Socket chết đã được tự động loại bỏ khi gửi thất bại
         self.assertEqual(hub.snapshot_counts()["users"], 2)
 
         c_a.matchmaking = True
@@ -117,7 +117,7 @@ class TestRealtimeWebSocketHubUnit(unittest.TestCase):
         self.assertEqual(sent_b[-1]["match_id"], "m-1")
         self.assertEqual(sent_b[-1]["version"], 2)
         self.assertEqual(c_b.get_match_version("m-1"), 2)
-        # Actor (user 1) was excluded
+        # Người thực hiện (user 1) đã được loại trừ
         self.assertFalse(any(m.get("type") == "duel_state" for m in sent_a))
 
 
@@ -213,7 +213,7 @@ class TestWebSocketIntegration(unittest.TestCase):
             pass
 
     def test_unauthenticated_ws_rejected_and_pvp_room_duel_matchmaking_push_realtime(self):
-        # 1. Unauthenticated /ws receives 401 error payload cleanly
+        # 1. Kết nối /ws chưa xác thực nhận payload lỗi 401 gọn gàng
         anon_ws = WsClientConn.connect(f"ws://127.0.0.1:{self.port}/ws")
         try:
             err_msg = json.loads(anon_ws.receive(timeout=2.0))
@@ -225,7 +225,7 @@ class TestWebSocketIntegration(unittest.TestCase):
         c1, cookie1 = self._make_session_cookie(101)
         c2, cookie2 = self._make_session_cookie(102)
 
-        # 2. Room creation + WS push when User 2 joins, swaps seat, and host starts PvP match
+        # 2. Tạo phòng + đẩy WS khi User 2 tham gia, đổi chỗ và chủ phòng bắt đầu trận PvP
         r_create = c1.post("/api/arena/rooms")
         self.assertEqual(r_create.status_code, 201)
         room_code = r_create.get_json()["room"]["code"]
@@ -251,7 +251,7 @@ class TestWebSocketIntegration(unittest.TestCase):
             self.assertEqual(push_start["room"]["status"], "playing")
             self.assertEqual(push_start["room"]["match_id"], match_id)
 
-            # 3. Subscribe both players to the live PvP match over WS and verify instant turn push
+            # 3. Đăng ký cả hai người chơi vào trận PvP trực tiếp qua WS và kiểm tra đẩy lượt tức thì
             ws2 = WsClientConn.connect(
                 f"ws://127.0.0.1:{self.port}/ws?channel=duel&match_id={match_id}&since_version=1",
                 headers={"Cookie": cookie2},
@@ -259,7 +259,7 @@ class TestWebSocketIntegration(unittest.TestCase):
             ws1.send(json.dumps({"type": "subscribe_duel", "match_id": match_id, "since_version": 1}))
             self._recv_type(ws2, "connected")
 
-            # Determine whose turn it currently is
+            # Xác định hiện tại đang là lượt của ai
             state1 = c1.get(f"/api/duel/state?match_id={match_id}").get_json()
             viewer1 = state1["match"].get("viewer_side") or "player"
             if state1["match"]["turn_player"] == viewer1:
@@ -278,7 +278,7 @@ class TestWebSocketIntegration(unittest.TestCase):
             self.assertGreaterEqual(duel_push["version"], 2)
             self.assertTrue(len(duel_push.get("pvp_events") or []) >= 1)
 
-            # Ephemeral live drag arrow sync relays from sender to opponent over WS
+            # Đồng bộ mũi tên kéo tạm thời trực tiếp được chuyển tiếp từ người gửi tới đối thủ qua WS
             sender_ws = ws1 if watcher_ws is ws2 else ws2
             sender_ws.send(json.dumps({
                 "type": "duel_drag_arrow",
@@ -315,7 +315,7 @@ class TestWebSocketIntegration(unittest.TestCase):
             self._close_ws(ws1)
             self._close_ws(ws2)
 
-        # 4. Matchmaking push over WS when User 2 joins queue after User 1
+        # 4. Đẩy ghép trận qua WS khi User 2 vào hàng chờ sau User 1
         ws_mm = WsClientConn.connect(
             f"ws://127.0.0.1:{self.port}/ws?matchmaking=1",
             headers={"Cookie": cookie1},

@@ -572,7 +572,7 @@ class DuelEffectTests(unittest.TestCase):
         self.assertEqual(find_card(state, normal_monster["instance_id"])[:2], ("player", "monster_zone"))
         self.assertTrue(state["normal_summon_used"]["player"])
 
-        # Can also Special Summon a second Lava Golem even after Normal Summon is used.
+        # Có thể Triệu Hồi Đặc Biệt Lava Golem thứ hai ngay cả sau khi đã dùng Triệu Hồi Thường.
         extra_opp = put(state, "ai", "monster_zone", new_card("ai-monster-2", owner="ai"))
         second_golem = put(state, "player", "hand", new_card("m-lava-golem", atk=3000))
         state = actions.apply(
@@ -1407,6 +1407,31 @@ class DuelEffectTests(unittest.TestCase):
         )
         self.assertEqual(find_card(state, light["instance_id"])[1], "banished")
         self.assertEqual(find_card(state, dark["instance_id"])[1], "banished")
+
+    def test_ai_does_not_set_non_quick_spell_face_down(self):
+        state = new_state()
+        state["turn_player"] = "ai"
+        state["phase"] = "main1"
+        actions = DuelActionEngine(self.engine)
+        normal_spell = put(
+            state,
+            "ai",
+            "hand",
+            new_card("s-pot-of-greed", category="spell", spellType="Thường"),
+        )
+
+        actions._set_ai_card(state)
+        self.assertEqual(find_card(state, normal_spell["instance_id"])[1], "hand")
+
+        quick_spell = put(
+            state,
+            "ai",
+            "hand",
+            new_card("s-mystical-space-typhoon", category="spell", spellType="Tức Thời"),
+        )
+        actions._set_ai_card(state)
+        self.assertEqual(find_card(state, quick_spell["instance_id"])[1], "spell_trap_zone")
+        self.assertTrue(find_card(state, quick_spell["instance_id"])[3]["face_down"])
         self.assertFalse(state["normal_summon_used"]["player"])
         move_card(state, chaos_emperor["instance_id"], "player", "graveyard")
         monster_reborn = put(
@@ -1426,6 +1451,8 @@ class DuelEffectTests(unittest.TestCase):
 
     def test_ai_special_summons_chaos_emperor_only_with_light_and_dark_materials(self):
         state = new_state()
+        state["turn_player"] = "ai"
+        state["phase"] = "main1"
         actions = DuelActionEngine(self.engine)
         chaos_emperor = put(
             state,
@@ -1457,6 +1484,31 @@ class DuelEffectTests(unittest.TestCase):
         self.assertTrue(summoned[3]["properly_summoned"])
         self.assertEqual(find_card(state, light["instance_id"])[1], "banished")
         self.assertEqual(find_card(state, dark["instance_id"])[1], "banished")
+
+    def test_ai_does_not_set_non_quick_spell_face_down(self):
+        state = new_state()
+        state["turn_player"] = "ai"
+        state["phase"] = "main1"
+        actions = DuelActionEngine(self.engine)
+        normal_spell = put(
+            state,
+            "ai",
+            "hand",
+            new_card("s-pot-of-greed", category="spell", spellType="Thường"),
+        )
+
+        actions._set_ai_card(state)
+        self.assertEqual(find_card(state, normal_spell["instance_id"])[1], "hand")
+
+        quick_spell = put(
+            state,
+            "ai",
+            "hand",
+            new_card("s-mystical-space-typhoon", category="spell", spellType="Tức Thời"),
+        )
+        actions._set_ai_card(state)
+        self.assertEqual(find_card(state, quick_spell["instance_id"])[1], "spell_trap_zone")
+        self.assertTrue(find_card(state, quick_spell["instance_id"])[3]["face_down"])
 
     def test_ai_normal_summons_strongest_eligible_monster_face_up_in_attack(self):
         state = new_state()
@@ -2101,6 +2153,8 @@ class DuelEffectTests(unittest.TestCase):
 
     def test_ai_summons_levianeer_and_resolves_dark_effect(self):
         state = new_state()
+        state["turn_player"] = "ai"
+        state["phase"] = "main1"
         levianeer = put(
             state,
             "ai",
@@ -5561,6 +5615,13 @@ class DuelEffectTests(unittest.TestCase):
             new_card("t-compulsory-evacuation-device", "trap", face_down=True),
         )
         enemy = put(state, "ai", "monster_zone", new_card("enemy", owner="ai"))
+        state["phase"] = "battle"
+        state["turn_player"] = "ai"
+        state["pending_battle"] = {
+            "attacker_player": "ai",
+            "attacker_instance_id": enemy["instance_id"],
+            "defender_instance_id": None,
+        }
 
         state = activate_and_resolve(
             self.engine,
@@ -5724,13 +5785,19 @@ class DuelEffectTests(unittest.TestCase):
     def test_waboku_protects_for_turn_without_cancelling_attack(self):
         state = new_state()
         state["phase"] = "battle"
-        attacker = put(state, "ai", "monster_zone", new_card("attacker", owner="ai"))
+        attacker = put(state, "ai", "monster_zone", new_card("attacker", owner="ai", atk=1800, base_atk=1800))
+        defender = put(state, "player", "monster_zone", new_card("defender", owner="player", atk=1200, base_atk=1200, position="attack"))
         trap = put(
             state,
             "player",
             "spell_trap_zone",
             new_card("t-waboku", "trap", face_down=True),
         )
+        state["pending_battle"] = {
+            "attacker_player": "ai",
+            "attacker_instance_id": attacker["instance_id"],
+            "defender_instance_id": defender["instance_id"],
+        }
 
         state = resolve_attack_trap(
             self.engine,
@@ -5748,6 +5815,67 @@ class DuelEffectTests(unittest.TestCase):
             state["players"]["player"]["graveyard"][0]["instance_id"],
             trap["instance_id"],
         )
+
+        # Không kích hoạt khi tấn công trực tiếp hoặc khi ATK của quái tấn công <= ATK/DEF của quái phòng thủ
+        direct_state = new_state()
+        direct_state["phase"] = "battle"
+        direct_att = put(direct_state, "ai", "monster_zone", new_card("attacker", owner="ai", atk=1800, base_atk=1800))
+        direct_trap = put(direct_state, "player", "spell_trap_zone", new_card("t-waboku", "trap", face_down=True))
+        direct_state["pending_battle"] = {
+            "attacker_player": "ai",
+            "attacker_instance_id": direct_att["instance_id"],
+            "defender_instance_id": None,
+        }
+        direct_after = resolve_attack_trap(
+            self.engine,
+            direct_state,
+            attacker_player="ai",
+            attacker_instance_id=direct_att["instance_id"],
+        )
+        self.assertEqual(direct_after["chain"]["status"], "closed")
+        self.assertEqual(find_card(direct_after, direct_trap["instance_id"])[1], "spell_trap_zone")
+
+        weaker_state = new_state()
+        weaker_state["phase"] = "battle"
+        weak_att = put(weaker_state, "ai", "monster_zone", new_card("attacker", owner="ai", atk=1500, base_atk=1500))
+        strong_def = put(weaker_state, "player", "monster_zone", new_card("defender", owner="player", atk=1500, base_atk=1500, position="attack"))
+        weaker_trap = put(weaker_state, "player", "spell_trap_zone", new_card("t-waboku", "trap", face_down=True))
+        weaker_state["pending_battle"] = {
+            "attacker_player": "ai",
+            "attacker_instance_id": weak_att["instance_id"],
+            "defender_instance_id": strong_def["instance_id"],
+        }
+        weaker_after = resolve_attack_trap(
+            self.engine,
+            weaker_state,
+            attacker_player="ai",
+            attacker_instance_id=weak_att["instance_id"],
+        )
+        self.assertEqual(weaker_after["chain"]["status"], "closed")
+        self.assertEqual(find_card(weaker_after, weaker_trap["instance_id"])[1], "spell_trap_zone")
+
+        # Kích hoạt khi gặp quái thú ở thế thủ nếu ATK quái tấn công > DEF quái phòng thủ
+        def_state = new_state()
+        def_state["phase"] = "battle"
+        def_state["mode"] = "pvp"
+        def_att = put(def_state, "ai", "monster_zone", new_card("attacker", owner="ai", atk=2000, base_atk=2000))
+        def_mon = put(def_state, "player", "monster_zone", new_card("defender", owner="player", def_val=1500, base_def=1500, position="defense"))
+        def_trap = put(def_state, "player", "spell_trap_zone", new_card("t-waboku", "trap", face_down=True))
+        def_state["pending_battle"] = {
+            "attacker_player": "ai",
+            "attacker_instance_id": def_att["instance_id"],
+            "defender_instance_id": def_mon["instance_id"],
+        }
+        def_after = resolve_attack_trap(
+            self.engine,
+            def_state,
+            attacker_player="ai",
+            attacker_instance_id=def_att["instance_id"],
+        )
+        while def_after["chain"]["status"] == "open":
+            def_after = self.engine.pass_priority(def_after, player=def_after["chain"]["priority_player"])
+        self.assertEqual(def_after["battle_protection"]["player"], "player")
+        self.assertEqual(find_card(def_after, def_trap["instance_id"])[1], "graveyard")
 
     def test_negate_attack_and_scrap_iron_scarecrow_apply_their_battle_effects(self):
         for card_id in ("t-negate-attack", "t-scrap-iron-scarecrow"):
@@ -6120,7 +6248,7 @@ class DuelEffectTests(unittest.TestCase):
                     )
 
     def test_trap_hole_auto_triggers_on_ai_summon_set_and_counter_chain_without_prompt(self):
-        # 1. AI normal summons or sets face-down defense -> Player's Trap Hole auto-triggers & destroys
+        # 1. AI triệu hồi thường hoặc úp phòng thủ -> Trap Hole của Người chơi tự kích hoạt & tiêu diệt
         for is_face_down_set in (False, True):
             with self.subTest(is_face_down_set=is_face_down_set):
                 state = new_state()
@@ -6156,7 +6284,7 @@ class DuelEffectTests(unittest.TestCase):
                 self.assertEqual(state["chain"]["status"], "closed")
                 self.assertEqual(find_card(state, ai_mon["instance_id"])[1], "graveyard")
                 self.assertEqual(find_card(state, trap["instance_id"])[1], "graveyard")
-                # Stage 0: AI monster appears on field first; Stage 1: Trap Hole flips face-up; Stage 2: destroyed
+                # Giai đoạn 0: quái thú AI xuất hiện trên sân trước; Giai đoạn 1: Trap Hole lật ngửa; Giai đoạn 2: bị tiêu diệt
                 stages = state["_ai_turn_stages"]
                 self.assertGreaterEqual(len(stages), 3)
                 self.assertTrue(
@@ -6173,7 +6301,7 @@ class DuelEffectTests(unittest.TestCase):
                     )["face_down"]
                 )
 
-        # 2. AI summons while AI has Seven Tools -> Trap Hole auto-triggers, AI auto-counters, Trap Hole destroyed first
+        # 2. AI triệu hồi khi AI có Seven Tools -> Trap Hole tự kích hoạt, AI tự phản đòn, Trap Hole bị hủy trước
         state = new_state()
         state["turn"] = 2
         state["turn_player"] = "ai"
@@ -6216,7 +6344,7 @@ class DuelEffectTests(unittest.TestCase):
         )
 
     def test_trap_hole_auto_triggers_on_player_face_down_set_and_low_atk_special_summon(self):
-        # Player face-down defense set
+        # Người chơi úp phòng thủ
         state = new_state()
         state["turn"] = 2
         state["turn_player"] = "player"
@@ -6244,7 +6372,7 @@ class DuelEffectTests(unittest.TestCase):
         self.assertEqual(find_card(state, player_mon["instance_id"])[1], "graveyard")
         self.assertEqual(find_card(state, ai_trap["instance_id"])[1], "graveyard")
 
-        # Player low-ATK special summon via Kaiser Vorse Raider (set ATK=500)
+        # Người chơi triệu hồi đặc biệt quái ATK thấp qua Kaiser Vorse Raider (đặt ATK=500)
         state2 = new_state()
         state2["turn"] = 2
         state2["turn_player"] = "player"
@@ -6510,7 +6638,7 @@ class DuelEffectTests(unittest.TestCase):
 
         self.assertFalse(can_declare_attack(wheel_state, "ai", chained["instance_id"]))
         self.assertFalse(can_change_battle_position(wheel_state, "ai", chained["instance_id"]))
-        # Nightmare Wheel only damages on the opponent's Standby Phase, never controller's own.
+        # Nightmare Wheel chỉ gây sát thương ở Standby Phase của đối thủ, không bao giờ ở lượt người điều khiển.
         resolve_standby_effects(wheel_state, "player")
         self.assertEqual(wheel_state["players"]["ai"]["lp"], 8000)
         resolve_standby_effects(wheel_state, "ai")
@@ -6555,6 +6683,10 @@ class DuelEffectTests(unittest.TestCase):
         )
 
         state = activate_and_resolve(self.engine, state, "player", spell)
+        self.assertEqual(state["pending_decision"]["type"], "dimension_fusion_select")
+        self.assertEqual(state["pending_decision"]["max_count"], 1)
+        complete_pending_card_selection(state, "player", [player_banished[0]["instance_id"]])
+        self.assertIsNone(state.get("pending_decision"))
 
         self.assertEqual(state["players"]["player"]["lp"], 1000)
         self.assertEqual(len(state["players"]["player"]["monster_zone"]), 5)
@@ -7319,7 +7451,7 @@ class DuelEffectTests(unittest.TestCase):
             new_card("ai-attacker", owner="ai", atk=2500, **{"def": 1200}),
             index=0,
         )
-        # Jinzo blocks Traps on attack declaration, not Quick-Play Spells.
+        # Jinzo chặn Bẫy khi tuyên bố tấn công, không chặn Ma Pháp Tức Thời.
         put(
             state,
             "ai",
@@ -7361,7 +7493,7 @@ class DuelEffectTests(unittest.TestCase):
             [shield["instance_id"]],
         )
 
-        # End opponent turn: Divine Shield protection expires.
+        # Kết thúc lượt đối thủ: hiệu ứng bảo vệ của Divine Shield hết hạn.
         resolve_end_phase_effects(state, "ai")
         state["turn"] = 3
         state["turn_player"] = "player"
@@ -7413,7 +7545,7 @@ class DuelEffectTests(unittest.TestCase):
             [ring_battle["instance_id"]],
         )
 
-        # Any effect / burn LP damage also auto-triggers Ring of Defense.
+        # Bất kỳ sát thương LP từ hiệu ứng / đốt máu nào cũng tự động kích hoạt Ring of Defense.
         ring_burn = put(
             state,
             "player",
@@ -7437,7 +7569,7 @@ class DuelEffectTests(unittest.TestCase):
         )
         self.assertEqual(state["last_ring_of_defense_events"][1]["negated_damage"], 1000)
 
-        # LP payment costs must NOT trigger Ring of Defense.
+        # Chi phí trả LP KHÔNG được kích hoạt Ring of Defense.
         ring_cost = put(
             state,
             "player",
@@ -7482,7 +7614,7 @@ class DuelEffectTests(unittest.TestCase):
         )
 
         action_engine = DuelActionEngine(self.engine)
-        # Attack 1 (direct attack): opens attack_window_chain with Rùa Điện Nam Châm option.
+        # Đòn đánh 1 (tấn công trực tiếp): mở attack_window_chain với lựa chọn Rùa Điện Nam Châm.
         state = action_engine.apply(
             state,
             player="ai",
@@ -7500,14 +7632,14 @@ class DuelEffectTests(unittest.TestCase):
             ["m-electromagnetic-turtle"],
         )
 
-        # Clicking Hủy (pass_chain) lets the attack resolve normally and keeps Turtle in GY.
+        # Bấm Hủy (pass_chain) cho phép đòn đánh phân giải bình thường và giữ Rùa trong Mộ.
         state = action_engine.apply(state, player="player", action={"type": "pass_chain"})
         self.assertEqual(state["chain"]["status"], "closed")
         self.assertEqual(state["players"]["player"]["lp"], 6500)
         self.assertEqual(state["phase"], "battle")
         self.assertEqual(find_card(state, turtle["instance_id"])[1], "graveyard")
 
-        # Attack 2: player clicks OK to activate Electromagnetic Turtle.
+        # Đòn đánh 2: người chơi bấm OK để kích hoạt Electromagnetic Turtle.
         state = action_engine.apply(
             state,
             player="ai",
@@ -7529,14 +7661,14 @@ class DuelEffectTests(unittest.TestCase):
         )
         self.assertEqual(find_card(state, turtle["instance_id"])[1], "banished")
 
-        # Resolving the chain cancels the attack, keeps LP at 6500, and jumps straight to main2.
+        # Phân giải chuỗi sẽ hủy đòn tấn công, giữ LP ở mức 6500 và nhảy thẳng sang main2.
         state = action_engine.apply(state, player="player", action={"type": "pass_chain"})
         self.assertEqual(state["chain"]["status"], "closed")
         self.assertEqual(state["players"]["player"]["lp"], 6500)
         self.assertEqual(state["phase"], "main2")
         self.assertIsNone(state.get("pending_battle"))
 
-        # Second copy in GY on a later turn cannot activate (Once per Duel).
+        # Bản sao thứ hai trong Mộ ở lượt sau không thể kích hoạt (Mỗi trận một lần).
         turtle2 = put(
             state,
             "player",
@@ -7693,7 +7825,7 @@ class DuelEffectTests(unittest.TestCase):
         )
         self.assertTrue(after_attack["players"]["player"]["spell_trap_zone"][0]["face_down"])
 
-        # When the attacker ALSO has Trap Jammer, only Trap Jammer survives the opponent-link filter.
+        # Khi bên tấn công CŨNG có Trap Jammer, chỉ Trap Jammer vượt qua bộ lọc liên kết đối thủ.
         state_with_counter = new_state()
         state_with_counter.update(
             {"mode": "pvp", "turn": 4, "turn_player": "player", "phase": "battle"}
@@ -7810,7 +7942,7 @@ class DuelEffectTests(unittest.TestCase):
     def test_mobius_randomly_destroys_up_to_two_opponent_backrow_or_field_cards_on_all_summons(self):
         actions = DuelActionEngine(self.engine)
 
-        # 1. Tribute Summon: randomly destroys up to 2 opponent Spell/Traps (face-down or face-up), never own
+        # 1. Triệu Hồi Hiến Tế: hủy ngẫu nhiên tối đa 2 Phép/Bẫy của đối thủ (úp hoặc ngửa), không bao giờ hủy bài mình
         state = new_state()
         state["normal_summon_used"] = {"player": False, "ai": False}
         tribute = put(
@@ -7870,7 +8002,7 @@ class DuelEffectTests(unittest.TestCase):
             [enemy_spell["instance_id"], enemy_trap["instance_id"]],
         )
 
-        # 2. Special Summon (via Monster Reborn) also destroys opponent's Field Spell if picked
+        # 2. Triệu Hồi Đặc Biệt (qua Monster Reborn) cũng hủy Ma Pháp Sân của đối thủ nếu bị chọn trúng
         special_state = new_state()
         reborn = put(special_state, "player", "hand", new_card("s-monster-reborn", "spell"))
         dead_mobius = put(
@@ -7899,7 +8031,7 @@ class DuelEffectTests(unittest.TestCase):
             "field_zone",
         )
 
-        # 3. Flip Summon also triggers Mobius
+        # 3. Triệu Hồi Lật cũng kích hoạt Mobius
         flip_state = new_state()
         flip_state["turn"] = 3
         set_mobius = put(
@@ -8607,7 +8739,7 @@ class DuelEffectTests(unittest.TestCase):
         self.assertIsNone(result["pending_decision"])
 
     def test_needle_worm_no_flip_effect_and_mills_five_when_destroyed_by_effect_or_battle(self):
-        # Flipping Needle Worm face-up without destroying it does NOT mill.
+        # Lật ngửa Needle Worm mà không tiêu diệt nó KHÔNG làm bỏ bài từ bộ bài.
         flip_state = new_state()
         worm = put(
             flip_state,
@@ -8626,7 +8758,7 @@ class DuelEffectTests(unittest.TestCase):
         self.assertEqual(len(flip_result["players"]["ai"]["deck"]), 6)
         self.assertEqual(flip_result["players"]["ai"]["graveyard"], [])
 
-        # Destroying Needle Worm by card effect (face-up or face-down) mills top 5 opponent deck cards.
+        # Tiêu diệt Needle Worm bằng hiệu ứng bài (ngửa hoặc úp) làm bỏ 5 lá trên cùng bộ bài đối thủ.
         effect_state = new_state()
         worm_effect = put(
             effect_state,
@@ -8655,7 +8787,7 @@ class DuelEffectTests(unittest.TestCase):
             ["player-deck-0"],
         )
 
-        # Destroying Needle Worm in battle (e.g. face-up Attack) also mills top 5 opponent deck cards.
+        # Tiêu diệt Needle Worm trong chiến đấu (ví dụ ngửa Công) cũng làm bỏ 5 lá trên cùng bộ bài đối thủ.
         battle_state = new_state()
         battle_state["turn"] = 2
         battle_state["phase"] = "battle"
@@ -8694,7 +8826,7 @@ class DuelEffectTests(unittest.TestCase):
         )
 
     def test_cyber_jar_no_flip_effect_and_triggers_when_destroyed_into_graveyard(self):
-        # Flip Summoning Cyber Jar does NOT trigger its effect anymore.
+        # Triệu Hồi Lật Cyber Jar KHÔNG còn kích hoạt hiệu ứng của nó nữa.
         flip_state = new_state()
         flip_jar = put(
             flip_state,
@@ -8717,8 +8849,8 @@ class DuelEffectTests(unittest.TestCase):
         self.assertEqual(len(flip_result["players"]["player"]["deck"]), 5)
         self.assertEqual(len(flip_result["players"]["ai"]["deck"]), 5)
 
-        # Destroying Cyber Jar into GY destroys all opponent's monsters (not own), draws 5 each,
-        # and summons only drawn Level <= 4 monsters in Attack Position.
+        # Tiêu diệt Cyber Jar vào Mộ sẽ hủy toàn bộ quái thú đối thủ (không hủy của mình), mỗi bên rút 5 lá,
+        # và chỉ triệu hồi các quái thú Cấp <= 4 rút được ở Thế Công.
         state = new_state()
         state["turn"] = 2
         state["turn_player"] = "ai"
@@ -8741,7 +8873,7 @@ class DuelEffectTests(unittest.TestCase):
         opp_mon_2 = put(state, "ai", "monster_zone", new_card("opp-mon-2", owner="ai", face_down=True))
         ai_raigeki = put(state, "ai", "hand", new_card("s-raigeki", "spell", owner="ai"))
 
-        # Top 5 draws from deck (popped from end of list): 2 Lv<=4 monsters, 1 Lv7 monster, 2 spells
+        # 5 lá rút trên cùng bộ bài (lấy từ cuối danh sách): 2 quái Cấp <= 4, 1 quái Cấp 7, 2 Phép
         p_lv7 = new_card("p-lv7", level=7, atk=2500)
         p_lv4 = new_card("p-lv4", level=4, atk=1700)
         p_lv2 = new_card("p-lv2", level=2, atk=800)
@@ -8766,7 +8898,7 @@ class DuelEffectTests(unittest.TestCase):
         action_engine._resolve_pending_card_triggers(resolved)
 
         self.assertEqual(find_card(resolved, jar["instance_id"])[1], "graveyard")
-        self.assertEqual(find_card(resolved, own_survivor["instance_id"])[1], "graveyard")  # destroyed by AI's Raigeki
+        self.assertEqual(find_card(resolved, own_survivor["instance_id"])[1], "graveyard")  # bị Raigeki của AI tiêu diệt
         self.assertEqual(find_card(resolved, opp_mon_1["instance_id"])[1], "graveyard")
         self.assertEqual(find_card(resolved, opp_mon_2["instance_id"])[1], "graveyard")
         self.assertEqual(find_card(resolved, pre_hand_low["instance_id"])[1], "hand")
@@ -8789,7 +8921,7 @@ class DuelEffectTests(unittest.TestCase):
             [p_lv2["instance_id"], p_lv4["instance_id"], a_lv3["instance_id"]],
         )
 
-        # Own monster remains intact when Cyber Jar is destroyed by battle without Raigeki.
+        # Quái thú của mình vẫn còn nguyên khi Cyber Jar bị tiêu diệt trong chiến đấu mà không có Raigeki.
         battle_state = new_state()
         battle_state["turn"] = 2
         battle_state["turn_player"] = "ai"
@@ -9929,18 +10061,19 @@ class DuelEffectTests(unittest.TestCase):
     def test_heavy_storm_duster_destroys_up_to_two_spell_traps_on_both_fields(self):
         state = new_state()
         state["turn"] = 2
+        state["turn_player"] = "ai"
         own_spell = put(
             state,
             "player",
             "spell_trap_zone",
             new_card("own-spell", "spell"),
         )
-        opponent_trap = put(
-            state,
-            "ai",
-            "spell_trap_zone",
-            new_card("opponent-trap", "trap", owner="ai"),
-        )
+        pot_of_greed = new_card("s-pot-of-greed", "spell", owner="ai")
+        state["players"]["ai"]["hand"] = [pot_of_greed]
+        state["players"]["ai"]["deck"] = [
+            new_card("ai-draw-1", owner="ai"),
+            new_card("ai-draw-2", owner="ai"),
+        ]
         untouched_monster = put(state, "ai", "monster_zone", new_card("monster", owner="ai"))
         storm_duster = put(
             state,
@@ -9957,13 +10090,21 @@ class DuelEffectTests(unittest.TestCase):
         action_engine = DuelActionEngine(self.engine)
         state = action_engine.apply(
             state,
+            player="ai",
+            action={
+                "type": "activate_effect",
+                "source_instance_id": pot_of_greed["instance_id"],
+            },
+        )
+        state = action_engine.apply(
+            state,
             player="player",
             action={
                 "type": "activate_effect",
                 "source_instance_id": storm_duster["instance_id"],
                 "target_instance_ids": [
                     own_spell["instance_id"],
-                    opponent_trap["instance_id"],
+                    pot_of_greed["instance_id"],
                 ],
             },
         )
@@ -9980,8 +10121,9 @@ class DuelEffectTests(unittest.TestCase):
         )
         self.assertEqual(
             [card["instance_id"] for card in state["players"]["ai"]["graveyard"]],
-            [opponent_trap["instance_id"]],
+            [pot_of_greed["instance_id"]],
         )
+        self.assertEqual(len(state["players"]["ai"]["hand"]), 0)
         self.assertEqual(
             state["players"]["ai"]["monster_zone"][0]["instance_id"],
             untouched_monster["instance_id"],
@@ -10657,12 +10799,12 @@ class DuelEffectTests(unittest.TestCase):
         self.assertEqual(find_card(state, dice["instance_id"])[1], "graveyard")
 
     def test_dicephoon_roll_5_destroys_up_to_two_opponent_monsters_and_fizzles_when_empty(self):
-        # Roll 5 with 2 opponent monsters (1 face-up, 1 face-down): destroys both.
+        # Tung xúc xắc ra 5 khi có 2 quái thú đối thủ (1 ngửa, 1 úp): tiêu diệt cả hai.
         state = new_state()
         dice = put(state, "player", "hand", new_card("s-dicephoon", "spell"))
         opp_mon_1 = put(state, "ai", "monster_zone", new_card("opp-1", owner="ai", face_down=False))
         opp_mon_2 = put(state, "ai", "monster_zone", new_card("opp-2", owner="ai", face_down=True))
-        engine = DuelEffectEngine(build_effect_registry(random_source=lambda: 0.7))  # roll = 5
+        engine = DuelEffectEngine(build_effect_registry(random_source=lambda: 0.7))  # xúc xắc = 5
         state = engine.activate(
             state,
             player="player",
@@ -10683,7 +10825,7 @@ class DuelEffectTests(unittest.TestCase):
         self.assertEqual(find_card(state, opp_mon_2["instance_id"])[1], "graveyard")
         self.assertEqual(find_card(state, dice["instance_id"])[1], "graveyard")
 
-        # Roll 2..4 or 5 with NO valid opponent targets: moves straight to Graveyard with no pending_decision.
+        # Tung ra 2..4 hoặc 5 khi KHÔNG có mục tiêu hợp lệ phía đối thủ: đi thẳng vào Mộ và không có pending_decision.
         empty_state = new_state()
         dice_empty = put(empty_state, "player", "hand", new_card("s-dicephoon", "spell"))
         empty_state = engine.activate(
@@ -10704,8 +10846,9 @@ class DuelEffectTests(unittest.TestCase):
         own_set_trap = put(state, "player", "spell_trap_zone", new_card("t-soul-shield", "trap", face_down=True))
         ai_spell = put(state, "ai", "spell_trap_zone", new_card("s-dark-hole", "spell", owner="ai", face_down=False))
         ai_set_trap = put(state, "ai", "spell_trap_zone", new_card("t-mirror-force", "trap", owner="ai", face_down=True))
+        ai_set_spell = put(state, "ai", "spell_trap_zone", new_card("s-mystical-space-typhoon", "spell", owner="ai", face_down=True))
 
-        engine = DuelEffectEngine(build_effect_registry(random_source=lambda: 0.4))  # roll = 3
+        engine = DuelEffectEngine(build_effect_registry(random_source=lambda: 0.4))  # xúc xắc = 3
         state = engine.activate(
             state,
             player="player",
@@ -10724,26 +10867,28 @@ class DuelEffectTests(unittest.TestCase):
         self.assertEqual(pending["max_count"], 3)
         self.assertEqual(pending["dice_roll"], 3)
         self.assertNotIn(provisions["instance_id"], pending["eligible_target_instance_ids"])
+        self.assertNotIn(own_spell["instance_id"], pending["eligible_target_instance_ids"])
+        self.assertNotIn(own_set_trap["instance_id"], pending["eligible_target_instance_ids"])
 
         with self.assertRaises(DuelRuleError):
             complete_pending_card_selection(
                 state,
                 "player",
-                [provisions["instance_id"], own_set_trap["instance_id"], ai_spell["instance_id"]],
+                [own_set_trap["instance_id"], ai_spell["instance_id"], ai_set_trap["instance_id"]],
             )
 
         complete_pending_card_selection(
             state,
             "player",
-            [own_set_trap["instance_id"], ai_spell["instance_id"], ai_set_trap["instance_id"]],
+            [ai_spell["instance_id"], ai_set_trap["instance_id"], ai_set_spell["instance_id"]],
         )
         self.assertIsNone(state.get("pending_decision"))
         self.assertEqual(state["players"]["player"]["lp"], 11000)
-        self.assertEqual(find_card(state, own_set_trap["instance_id"])[1], "graveyard")
-        self.assertFalse(find_card(state, own_set_trap["instance_id"])[3].get("face_down", False))
+        self.assertEqual(find_card(state, own_set_trap["instance_id"])[1], "spell_trap_zone")
         self.assertEqual(find_card(state, ai_spell["instance_id"])[1], "graveyard")
         self.assertEqual(find_card(state, ai_set_trap["instance_id"])[1], "graveyard")
         self.assertFalse(find_card(state, ai_set_trap["instance_id"])[3].get("face_down", False))
+        self.assertEqual(find_card(state, ai_set_spell["instance_id"])[1], "graveyard")
         self.assertEqual(find_card(state, own_spell["instance_id"])[1], "spell_trap_zone")
         self.assertEqual(find_card(state, provisions["instance_id"])[1], "graveyard")
 
@@ -10751,9 +10896,10 @@ class DuelEffectTests(unittest.TestCase):
         state = new_state()
         provisions = put(state, "player", "hand", new_card("s-emergency-provisions", "spell"))
         own_set = put(state, "player", "spell_trap_zone", new_card("t-soul-shield", "trap", face_down=True))
-        ai_set = put(state, "ai", "spell_trap_zone", new_card("t-mirror-force", "trap", owner="ai", face_down=True))
+        ai_set_1 = put(state, "ai", "spell_trap_zone", new_card("t-mirror-force", "trap", owner="ai", face_down=True))
+        ai_set_2 = put(state, "ai", "spell_trap_zone", new_card("s-dark-hole", "spell", owner="ai", face_down=True))
 
-        engine = DuelEffectEngine(build_effect_registry(random_source=lambda: 0.7))  # roll = 5
+        engine = DuelEffectEngine(build_effect_registry(random_source=lambda: 0.7))  # xúc xắc = 5
         state = engine.activate(
             state,
             player="player",
@@ -10766,8 +10912,10 @@ class DuelEffectTests(unittest.TestCase):
         self.assertEqual(state["last_dice_roll"]["value"], 5)
         self.assertEqual(state["pending_decision"]["min_count"], 2)
         self.assertEqual(state["pending_decision"]["max_count"], 2)
-        complete_pending_card_selection(state, "player", [own_set["instance_id"], ai_set["instance_id"]])
+        self.assertNotIn(own_set["instance_id"], state["pending_decision"]["eligible_target_instance_ids"])
+        complete_pending_card_selection(state, "player", [ai_set_1["instance_id"], ai_set_2["instance_id"]])
         self.assertEqual(state["players"]["player"]["lp"], 10000)
+        self.assertEqual(find_card(state, own_set["instance_id"])[1], "spell_trap_zone")
         self.assertEqual(find_card(state, provisions["instance_id"])[1], "graveyard")
 
         empty_state = new_state()
@@ -13015,7 +13163,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(len(after_set["players"]["player"]["hand"]), 3)
         self.assertEqual(len(after_set["players"]["player"]["deck"]), 2)
 
-        # Second attack in the same turn resolves normally (once-per-turn guard).
+        # Đòn đánh thứ hai trong cùng lượt phân giải bình thường (cơ chế chặn mỗi lượt một lần).
         self.actions._attack(
             after_set,
             "ai",
@@ -13059,7 +13207,7 @@ class DuelAiTurnTests(unittest.TestCase):
             new_card("ai-atk-2", owner="ai", atk=2000, **{"def": 1800}, position="attack"),
         )
 
-        # AI declares attack while Player has Kuriboh in hand -> opens attack-declaration chain.
+        # AI tuyên bố tấn công khi Người chơi có Kuriboh trên tay -> mở chuỗi tuyên bố tấn công.
         self.actions._attack(
             state,
             "ai",
@@ -13075,7 +13223,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(len(options), 1)
         self.assertEqual(options[0]["card_id"], "m-kuriboh")
 
-        # Step 1: Player queues Kuriboh onto the Chain -> stays open for Step 2 resolution.
+        # Bước 1: Người chơi đưa Kuriboh vào Chuỗi -> vẫn mở để chờ Bước 2 phân giải.
         after_step_1 = self.actions.apply(
             state,
             player="player",
@@ -13091,7 +13239,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(find_card(after_step_1, kuriboh["instance_id"])[1], "hand")
         self.assertEqual(after_step_1["players"]["player"]["lp"], 8000)
 
-        # Step 2: Player clicks Giải quyết (pass_chain) -> Kuriboh goes to GY, monsters survive, LP damage applies.
+        # Bước 2: Người chơi bấm Giải quyết (pass_chain) -> Kuriboh vào Mộ, quái thú sống sót, sát thương LP vẫn áp dụng.
         after_step_2 = self.actions.apply(
             after_step_1,
             player="player",
@@ -13103,7 +13251,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(find_card(after_step_2, defender["instance_id"])[1], "monster_zone")
         self.assertEqual(after_step_2["players"]["player"]["lp"], 7000)
 
-        # Second AI attack in the same turn also does not destroy defender, while LP loss still applies.
+        # Đòn đánh thứ hai của AI trong cùng lượt cũng không tiêu diệt quái phòng thủ, trong khi vẫn bị trừ LP.
         self.actions._attack(
             after_step_2,
             "ai",
@@ -13392,7 +13540,7 @@ class DuelAiTurnTests(unittest.TestCase):
             action={"type": "summon", "instance_id": dark["instance_id"], "zone_index": 0, "position": "attack"},
         )
 
-        # Spell 1 (Pot of Greed by AI) -> White (summoned first) increments before Dark!
+        # Phép 1 (Pot of Greed do AI dùng) -> White (triệu hồi trước) tăng điểm đếm trước Dark!
         pot = new_card("s-pot-of-greed", "spell", owner="ai")
         put(state, "ai", "hand", pot)
         put(state, "ai", "deck", new_card("ai-d1", owner="ai"))
@@ -13412,7 +13560,7 @@ class DuelAiTurnTests(unittest.TestCase):
             ["m-skilled-white-magician", "m-skilled-dark-magician"],
         )
 
-        # Spell 2 (negated by Dark Bribe) -> no counter increment!
+        # Phép 2 (bị Dark Bribe vô hiệu hóa) -> không tăng bộ đếm!
         seal = new_card("s-the-seal-of-orichalcos", "spell", owner="ai")
         put(state, "ai", "hand", seal)
         bribe = new_card("t-dark-bribe", "trap", owner="player", face_down=True, set_turn=0)
@@ -13432,7 +13580,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(find_card(state, white["instance_id"])[3]["spell_counters"], 1)
         self.assertEqual(find_card(state, dark["instance_id"])[3]["spell_counters"], 1)
 
-        # Spell 3 (Swords of Revealing Light resolves cleanly — stays on field, still counts!)
+        # Phép 3 (Swords of Revealing Light phân giải trọn vẹn — ở lại trên sân, vẫn được tính!)
         swords = new_card("s-swords-of-revealing-light", "spell", owner="ai")
         put(state, "ai", "hand", swords)
         state = self.actions.apply(
@@ -13460,7 +13608,7 @@ class DuelAiTurnTests(unittest.TestCase):
         )
         find_card(state, white["instance_id"])[3]["spell_counters"] = 2
 
-        # Way A: no Buster Blader in grave/deck/hand -> stays on field at 3 counters!
+        # Cách A: không có Buster Blader trong Mộ/bộ bài/tay -> ở lại trên sân với 3 bộ đếm!
         pot1 = new_card("s-pot-of-greed", "spell", owner="player")
         put(state, "player", "hand", pot1)
         put(state, "player", "deck", new_card("p-d1", owner="player"))
@@ -13475,7 +13623,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(find_card(state, white["instance_id"])[3]["spell_counters"], 3)
         self.assertFalse(state["last_spell_counter_events"][-1]["triggered_summon"])
 
-        # Add Buster Blader to hand, deck, AND grave -> must pick Graveyard first!
+        # Thêm Buster Blader vào tay, bộ bài VÀ Mộ -> phải ưu tiên chọn Mộ trước!
         bb_hand = new_card("m-buster-blader", owner="player", atk=2600, **{"def": 2300})
         bb_deck = new_card("m-buster-blader", owner="player", atk=2600, **{"def": 2300})
         bb_grave = new_card("m-buster-blader", owner="player", atk=2600, **{"def": 2300})
@@ -13519,7 +13667,7 @@ class DuelAiTurnTests(unittest.TestCase):
         )
         self.assertEqual(state.get("kuriboh_life_shield", {}).get("player", 0), 0)
 
-        # Turn 3 Player Flip Summons k_set + summons k2 face-up!
+        # Lượt 3 Người chơi Triệu Hồi Lật k_set + triệu hồi ngửa k2!
         state["turn"] = 3
         state["turn_player"] = "player"
         state["phase"] = "main1"
@@ -13541,7 +13689,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(state["kuriboh_life_shield"]["player"], 2)
         self.assertEqual(len(state["last_kuriboh_life_shield_events"]), 2)
 
-        # Clear player monsters and have AI direct-attack -> blocks with shield 2->1!
+        # Dọn sạch quái thú người chơi và cho AI tấn công trực tiếp -> chặn bằng khiên 2->1!
         state["players"]["player"]["monster_zone"] = [None] * 5
         attacker = new_card("m-blue-eyes-white-dragon", owner="ai", atk=3000, **{"def": 2500})
         put(state, "ai", "monster_zone", attacker)
@@ -13765,7 +13913,7 @@ class DuelAiTurnTests(unittest.TestCase):
                 "defender_instance_id": stronger["instance_id"],
             },
         )
-        # Resolve AI Waboku if chained, then resolve battle.
+        # Phân giải Waboku của AI nếu được nối chuỗi, sau đó phân giải giao chiến.
         while state["chain"]["status"] == "open":
             prio = state["chain"]["priority_player"]
             if prio == "ai":
@@ -13786,8 +13934,8 @@ class DuelAiTurnTests(unittest.TestCase):
         if state.get("pending_battle", {}).get("awaiting_resolution"):
             state = self.actions.apply(state, player="player", action={"type": "resolve_battle"})
 
-        # AI defender is protected by Waboku; player attacking Revival Jam was destroyed
-        # by battle damage calculation and must revive in face-up defense position.
+        # Quái phòng thủ của AI được Waboku bảo vệ; Revival Jam tấn công của người chơi bị tiêu diệt
+        # do tính toán sát thương chiến đấu và phải hồi sinh ở thế thủ ngửa.
         found_jam = find_card(state, jam["instance_id"])
         self.assertIsNotNone(found_jam)
         self.assertEqual(found_jam[1], "monster_zone")
@@ -13796,7 +13944,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(find_card(state, stronger["instance_id"])[1], "monster_zone")
 
     def test_morphing_jar_triggers_when_destroyed_as_attacker_but_not_when_surviving(self):
-        # Case 1: destroyed by attacking into stronger monster -> discard & draw 5
+        # Trường hợp 1: bị tiêu diệt khi tấn công vào quái thú mạnh hơn -> bỏ bài & rút 5 lá
         state = new_state()
         state.update({"turn": 2, "turn_player": "player", "phase": "battle"})
         jar = put(
@@ -13833,7 +13981,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(len(state["players"]["player"]["hand"]), 5)
         self.assertEqual(len(state["players"]["ai"]["hand"]), 5)
 
-        # Case 2: survives battle (weak opponent monster) -> does NOT trigger Morphing Jar
+        # Trường hợp 2: sống sót sau giao chiến (quái đối thủ yếu) -> KHÔNG kích hoạt Morphing Jar
         state2 = new_state()
         state2.update({"turn": 2, "turn_player": "player", "phase": "battle"})
         jar2 = put(
@@ -13929,7 +14077,7 @@ class DuelAiTurnTests(unittest.TestCase):
         )
         state = resolve_action_chain(self.actions, state)
 
-        # Face-up Palladium Oracle Mana stays protected, but face-down monsters are wiped cleanly.
+        # Palladium Oracle Mana ngửa vẫn được bảo vệ, nhưng các quái thú úp bị quét sạch.
         self.assertEqual(find_card(state, mana["instance_id"])[1], "monster_zone")
         self.assertEqual(find_card(state, fd_spellcaster["instance_id"])[1], "graveyard")
         self.assertEqual(find_card(state, fd_dragon["instance_id"])[1], "graveyard")
@@ -13988,8 +14136,8 @@ class DuelAiTurnTests(unittest.TestCase):
             if state.get("chain", {}).get("status") == "closed" and state.get("_pending_ai_turn"):
                 self.actions._resume_ai_main_phase(state)
 
-        # Trap Jammer negated & destroyed Scarecrow, then Gravity Bind immediately activated
-        # on the same attack so defender took 0 damage and survives.
+        # Trap Jammer đã vô hiệu hóa & hủy Scarecrow, sau đó Gravity Bind kích hoạt ngay lập tức
+        # trong cùng đòn đánh đó nên quái phòng thủ nhận 0 sát thương và sống sót.
         self.assertEqual(find_card(state, scarecrow["instance_id"])[1], "graveyard")
         self.assertEqual(find_card(state, trap_jammer["instance_id"])[1], "graveyard")
         found_gb = find_card(state, gravity_bind["instance_id"])
@@ -13999,7 +14147,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(state["players"]["player"]["lp"], 8000)
 
     def test_mystical_space_typhoon_targets_field_spells_except_orichalcos_and_chains_to_opp_spell_trap(self):
-        # 1) Can destroy normal Field Spell, CANNOT target face-up Seal of Orichalcos.
+        # 1) Có thể hủy Ma Pháp Sân thường, KHÔNG thể nhắm vào Seal of Orichalcos đang ngửa.
         state = new_state()
         for side in ("player", "ai"):
             state["players"][side].setdefault("field_zone", [None])
@@ -14034,7 +14182,7 @@ class DuelAiTurnTests(unittest.TestCase):
                 },
             )
 
-        # 2) Set MST offers chain option targeting opponent's newly activated Spell/Trap.
+        # 2) MST đang úp cho phép lựa chọn nối chuỗi nhắm vào Phép/Bẫy đối thủ vừa kích hoạt.
         chain_state = new_state()
         chain_state.update({"turn": 2, "turn_player": "ai", "phase": "main1"})
         set_mst = put(
@@ -14144,7 +14292,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertIsNone(state.get("pending_decision"))
 
     def test_waboku_negated_by_dark_bribe_continues_face_up_and_face_down_battles(self):
-        # Case 1: Face-up defender — Dark Bribe negates and destroys Waboku, battle proceeds immediately.
+        # Trường hợp 1: Quái phòng thủ ngửa — Dark Bribe vô hiệu hóa và hủy Waboku, giao chiến tiếp tục ngay lập tức.
         state = new_state()
         state.update({"turn": 3, "turn_player": "player", "phase": "battle"})
         attacker = put(
@@ -14201,8 +14349,8 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(find_card(state, waboku["instance_id"])[1], "graveyard")
         self.assertEqual(find_card(state, defender["instance_id"])[1], "graveyard")
 
-        # Case 2: Face-down defender — Dark Bribe negates and destroys Waboku, reveals defender,
-        # and resolve_battle completes the battle and destroys the defender.
+        # Trường hợp 2: Quái phòng thủ úp — Dark Bribe vô hiệu hóa và hủy Waboku, lật ngửa quái phòng thủ,
+        # và resolve_battle hoàn tất giao chiến rồi tiêu diệt quái phòng thủ.
         fd_state = new_state()
         fd_state.update({"turn": 3, "turn_player": "player", "phase": "battle"})
         fd_att = put(
@@ -14311,7 +14459,7 @@ class DuelAiTurnTests(unittest.TestCase):
             ),
         )
 
-        # AI activates Burst Stream of Destruction: Lacooda negates it, keeps all player monsters, draws 3, and Blue-Eyes is NOT attack-locked.
+        # AI kích hoạt Burst Stream of Destruction: Lacooda vô hiệu hóa nó, giữ nguyên toàn bộ quái thú người chơi, rút 3 lá, và Blue-Eyes KHÔNG bị khóa tấn công.
         state = self.actions.apply(
             state,
             player="ai",
@@ -14338,7 +14486,7 @@ class DuelAiTurnTests(unittest.TestCase):
             "s-burst-stream-of-destruction",
         )
 
-        # Once per turn already consumed: a second Burst Stream in the same turn is NOT negated.
+        # Đã dùng hết giới hạn mỗi lượt một lần: Burst Stream thứ hai trong cùng lượt KHÔNG bị vô hiệu hóa.
         state = self.actions.apply(
             state,
             player="ai",
@@ -14392,7 +14540,7 @@ class DuelAiTurnTests(unittest.TestCase):
         )
         state["players"]["ai"]["hand"] = [pot, mobius]
 
-        # Opponent activating Pot of Greed does not affect player's field, so Lacooda does NOT trigger.
+        # Đối thủ kích hoạt Pot of Greed không ảnh hưởng tới sân người chơi, nên Lacooda KHÔNG kích hoạt.
         state = self.actions.apply(
             state,
             player="ai",
@@ -14407,7 +14555,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(len(state["players"]["ai"]["hand"]), 3)
         self.assertEqual(state.get("last_lacooda_events", []), [])
 
-        # AI Tribute Summons Mobius -> tries to destroy player's backrow -> Lacooda negates it and draws 3!
+        # AI Triệu Hồi Hiến Tế Mobius -> cố hủy hàng sau của người chơi -> Lacooda vô hiệu hóa và rút 3 lá!
         state = self.actions.apply(
             state,
             player="ai",
@@ -14423,7 +14571,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(state.get("last_mobius_triggers", []), [])
         self.assertEqual(len(state["players"]["player"]["hand"]), 3)
 
-        # Next turn: Player's delayed field selection (e.g. Twin Twisters) against AI's face-up unused Lacooda is also negated.
+        # Lượt sau: lựa chọn mục tiêu trên sân có độ trễ của Người chơi (ví dụ Twin Twisters) nhắm vào Lacooda ngửa chưa dùng của AI cũng bị vô hiệu hóa.
         state.update({"turn": 5, "turn_player": "player", "phase": "main1"})
         state["players"]["ai"]["deck"] = [
             new_card(f"m-ai-next-{i}", owner="ai") for i in range(6)
@@ -14526,7 +14674,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(len(state["players"]["player"]["hand"]), 3)
         self.assertFalse(state["over"])
 
-        # Bound monster cannot attack, change position, activate effects, be tributed, or be attacked.
+        # Quái thú bị trói không thể tấn công, đổi thế, kích hoạt hiệu ứng, bị hiến tế, hoặc bị tấn công.
         self.assertFalse(can_declare_attack(state, "ai", ai_monster["instance_id"]))
         self.assertFalse(can_change_battle_position(state, "ai", ai_monster["instance_id"]))
         with self.assertRaises(DuelRuleError):
@@ -14553,7 +14701,7 @@ class DuelAiTurnTests(unittest.TestCase):
                     "defender_instance_id": ai_monster["instance_id"],
                 },
             )
-        # Player can direct attack when AI controls no other monsters.
+        # Người chơi có thể tấn công trực tiếp khi AI không điều khiển quái thú nào khác.
         state = self.actions.apply(
             state,
             player="player",
@@ -14582,7 +14730,7 @@ class DuelAiTurnTests(unittest.TestCase):
         ring["target_instance_id"] = player_mon["instance_id"]
         ring["nibelung_activator"] = "ai"
 
-        # Case 1: Draw 1 monster + 1 spell -> auto-discard the monster and record event.
+        # Trường hợp 1: Rút 1 quái thú + 1 phép -> tự động bỏ quái thú và ghi nhận sự kiện.
         state["turn"] = 3
         state["turn_player"] = "player"
         state["phase"] = "draw"
@@ -14597,7 +14745,7 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertEqual(one_mon_state["players"]["player"]["graveyard"][-1]["instance_id"], mon_draw["instance_id"])
         self.assertEqual(len(one_mon_state["last_nibelung_draw_events"]), 1)
 
-        # Case 2: Draw 2 monsters -> pending_decision prompts to pick 1 of the 2.
+        # Trường hợp 2: Rút 2 quái thú -> pending_decision yêu cầu chọn 1 trong 2 lá.
         state2 = new_state()
         ring2 = put(
             state2,
@@ -14634,6 +14782,86 @@ class DuelAiTurnTests(unittest.TestCase):
         self.assertIsNone(done_state["pending_decision"])
         self.assertEqual(done_state["players"]["player"]["graveyard"][-1]["instance_id"], mon_b["instance_id"])
         self.assertEqual(done_state["players"]["player"]["hand"][0]["instance_id"], mon_a["instance_id"])
+
+    def test_nibelungs_ring_negates_slifer_thunderforce_and_stats(self):
+        state = new_state()
+        state["turn_player"] = "player"
+        state["phase"] = "main1"
+        slifer = put(
+            state,
+            "ai",
+            "monster_zone",
+            new_card("m-slifer-the-sky-dragon", "monster", atk=0, owner="ai"),
+        )
+        put(state, "ai", "hand", new_card("ai-h1"))
+        put(state, "ai", "hand", new_card("ai-h2"))
+        ring = put(
+            state,
+            "player",
+            "hand",
+            new_card("s-nibelungs-ring", "spell", owner="player"),
+        )
+        state = self.engine.activate(
+            state,
+            player="player",
+            source_instance_id=ring["instance_id"],
+            effect_id="activate",
+            target_instance_ids=(slifer["instance_id"],),
+        )
+        state = resolve_action_chain(self.actions, state)
+        self.assertEqual(current_stats(state, slifer["instance_id"])["atk"], 0)
+        kuriboh = put(
+            state,
+            "player",
+            "hand",
+            new_card("m-kuriboh", "monster", atk=300, owner="player"),
+        )
+        after_summon = self.actions.apply(
+            state,
+            player="player",
+            action={
+                "type": "summon",
+                "instance_id": kuriboh["instance_id"],
+                "zone_index": 0,
+                "position": "attack",
+            },
+        )
+        self.assertEqual(find_card(after_summon, kuriboh["instance_id"])[1], "monster_zone")
+        self.assertEqual(after_summon.get("last_slifer_triggers", []), [])
+
+    def test_magic_cylinder_breaks_attacker_kuriboh_shield_instead_of_lp(self):
+        state = new_state()
+        state.update({"turn": 2, "turn_player": "player", "phase": "battle"})
+        state.setdefault("kuriboh_life_shield", {"player": 0, "ai": 0})["player"] = 1
+        attacker = put(
+            state,
+            "player",
+            "monster_zone",
+            new_card("m-blue-eyes-white-dragon", "monster", atk=3000, owner="player"),
+        )
+        cylinder = put(
+            state,
+            "ai",
+            "spell_trap_zone",
+            new_card("t-magic-cylinder", "trap", owner="ai", face_down=True, set_turn=1),
+        )
+        state["pending_battle"] = {
+            "attacker_player": "player",
+            "attacker_instance_id": attacker["instance_id"],
+            "defender_instance_id": None,
+        }
+        state = self.engine.activate(
+            state,
+            player="ai",
+            source_instance_id=cylinder["instance_id"],
+            effect_id="attack",
+        )
+        resolved = resolve_action_chain(self.actions, state)
+        self.assertEqual(resolved["players"]["player"]["lp"], 8000)
+        self.assertEqual(resolved["kuriboh_life_shield"]["player"], 0)
+        self.assertEqual(len(resolved["last_life_shield_break_events"]), 1)
+        self.assertIsNone(resolved.get("pending_battle"))
+        self.assertIn(attacker["instance_id"], resolved["attacked"]["player"])
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ from copy import deepcopy
 import logging
 import json
 import os
+import random
 import re
 import secrets
 import threading
@@ -11,6 +12,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import unicodedata
+from urllib.parse import unquote
 
 import pyodbc
 from dotenv import load_dotenv
@@ -24,9 +26,9 @@ except ImportError:  # pragma: no cover - optional in environments without flask
 
 from ws_hub import RealtimeWebSocketHub
 
-from duel.duel_actions import DuelActionEngine
+from duel.duel_actions import DuelActionEngine, MAX_HAND_SIZE
 from duel.duel_ai import filter_chain_response_options_for_player
-from duel.duel_effects import build_effect_registry
+from duel.duel_effects import build_effect_registry, complete_pending_discard
 from duel.duel_engine import (
     DuelEffectEngine,
     DuelRuleError,
@@ -107,7 +109,65 @@ INVENTORY_ITEMS = {
         "image": "assets/images/items/exp.png",
         "usable": True,
     },
+    "avatar_chibi_yugi_1": {
+        "name": "Vua Trò Chơi Tí Hon",
+        "description": "Ảnh đại diện Muto Yugi phiên bản Chibi Tinh Nghịch.",
+        "image": "assets/images/avatar/chibiyugi1.png",
+        "usable": False,
+        "avatar_price": 5000,
+    },
+    "avatar_chibi_kaiba_1": {
+        "name": "Bá Chủ Rồng Trắng",
+        "description": "Ảnh đại diện Kaiba Seto phiên bản Chibi Kiêu Hãnh.",
+        "image": "assets/images/avatar/chibikaiba1.png",
+        "usable": False,
+        "avatar_price": 5000,
+    },
+    "avatar_chibi_jonouchi_1": {
+        "name": "Chiến Binh Rực Lửa",
+        "description": "Ảnh đại diện Jonouchi Katsuya phiên bản Chibi Nhiệt Huyết.",
+        "image": "assets/images/avatar/chibijonouchi.png",
+        "usable": False,
+        "avatar_price": 5000,
+    },
+    "avatar_chibi_yugi_2": {
+        "name": "Pharaoh Ngàn Năm",
+        "description": "Ảnh đại diện Muto Yugi phiên bản Chibi Huyền Thoại.",
+        "image": "assets/images/avatar/chibiyugi2.png",
+        "usable": False,
+        "avatar_price": 8000,
+    },
+    "avatar_chibi_kaiba_2": {
+        "name": "Đế Vương Bạch Long",
+        "description": "Ảnh đại diện Kaiba Seto phiên bản Chibi Bá Đạo.",
+        "image": "assets/images/avatar/chibikaiba2.png",
+        "usable": False,
+        "avatar_price": 8000,
+    },
+    "avatar_chibi_jonouchi_2": {
+        "name": "Hiệp Sĩ Rồng Đỏ",
+        "description": "Ảnh đại diện Jonouchi Katsuya phiên bản Chibi Bất Bại.",
+        "image": "assets/images/avatar/chibijonouchi2.png",
+        "usable": False,
+        "avatar_price": 8000,
+    },
+    "avatar_kuriboh_1": {
+        "name": "Kuriboh Tinh Nghịch",
+        "description": "Ảnh đại diện Kuriboh phiên bản Chibi Tinh Nghịch.",
+        "image": "assets/images/avatar/chibikuriboh.png",
+        "usable": False,
+        "avatar_price": 5000,
+    },
 }
+AVATAR_ITEM_IDS = (
+    "avatar_chibi_yugi_1",
+    "avatar_chibi_kaiba_1",
+    "avatar_chibi_jonouchi_1",
+    "avatar_chibi_yugi_2",
+    "avatar_chibi_kaiba_2",
+    "avatar_chibi_jonouchi_2",
+    "avatar_kuriboh_1",
+)
 FRAGMENT_MERGE_RECIPES = {
     "r_fragment": {"quantity": 40, "gold": 1000, "reward_item": "sr_fragment"},
     "sr_fragment": {"quantity": 20, "gold": 2000, "reward_item": "ur_fragment"},
@@ -440,6 +500,8 @@ def prevent_html_page_caching(response):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
+    elif request.path.startswith("/assets/images/") and response.status_code == 200:
+        response.headers["Cache-Control"] = "public, max-age=86400"
     return response
 
 
@@ -449,6 +511,9 @@ _app_instance_id = secrets.token_urlsafe(32)
 _duel_sessions = {}
 _duel_matches = {}
 _duel_sessions_lock = threading.RLock()
+PVP_TURN_LIMIT_SECONDS = 90
+_pvp_timer_watchdog_started = False
+_pvp_timer_watchdog_lock = threading.Lock()
 _pvp_rooms = {}
 _user_room_codes = {}
 _pvp_rooms_lock = threading.RLock()
@@ -584,6 +649,8 @@ def _ensure_schema():
                     ALTER TABLE dbo.Users ADD SelectedCharacterId NVARCHAR(32) NOT NULL
                         CONSTRAINT DF_Users_SelectedCharacterId
                         DEFAULT (N'jonouchi-katsuya') WITH VALUES;
+                IF COL_LENGTH(N'dbo.Users', N'SelectedAvatarId') IS NULL
+                    ALTER TABLE dbo.Users ADD SelectedAvatarId NVARCHAR(64) NULL;
 
                 DECLARE @selectedCharacterDefault sysname;
                 SELECT @selectedCharacterDefault = dc.name
@@ -930,6 +997,71 @@ def _ensure_schema():
                             REFERENCES dbo.Users(Id) ON DELETE CASCADE
                     )
                 END
+                IF OBJECT_ID(N'dbo.PlayerShopPackProgress', N'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.PlayerShopPackProgress (
+                        UserId INT NOT NULL,
+                        PackId NVARCHAR(32) NOT NULL,
+                        CardId NVARCHAR(64) NOT NULL,
+                        Quantity INT NOT NULL,
+                        CONSTRAINT PK_PlayerShopPackProgress
+                            PRIMARY KEY (UserId, PackId, CardId),
+                        CONSTRAINT FK_PlayerShopPackProgress_Users FOREIGN KEY (UserId)
+                            REFERENCES dbo.Users(Id) ON DELETE CASCADE,
+                        CONSTRAINT CK_PlayerShopPackProgress_Quantity CHECK (Quantity > 0)
+                    )
+                END
+                IF OBJECT_ID(N'dbo.PvpBattleReports', N'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.PvpBattleReports (
+                        Id NVARCHAR(64) NOT NULL PRIMARY KEY,
+                        UserId INT NOT NULL,
+                        MatchId NVARCHAR(64) NOT NULL,
+                        Outcome NVARCHAR(16) NOT NULL,
+                        ViewerSide NVARCHAR(16) NOT NULL,
+                        OpponentUserId INT NULL,
+                        OpponentName NVARCHAR(64) NOT NULL,
+                        OpponentCharacterId NVARCHAR(64) NULL,
+                        PlayerName NVARCHAR(64) NOT NULL,
+                        PlayerCharacterId NVARCHAR(64) NULL,
+                        EndedAtUtc DATETIME2 NOT NULL
+                            CONSTRAINT DF_PvpBattleReports_EndedAtUtc
+                            DEFAULT SYSUTCDATETIME(),
+                        ReplayData NVARCHAR(MAX) NOT NULL,
+                        CONSTRAINT FK_PvpBattleReports_Users FOREIGN KEY (UserId)
+                            REFERENCES dbo.Users(Id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IX_PvpBattleReports_UserId_EndedAt
+                        ON dbo.PvpBattleReports (UserId, EndedAtUtc DESC, Id DESC);
+                END
+                IF OBJECT_ID(N'dbo.PlayerMailbox', N'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.PlayerMailbox (
+                        Id INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                        UserId INT NOT NULL,
+                        Category NVARCHAR(32) NOT NULL
+                            CONSTRAINT DF_PlayerMailbox_Category DEFAULT (N'system'),
+                        Title NVARCHAR(120) NOT NULL,
+                        Body NVARCHAR(500) NOT NULL,
+                        RewardsJson NVARCHAR(MAX) NOT NULL,
+                        SourceKey NVARCHAR(96) NULL,
+                        IsRead BIT NOT NULL
+                            CONSTRAINT DF_PlayerMailbox_IsRead DEFAULT (0),
+                        IsClaimed BIT NOT NULL
+                            CONSTRAINT DF_PlayerMailbox_IsClaimed DEFAULT (0),
+                        CreatedAtUtc DATETIME2 NOT NULL
+                            CONSTRAINT DF_PlayerMailbox_CreatedAtUtc DEFAULT SYSUTCDATETIME(),
+                        ReadAtUtc DATETIME2 NULL,
+                        ClaimedAtUtc DATETIME2 NULL,
+                        CONSTRAINT FK_PlayerMailbox_Users FOREIGN KEY (UserId)
+                            REFERENCES dbo.Users(Id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IX_PlayerMailbox_UserId_CreatedAt
+                        ON dbo.PlayerMailbox (UserId, CreatedAtUtc DESC, Id DESC);
+                    CREATE UNIQUE INDEX UX_PlayerMailbox_UserId_SourceKey
+                        ON dbo.PlayerMailbox (UserId, SourceKey)
+                        WHERE SourceKey IS NOT NULL;
+                END
                 """
             )
             cursor.execute(
@@ -1029,11 +1161,15 @@ def _current_user():
     character_id = session.get("selected_character_id")
     if not isinstance(character_id, str) or character_id not in CHARACTER_IDS:
         character_id = None
+    avatar_id = session.get("selected_avatar_id")
+    if not isinstance(avatar_id, str) or avatar_id not in AVATAR_ITEM_IDS:
+        avatar_id = None
     return {
         "id": user_id,
         "username": username,
         "player_name": player_name,
         "selected_character_id": character_id,
+        "selected_avatar_id": avatar_id,
     }
 
 
@@ -1223,6 +1359,21 @@ def _character_unlock_levels(selected_character_id):
     }
 
 
+def _starter_character_id(cursor, user_id, fallback_character_id=None):
+    row = cursor.execute(
+        """
+        SELECT TOP (1) CharacterId
+        FROM dbo.PlayerCharacters
+        WHERE UserId = ?
+        ORDER BY UnlockedAtLevel ASC
+        """,
+        user_id,
+    ).fetchone()
+    if row and row.CharacterId in STARTER_CHARACTER_IDS:
+        return row.CharacterId
+    return fallback_character_id
+
+
 def _apply_level_unlocks(cursor, user_id, old_level, new_level):
     if new_level <= old_level:
         return []
@@ -1232,7 +1383,10 @@ def _apply_level_unlocks(cursor, user_id, old_level, new_level):
     ).fetchone()
     if not selected:
         return []
-    unlock_levels = _character_unlock_levels(selected.SelectedCharacterId)
+    starter_id = _starter_character_id(
+        cursor, user_id, selected.SelectedCharacterId
+    )
+    unlock_levels = _character_unlock_levels(starter_id)
     unlocked = []
     for character_id, required_level in unlock_levels.items():
         if not old_level < required_level <= new_level:
@@ -1565,6 +1719,236 @@ def _apply_attendance_rewards(cursor, user_id, rewards, source, request_id):
     return result
 
 
+MAILBOX_MAX_COUNT = 100
+
+
+def _mailbox_reward_pairs(rewards_json):
+    try:
+        parsed = json.loads(rewards_json or "[]")
+    except (TypeError, ValueError):
+        return []
+    pairs = []
+    for entry in parsed:
+        if isinstance(entry, (list, tuple)) and len(entry) == 2:
+            kind, amount = str(entry[0]), int(entry[1])
+        elif isinstance(entry, dict) and "kind" in entry and "amount" in entry:
+            kind, amount = str(entry["kind"]), int(entry["amount"])
+        else:
+            continue
+        if amount > 0:
+            pairs.append((kind, amount))
+    return pairs
+
+
+def _mailbox_rewards_payload(rewards_json):
+    return [
+        _attendance_reward(kind, amount)
+        for kind, amount in _mailbox_reward_pairs(rewards_json)
+    ]
+
+
+def _enforce_mailbox_limit(cursor, user_id, limit=MAILBOX_MAX_COUNT):
+    cursor.execute(
+        """
+        DELETE FROM dbo.PlayerMailbox
+        WHERE UserId = ?
+          AND Id NOT IN (
+              SELECT TOP (?) Id
+              FROM dbo.PlayerMailbox
+              WHERE UserId = ?
+              ORDER BY CreatedAtUtc DESC, Id DESC
+          )
+        """,
+        user_id,
+        limit,
+        user_id,
+    )
+
+
+def _insert_mailbox_mail(
+    cursor,
+    user_id,
+    *,
+    title,
+    body,
+    reward_pairs,
+    category="system",
+    source_key=None,
+):
+    if source_key:
+        existing = cursor.execute(
+            "SELECT 1 FROM dbo.PlayerMailbox WHERE UserId = ? AND SourceKey = ?",
+            user_id,
+            source_key,
+        ).fetchone()
+        if existing:
+            return False
+
+    payload_json = json.dumps(
+        [[kind, int(amount)] for kind, amount in reward_pairs],
+        ensure_ascii=False,
+    )
+    cursor.execute(
+        """
+        INSERT INTO dbo.PlayerMailbox
+            (UserId, Category, Title, Body, RewardsJson, SourceKey)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        user_id,
+        category,
+        title,
+        body,
+        payload_json,
+        source_key,
+    )
+    _enforce_mailbox_limit(cursor, user_id, MAILBOX_MAX_COUNT)
+    return True
+
+
+def _sync_unclaimed_online_attendance_to_mailbox(cursor, user_id, business_now=None):
+    business_now = business_now or _business_datetime()
+    today = business_now.date()
+    yesterday = today - timedelta(days=1)
+    presence_rows = cursor.execute(
+        """
+        SELECT BusinessDate, OnlineSeconds
+        FROM dbo.PlayerOnlinePresence
+        WHERE UserId = ? AND BusinessDate = ? AND OnlineSeconds >= 300
+        """,
+        user_id,
+        yesterday,
+    ).fetchall()
+    if not presence_rows:
+        return 0
+
+    claimed_rows = cursor.execute(
+        """
+        SELECT BusinessDate, RewardKey
+        FROM dbo.PlayerAttendanceClaims
+        WHERE UserId = ? AND ClaimType = N'online' AND BusinessDate = ?
+        """,
+        user_id,
+        yesterday,
+    ).fetchall()
+    claimed_keys = {(row.BusinessDate, str(row.RewardKey)) for row in claimed_rows}
+
+    created_count = 0
+    for presence in presence_rows:
+        bdate = presence.BusinessDate
+        online_seconds = int(presence.OnlineSeconds)
+        date_text = bdate.strftime("%d/%m/%Y")
+        for milestone in ONLINE_ATTENDANCE_MILESTONES:
+            minutes = int(milestone["minutes"])
+            key = str(minutes)
+            if online_seconds < minutes * 60 or (bdate, key) in claimed_keys:
+                continue
+
+            reward_pairs = list(milestone["rewards"])
+            source_key = f"online_rollover:{bdate.isoformat()}:{minutes}"
+            inserted = _insert_mailbox_mail(
+                cursor,
+                user_id,
+                title=f"Quà Online {minutes} phút",
+                body=(
+                    f"Bạn đã hoàn thành mốc điểm danh online {minutes} phút "
+                    f"ngày {date_text} nhưng chưa nhận. Phần thưởng được gửi bù vào hộp thư."
+                ),
+                reward_pairs=reward_pairs,
+                category="system",
+                source_key=source_key,
+            )
+            cursor.execute(
+                """
+                INSERT INTO dbo.PlayerAttendanceClaims
+                    (UserId, BusinessDate, ClaimType, RewardKey, IsMakeup,
+                        MakeupGemCost, OnlineSeconds, RewardJson)
+                VALUES (?, ?, N'online', ?, 0, 0, ?, ?)
+                """,
+                user_id,
+                bdate,
+                key,
+                online_seconds,
+                json.dumps(
+                    [_attendance_reward(k, a) for k, a in reward_pairs],
+                    ensure_ascii=False,
+                ),
+            )
+            claimed_keys.add((bdate, key))
+            if inserted:
+                created_count += 1
+    return created_count
+
+
+def _serialize_mailbox_row(row, today):
+    created_local = _business_datetime(row.CreatedAtUtc)
+    date_label = (
+        "Hôm nay"
+        if created_local.date() == today
+        else created_local.strftime("%d/%m/%Y")
+    )
+    return {
+        "id": int(row.Id),
+        "category": row.Category or "system",
+        "category_label": "Hệ thống",
+        "title": row.Title,
+        "body": row.Body,
+        "rewards": _mailbox_rewards_payload(row.RewardsJson),
+        "is_read": bool(row.IsRead),
+        "is_claimed": bool(row.IsClaimed),
+        "created_at": created_local.isoformat(),
+        "date_label": date_label,
+    }
+
+
+def _mailbox_snapshot(cursor, user_id, business_now=None):
+    business_now = business_now or _business_datetime()
+    today = business_now.date()
+    _sync_unclaimed_online_attendance_to_mailbox(cursor, user_id, business_now)
+    rows = cursor.execute(
+        """
+        SELECT TOP (?)
+            Id, Category, Title, Body, RewardsJson,
+            IsRead, IsClaimed, CreatedAtUtc
+        FROM dbo.PlayerMailbox
+        WHERE UserId = ?
+        ORDER BY CreatedAtUtc DESC, Id DESC
+        """,
+        MAILBOX_MAX_COUNT,
+        user_id,
+    ).fetchall()
+    mails = [_serialize_mailbox_row(row, today) for row in rows]
+    unread_count = sum(1 for item in mails if not item["is_read"])
+    unclaimed_count = sum(
+        1 for item in mails if not item["is_claimed"] and item["rewards"]
+    )
+    badge_count = sum(
+        1
+        for item in mails
+        if (not item["is_read"]) or (not item["is_claimed"] and item["rewards"])
+    )
+    return {
+        "mails": mails,
+        "total_count": len(mails),
+        "max_count": MAILBOX_MAX_COUNT,
+        "unread_count": unread_count,
+        "unclaimed_count": unclaimed_count,
+        "badge_count": badge_count,
+    }
+
+
+def _merge_mailbox_rewards(rewards_list):
+    merged = {}
+    order = []
+    for reward in rewards_list:
+        kind = reward["kind"]
+        if kind not in merged:
+            merged[kind] = dict(reward)
+            order.append(kind)
+        else:
+            merged[kind]["amount"] += int(reward["amount"])
+    return [merged[kind] for kind in order]
+
+
 def _week_start(day):
     return day - timedelta(days=day.weekday())
 
@@ -1801,9 +2185,9 @@ def _grant_quest_rewards(cursor, user_id, reward_entries, source, request_id, bu
 
 
 def _item_shop_catalog():
-    """Return authoritative metadata and Gem pricing for purchasable items."""
+    """Return authoritative metadata and pricing for purchasable items."""
     rename_card = INVENTORY_ITEMS["rename_card"]
-    return {
+    catalog = {
         "rename_card": {
             "id": "rename_card",
             "name": rename_card["name"],
@@ -1815,6 +2199,20 @@ def _item_shop_catalog():
             "max_inventory": 2147483647,
         }
     }
+    for avatar_id in AVATAR_ITEM_IDS:
+        item = INVENTORY_ITEMS[avatar_id]
+        catalog[avatar_id] = {
+            "id": avatar_id,
+            "name": item["name"],
+            "description": item["description"],
+            "image": item["image"],
+            "unit_price": int(item["avatar_price"]),
+            "currency": "gold",
+            "max_quantity": 1,
+            "max_inventory": 1,
+            "kind": "avatar",
+        }
+    return catalog
 
 
 def _shop_state(cursor, user_id):
@@ -1839,16 +2237,24 @@ def _shop_state(cursor, user_id):
             user_id,
         ).fetchall()
     }
+    pack_progress = {
+        (row.PackId, row.CardId): int(row.Quantity)
+        for row in cursor.execute(
+            "SELECT PackId, CardId, Quantity FROM dbo.PlayerShopPackProgress WHERE UserId = ?",
+            user_id,
+        ).fetchall()
+    }
     catalog = _load_card_catalog()
     packs = []
     for pack_id, definition in SHOP_PACKS.items():
         pack_cards = []
         for card in _shop_pack_cards(definition, catalog):
             owned_quantity = quantities.get(card["id"], 0)
+            drawn_quantity = pack_progress.get((pack_id, card["id"]), 0)
             pack_card = {
                 **card,
                 "ownedQuantity": owned_quantity,
-                "remainingQuantity": _remaining_card_copies(card, owned_quantity),
+                "remainingQuantity": _remaining_card_copies(card, drawn_quantity),
             }
             if definition.get("purchase_mode") == "single_card":
                 price_item_id, price_per_card = _shop_pack_card_price(
@@ -2289,7 +2695,8 @@ def _expand_duel_deck(entries, cards_by_id):
 
 
 def _build_duel_ai_deck(catalog):
-    category_limits = {"monster": 22, "spell": 11, "trap": 7}
+    category_limits = {"monster": 32, "spell": 17, "trap": 11}
+    target_total = sum(category_limits.values())
     catalog_by_id = {}
     for card in catalog:
         card_id = card.get("id")
@@ -2358,19 +2765,25 @@ def _build_duel_ai_deck(catalog):
     archetype = secrets.choice(available_archetypes) if available_archetypes else None
 
     deck_by_category = {category: [] for category in category_limits}
-    selected_ids = set()
+    copy_counts = {}
 
-    def add_card(card_id):
+    def add_card(card_id, *, allow_duplicate=False):
         card = catalog_by_id.get(card_id)
         if (
             not card
-            or card_id in selected_ids
             or len(deck_by_category[card["category"]])
             >= category_limits[card["category"]]
         ):
-            return
+            return False
+        current_copies = copy_counts.get(card_id, 0)
+        max_copies = int(card.get("maxCopies", 3) or 3)
+        if not allow_duplicate and current_copies >= 1:
+            return False
+        if current_copies >= max_copies:
+            return False
         deck_by_category[card["category"]].append(deepcopy(card))
-        selected_ids.add(card_id)
+        copy_counts[card_id] = current_copies + 1
+        return True
 
     if archetype:
         for card_id in archetype["monsters"] + archetype["spells"]:
@@ -2429,7 +2842,7 @@ def _build_duel_ai_deck(catalog):
             card
             for card in catalog_by_id.values()
             if card["category"] == "monster"
-            and card["id"] not in selected_ids
+            and card["id"] not in copy_counts
             and 1 <= number(card, "level") <= 12
             and (
                 number(card, "level") <= 6
@@ -2451,10 +2864,31 @@ def _build_duel_ai_deck(catalog):
             number(card, "level") in {5, 6}
             and card["id"] not in (archetype["monsters"] if archetype else ())
         ):
-            if tribute_monster_count >= 2:
+            if tribute_monster_count >= 4:
                 continue
             tribute_monster_count += 1
         add_card(card["id"])
+
+    # Nếu chưa đủ số quái thú mục tiêu, bổ sung thêm bản sao hợp lệ (tối đa theo maxCopies).
+    if len(deck_by_category["monster"]) < category_limits["monster"]:
+        monster_pool = sorted(
+            (
+                card
+                for card in catalog_by_id.values()
+                if card["category"] == "monster"
+                and 1 <= number(card, "level") <= 6
+            ),
+            key=lambda card: (-monster_score(card), card["id"]),
+        )
+        while len(deck_by_category["monster"]) < category_limits["monster"]:
+            added_any = False
+            for card in monster_pool:
+                if len(deck_by_category["monster"]) >= category_limits["monster"]:
+                    break
+                if add_card(card["id"], allow_duplicate=True):
+                    added_any = True
+            if not added_any:
+                break
 
     spell_priorities = (
         "s-pot-of-greed",
@@ -2479,7 +2913,7 @@ def _build_duel_ai_deck(catalog):
             card
             for card in catalog_by_id.values()
             if card["category"] == "spell"
-            and card["id"] not in selected_ids
+            and card["id"] not in copy_counts
             and registry.has_card_effect(card["id"])
         ),
         key=lambda card: card["id"],
@@ -2488,6 +2922,15 @@ def _build_duel_ai_deck(catalog):
         if len(deck_by_category["spell"]) >= category_limits["spell"]:
             break
         add_card(card["id"])
+    while len(deck_by_category["spell"]) < category_limits["spell"]:
+        added_any = False
+        for card_id in spell_priorities + tuple(c["id"] for c in remaining_spells):
+            if len(deck_by_category["spell"]) >= category_limits["spell"]:
+                break
+            if registry.has_card_effect(card_id) and add_card(card_id, allow_duplicate=True):
+                added_any = True
+        if not added_any:
+            break
 
     trap_priorities = (
         "t-mirror-force",
@@ -2509,7 +2952,7 @@ def _build_duel_ai_deck(catalog):
             card
             for card in catalog_by_id.values()
             if card["category"] == "trap"
-            and card["id"] not in selected_ids
+            and card["id"] not in copy_counts
             and registry.has_card_effect(card["id"])
         ),
         key=lambda card: card["id"],
@@ -2518,13 +2961,22 @@ def _build_duel_ai_deck(catalog):
         if len(deck_by_category["trap"]) >= category_limits["trap"]:
             break
         add_card(card["id"])
+    while len(deck_by_category["trap"]) < category_limits["trap"]:
+        added_any = False
+        for card_id in trap_priorities + tuple(c["id"] for c in remaining_traps):
+            if len(deck_by_category["trap"]) >= category_limits["trap"]:
+                break
+            if registry.has_card_effect(card_id) and add_card(card_id, allow_duplicate=True):
+                added_any = True
+        if not added_any:
+            break
 
     deck = [
         card
         for category in ("monster", "spell", "trap")
         for card in deck_by_category[category]
     ]
-    if len(deck) != DUEL_MAIN_MIN:
+    if len(deck) != target_total:
         raise DuelRuleError("Danh mục bài không đủ lá hợp lệ để tạo bộ bài AI.")
     return deck
 
@@ -2653,6 +3105,8 @@ def _public_duel_state(
     viewer_side="player",
     opponent_name=None,
     opponent_character_id=None,
+    selected_avatar_id=None,
+    opponent_avatar_id=None,
 ):
     if viewer_side not in {"player", "ai"}:
         viewer_side = "player"
@@ -2669,6 +3123,9 @@ def _public_duel_state(
             ),
             "selected_character_id": (
                 selected_character_id if is_viewer else opponent_character_id
+            ),
+            "selected_avatar_id": (
+                selected_avatar_id if is_viewer else opponent_avatar_id
             ),
             "lp": zones["lp"],
             "deck_count": len(zones["deck"]),
@@ -2768,6 +3225,7 @@ def _public_duel_state(
         ) == state["turn"],
         "pending_battle": deepcopy(state.get("pending_battle")),
         "last_dice_roll": deepcopy(state.get("last_dice_roll")),
+        "last_coin_toss": deepcopy(state.get("last_coin_toss")),
         "last_slifer_triggers": [
             {
                 **{key: value for key, value in entry.items() if key != "monster"},
@@ -2801,6 +3259,45 @@ def _public_duel_state(
             for entry in state.get("last_cyber_jar_events", [])
         ],
         "last_catapult_fireballs": deepcopy(state.get("last_catapult_fireballs", [])),
+        "last_giant_germ_events": deepcopy(state.get("last_giant_germ_events", [])),
+        "last_kunai_chain_events": deepcopy(state.get("last_kunai_chain_events", [])),
+        "last_grave_reveal_events": [
+            {
+                "seq": entry.get("seq"),
+                "player": entry.get("player"),
+                "instance_id": entry.get("instance_id"),
+                "card_id": entry.get("card_id"),
+                "was_face_down": bool(entry.get("was_face_down")),
+                "operation": entry.get("operation"),
+                "card": _public_duel_card(
+                    state,
+                    {**entry["card"], "face_down": False},
+                    viewer_side,
+                )
+                if entry.get("card")
+                else None,
+            }
+            for entry in state.get("last_grave_reveal_events", [])
+        ],
+        "last_mirror_spell_events": [
+            {
+                "seq": entry.get("seq"),
+                "player": entry.get("player"),
+                "trap_instance_id": entry.get("trap_instance_id"),
+                "spell_instance_id": entry.get("spell_instance_id"),
+                "zone_kind": entry.get("zone_kind"),
+                "zone_index": entry.get("zone_index"),
+                "stays_on_field": bool(entry.get("stays_on_field")),
+                "spell_card": _public_duel_card(
+                    state,
+                    {**entry["spell_card"], "face_down": False},
+                    viewer_side,
+                )
+                if entry.get("spell_card")
+                else None,
+            }
+            for entry in state.get("last_mirror_spell_events", [])
+        ],
         "last_scarecrow_events": [
             {
                 "seq": entry.get("seq"),
@@ -2889,6 +3386,23 @@ def _public_duel_state(
             }
             for entry in state.get("last_nibelung_draw_events", [])
         ],
+        "robbin_goblin_seq": int(state.get("robbin_goblin_seq") or 0),
+        "last_robbin_goblin_events": [
+            {
+                "seq": entry.get("seq"),
+                "player": entry.get("player"),
+                "target_player": entry.get("target_player"),
+                "trap_instance_id": entry.get("trap_instance_id"),
+                "discarded_card": _public_duel_card(
+                    state, entry["discarded_card"], viewer_side
+                )
+                if entry.get("discarded_card")
+                else None,
+            }
+            for entry in state.get("last_robbin_goblin_events", [])
+        ],
+        "diffusion_seq": int(state.get("diffusion_seq") or 0),
+        "last_diffusion_events": deepcopy(state.get("last_diffusion_events", [])),
         "attacked": deepcopy(state.get("attacked", {"player": [], "ai": []})),
         "over": state["over"],
         "winner": state["winner"],
@@ -2899,7 +3413,18 @@ def _public_duel_state(
 
 @app.get("/")
 def home():
-    return _serve_page("react.html")
+    if _current_user():
+        page = unquote(str(request.cookies.get("yugioh_page") or "")).strip()
+        if page == "/start" or page.startswith("/start.html") or page.startswith("/react-start.html"):
+            return _serve_page("react-start.html")
+        if page.startswith("/index.html"):
+            return _serve_page("index.html")
+        if page.startswith("/duel.html"):
+            return _serve_page("duel.html")
+    response = _serve_page("react.html")
+    if request.cookies.get("yugioh_page"):
+        response.delete_cookie("yugioh_page", path="/")
+    return response
 
 
 def _serve_page(react_page):
@@ -2991,10 +3516,11 @@ def _load_selected_duel_deck(cursor, user_id, required_deck_number=None):
     return deck, snapshot, None
 
 
-def _build_match_user_profile(name, character_id):
+def _build_match_user_profile(name, character_id, avatar_id=None):
     return {
         "player_name": name,
         "selected_character_id": character_id,
+        "selected_avatar_id": avatar_id,
     }
 
 
@@ -3009,6 +3535,159 @@ def _resolve_match_for_user(user_id, match_id=None):
     return None, None
 
 
+def _reset_pvp_turn_timer(record, now_utc=None):
+    if record.get("mode") != "pvp":
+        return
+    now_utc = now_utc or datetime.now(timezone.utc)
+    state = record.get("state") or {}
+    if state.get("over"):
+        record["turn_deadline"] = None
+        return
+    record["turn_started_at"] = now_utc
+    record["turn_deadline"] = now_utc + timedelta(seconds=PVP_TURN_LIMIT_SECONDS)
+    record["timer_turn"] = int(state.get("turn", 1))
+    record["timer_turn_player"] = state.get("turn_player")
+
+
+def _pvp_turn_timer_payload(record, now_utc=None):
+    if record.get("mode") != "pvp":
+        return None
+    state = record.get("state") or {}
+    if state.get("over"):
+        return None
+    deadline = record.get("turn_deadline")
+    if deadline is None:
+        return None
+    now_utc = now_utc or datetime.now(timezone.utc)
+    remaining_seconds = max(0.0, (deadline - now_utc).total_seconds())
+    return {
+        "limit_seconds": PVP_TURN_LIMIT_SECONDS,
+        "remaining_seconds": remaining_seconds,
+        "deadline_epoch_ms": int(deadline.timestamp() * 1000),
+        "server_now_epoch_ms": int(now_utc.timestamp() * 1000),
+        "turn": int(state.get("turn", 1)),
+        "turn_player": state.get("turn_player"),
+    }
+
+
+def _expire_pvp_turn_if_due(match, now_utc=None):
+    now_utc = now_utc or datetime.now(timezone.utc)
+    if match.get("mode") != "pvp":
+        return False
+    state_now = match.get("state") or {}
+    if state_now.get("over"):
+        return False
+    deadline = match.get("turn_deadline")
+    if deadline is None or now_utc < deadline:
+        return False
+
+    next_state = deepcopy(state_now)
+    prev_turn_player = next_state.get("turn_player")
+    next_state["pending_decision"] = None
+    next_state["pending_battle"] = None
+    if next_state.get("chain", {}).get("status") != "closed":
+        next_state["chain"] = {"status": "closed", "links": [], "priority_player": None}
+    next_state.pop("_paid_spell_recovery", None)
+
+    next_version = int(state_now.get("version", 1))
+    events = match.setdefault("events", [])
+    replay_events = match.setdefault("replay_events", [])
+
+    hand = next_state["players"][prev_turn_player]["hand"]
+    if not next_state.get("over") and len(hand) > MAX_HAND_SIZE:
+        discard_count = len(hand) - MAX_HAND_SIZE
+        chosen_cards = random.sample(hand, discard_count)
+        chosen_ids = [card["instance_id"] for card in chosen_cards]
+        next_state["pending_decision"] = {
+            "type": "end_phase_discard",
+            "player": prev_turn_player,
+            "count": discard_count,
+            "source_instance_id": None,
+        }
+        complete_pending_discard(next_state, prev_turn_player, chosen_ids)
+        next_state.pop("_ai_turn_stages", None)
+        next_version += 1
+        next_state["version"] = next_version
+        discard_event = {
+            "version": next_version,
+            "actor_side": prev_turn_player,
+            "action_type": "timeout_discard",
+            "attacker_instance_id": None,
+            "defender_instance_id": None,
+            "source_instance_id": None,
+            "target_instance_ids": chosen_ids,
+            "state": deepcopy(next_state),
+        }
+        events.append(discard_event)
+        replay_events.append(discard_event)
+
+    if not next_state.get("over"):
+        _duel_action_engine._end_turn(next_state, prev_turn_player)
+        next_state.pop("_ai_turn_stages", None)
+        next_version += 1
+        next_state["version"] = next_version
+        timeout_event = {
+            "version": next_version,
+            "actor_side": prev_turn_player,
+            "action_type": "turn_timeout",
+            "attacker_instance_id": None,
+            "defender_instance_id": None,
+            "source_instance_id": None,
+            "target_instance_ids": [],
+            "state": deepcopy(next_state),
+        }
+        events.append(timeout_event)
+        replay_events.append(timeout_event)
+
+    match["state"] = next_state
+    if len(events) > 25:
+        del events[:-25]
+
+    if next_state.get("over"):
+        match["turn_deadline"] = None
+    else:
+        _reset_pvp_turn_timer(match, now_utc=now_utc)
+    return True
+
+
+def _pvp_timer_watchdog_loop():
+    while True:
+        time.sleep(0.5)
+        now_utc = datetime.now(timezone.utc)
+        updated_match_ids = []
+        report_snapshots = []
+        with _duel_sessions_lock:
+            for match_id, match in list(_duel_matches.items()):
+                try:
+                    if _expire_pvp_turn_if_due(match, now_utc=now_utc):
+                        updated_match_ids.append(match_id)
+                        if match["state"].get("over") and not match.get("battle_report_saved"):
+                            match["battle_report_saved"] = True
+                            report_snapshots.append(deepcopy(match))
+                except Exception:
+                    app.logger.exception("PvP turn timeout failed for match %s", match_id)
+        for snapshot in report_snapshots:
+            _save_pvp_battle_reports(snapshot)
+        for match_id in updated_match_ids:
+            _notify_pvp_match_update(match_id)
+
+
+def _ensure_pvp_timer_watchdog():
+    global _pvp_timer_watchdog_started
+    if _pvp_timer_watchdog_started:
+        return
+    with _pvp_timer_watchdog_lock:
+        if _pvp_timer_watchdog_started:
+            return
+        thread = threading.Thread(
+            target=_pvp_timer_watchdog_loop,
+            name="pvp-turn-timer-watchdog",
+            daemon=True,
+        )
+        thread.start()
+        _pvp_timer_watchdog_started = True
+
+
 def _serialize_duel_match_for_user(record, user, side=None):
     viewer_side = side or record.get("seats", {}).get(user["id"], "player")
     profiles = record.get("profiles") or {}
@@ -3017,14 +3696,20 @@ def _serialize_duel_match_for_user(record, user, side=None):
     )
     opp_side = opponent_of(viewer_side)
     opp_profile = profiles.get(opp_side) or {}
-    return _public_duel_state(
+    payload = _public_duel_state(
         record["state"],
         viewer_profile.get("player_name") or user["player_name"],
         viewer_profile.get("selected_character_id"),
         viewer_side=viewer_side,
         opponent_name=opp_profile.get("player_name"),
         opponent_character_id=opp_profile.get("selected_character_id"),
+        selected_avatar_id=viewer_profile.get("selected_avatar_id"),
+        opponent_avatar_id=opp_profile.get("selected_avatar_id"),
     )
+    turn_timer = _pvp_turn_timer_payload(record)
+    if turn_timer is not None:
+        payload["turn_timer"] = turn_timer
+    return payload
 
 
 def _deck_number_for_side(record, side):
@@ -3036,7 +3721,7 @@ def _deck_number_for_side(record, side):
 
 def _load_room_member(cursor, user):
     account = cursor.execute(
-        "SELECT Id, PlayerName FROM dbo.Users WHERE Id = ?",
+        "SELECT Id, PlayerName, SelectedAvatarId FROM dbo.Users WHERE Id = ?",
         user["id"],
     ).fetchone()
     if not account:
@@ -3048,10 +3733,16 @@ def _load_room_member(cursor, user):
         (item for item in snapshot.get("decks", []) if item["number"] == selected_deck_number),
         None,
     )
+    selected_avatar_id = (
+        account.SelectedAvatarId
+        if account.SelectedAvatarId in AVATAR_ITEM_IDS
+        else None
+    )
     return {
         "user_id": int(user["id"]),
         "player_name": account.PlayerName,
         "selected_character_id": progress.get("selected_character_id") if progress else user.get("selected_character_id"),
+        "selected_avatar_id": selected_avatar_id,
         "level": int(progress.get("level", 1)) if progress else 1,
         "progress_percent": int(progress.get("progress_percent", 0)) if progress else 0,
         "deck_number": selected_deck_number,
@@ -3372,6 +4063,7 @@ class PvPMatchSetupError(Exception):
 
 
 _TEMP_TEST_OPENING_CARD_IDS = ()
+_TEMP_TEST_OPENING_GRAVE_CARD_IDS = ()
 
 
 def _prioritize_opening_hand_cards(state, sides=("player",), card_ids=_TEMP_TEST_OPENING_CARD_IDS):
@@ -3475,15 +4167,24 @@ def _create_pvp_duel_record(left_ref, right_ref):
         },
         "profiles": {
             "player": _build_match_user_profile(
-                left_bundle["player_name"], left_bundle.get("selected_character_id")
+                left_bundle["player_name"],
+                left_bundle.get("selected_character_id"),
+                left_bundle.get("selected_avatar_id"),
             ),
             "ai": _build_match_user_profile(
-                right_bundle["player_name"], right_bundle.get("selected_character_id")
+                right_bundle["player_name"],
+                right_bundle.get("selected_character_id"),
+                right_bundle.get("selected_avatar_id"),
             ),
         },
         "state": state,
         "events": [],
+        "replay_initial_state": deepcopy(state),
+        "replay_events": [],
+        "battle_report_saved": False,
     }
+    _reset_pvp_turn_timer(record)
+    _ensure_pvp_timer_watchdog()
     with _duel_sessions_lock:
         _duel_matches[state["match_id"]] = record
         _duel_sessions[left_uid] = record
@@ -3573,6 +4274,28 @@ def api_arena_matchmaking_join():
         return _database_error(error)
 
     uid = user["id"]
+    with _duel_sessions_lock:
+        existing_match = _duel_sessions.get(uid)
+        if (
+            existing_match
+            and existing_match.get("mode") == "pvp"
+            and not existing_match["state"].get("over")
+        ):
+            opp_side = opponent_of(
+                "player" if existing_match["seats"].get(uid) == "player" else "ai"
+            )
+            opp_info = existing_match["state"]["players"][opp_side]
+            return (
+                jsonify(
+                    status="matched",
+                    match_id=existing_match["state"]["match_id"],
+                    opponent={
+                        "player_name": opp_info.get("name"),
+                        "selected_character_id": opp_info.get("selected_character_id"),
+                    },
+                ),
+                200,
+            )
     now = time.time()
     opponent_entry = None
     with _pvp_matchmaking_lock:
@@ -3662,23 +4385,71 @@ def api_arena_matchmaking_status():
         return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
 
     uid = user["id"]
+    with _duel_sessions_lock:
+        existing_match = _duel_sessions.get(uid)
+        if (
+            existing_match
+            and existing_match.get("mode") == "pvp"
+            and not existing_match["state"].get("over")
+        ):
+            opp_side = opponent_of(
+                "player" if existing_match["seats"].get(uid) == "player" else "ai"
+            )
+            opp_info = existing_match["state"]["players"][opp_side]
+            return (
+                jsonify(
+                    status="matched",
+                    match_id=existing_match["state"]["match_id"],
+                    opponent={
+                        "player_name": opp_info.get("name"),
+                        "selected_character_id": opp_info.get("selected_character_id"),
+                    },
+                ),
+                200,
+            )
     now = time.time()
     with _pvp_matchmaking_lock:
-        matched = _pvp_matchmaking_results.pop(uid, None)
+        matched = _pvp_matchmaking_results.get(uid)
         if matched:
-            return jsonify(
-                status="matched",
-                match_id=matched["match_id"],
-                opponent={
-                    "player_name": matched.get("opponent_name"),
-                    "selected_character_id": matched.get("opponent_character_id"),
-                },
-            )
+            created_at = float(matched.get("created_at") or 0)
+            match_id = matched.get("match_id")
+            with _duel_sessions_lock:
+                active_match = _duel_matches.get(match_id) if match_id else None
+                is_active = bool(active_match and not active_match["state"].get("over"))
+            if is_active and (now - created_at) <= 120:
+                return jsonify(
+                    status="matched",
+                    match_id=match_id,
+                    opponent={
+                        "player_name": matched.get("opponent_name"),
+                        "selected_character_id": matched.get("opponent_character_id"),
+                    },
+                )
+            _pvp_matchmaking_results.pop(uid, None)
         _prune_matchmaking_queue_locked(now)
         for entry in _pvp_matchmaking_queue:
             if entry["user_id"] == uid:
                 entry["last_seen_at"] = now
                 return jsonify(status="searching", queue_size=len(_pvp_matchmaking_queue))
+    with _duel_sessions_lock:
+        session_match = _duel_sessions.get(uid)
+        if (
+            session_match
+            and session_match.get("mode") == "pvp"
+            and not session_match["state"].get("over")
+        ):
+            opp_side = opponent_of(
+                "player" if session_match["seats"].get(uid) == "player" else "ai"
+            )
+            opp_info = session_match["state"]["players"][opp_side]
+            return jsonify(
+                status="matched",
+                match_id=session_match["state"]["match_id"],
+                opponent={
+                    "player_name": opp_info.get("name"),
+                    "selected_character_id": opp_info.get("selected_character_id"),
+                },
+            )
     return jsonify(status="idle")
 
 
@@ -3758,12 +4529,17 @@ def api_duel_start():
         "seats": {user["id"]: "player"},
         "profiles": {
             "player": _build_match_user_profile(
-                user["player_name"], user.get("selected_character_id")
+                user["player_name"],
+                user.get("selected_character_id"),
+                user.get("selected_avatar_id"),
             ),
-            "ai": _build_match_user_profile("Đối thủ AI", None),
+            "ai": _build_match_user_profile("Đối thủ AI", None, None),
         },
         "state": state,
         "events": [],
+        "replay_initial_state": deepcopy(state),
+        "replay_events": [],
+        "battle_report_saved": False,
     }
     with _duel_sessions_lock:
         _duel_matches[state["match_id"]] = record
@@ -3772,6 +4548,160 @@ def api_duel_start():
         match=_serialize_duel_match_for_user(record, user, side="player"),
         deck_number=deck_number,
     ), 201
+
+
+def _serialize_pvp_event(
+    event, viewer_side, viewer_name, viewer_char, opp_name, opp_char
+):
+    return {
+        "version": event["version"],
+        "actor_side": "me" if event["actor_side"] == viewer_side else "opp",
+        "action_type": event["action_type"],
+        **(
+            {"attacker_instance_id": event["attacker_instance_id"]}
+            if event.get("attacker_instance_id")
+            else {}
+        ),
+        **(
+            {"defender_instance_id": event["defender_instance_id"]}
+            if event.get("defender_instance_id")
+            else {}
+        ),
+        **(
+            {"source_instance_id": event["source_instance_id"]}
+            if event.get("source_instance_id")
+            else {}
+        ),
+        **(
+            {"target_instance_ids": list(event["target_instance_ids"])}
+            if event.get("target_instance_ids")
+            else {}
+        ),
+        "match": _public_duel_state(
+            event["state"],
+            viewer_name,
+            viewer_char,
+            viewer_side=viewer_side,
+            opponent_name=opp_name,
+            opponent_character_id=opp_char,
+        ),
+    }
+
+
+def _build_pvp_replay_perspectives(replay_payload):
+    profiles = replay_payload.get("profiles") or {}
+    initial_state = replay_payload.get("initial_state") or {}
+    raw_events = replay_payload.get("events") or []
+    perspectives = {}
+    for side in ("player", "ai"):
+        opp_side = opponent_of(side)
+        viewer_profile = profiles.get(side) or {}
+        opp_profile = profiles.get(opp_side) or {}
+        viewer_name = viewer_profile.get("player_name") or "Duelist"
+        viewer_char = viewer_profile.get("selected_character_id")
+        opp_name = opp_profile.get("player_name") or "Đối thủ"
+        opp_char = opp_profile.get("selected_character_id")
+        perspectives[side] = {
+            "viewer_side": side,
+            "initial_match": _public_duel_state(
+                initial_state,
+                viewer_name,
+                viewer_char,
+                viewer_side=side,
+                opponent_name=opp_name,
+                opponent_character_id=opp_char,
+            ),
+            "events": [
+                _serialize_pvp_event(
+                    event,
+                    side,
+                    viewer_name,
+                    viewer_char,
+                    opp_name,
+                    opp_char,
+                )
+                for event in raw_events
+            ],
+        }
+    return perspectives
+
+
+def _save_pvp_battle_reports(match):
+    seats = match.get("seats") or {}
+    if len(seats) < 2:
+        return
+    state = match.get("state") or {}
+    if not state.get("over"):
+        return
+    profiles = match.get("profiles") or {}
+    replay_payload = {
+        "match_id": match.get("match_id") or state.get("match_id"),
+        "profiles": profiles,
+        "initial_state": match.get("replay_initial_state") or state,
+        "events": match.get("replay_events") or [],
+    }
+    replay_json = json.dumps(replay_payload, ensure_ascii=False, separators=(",", ":"))
+    ended_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    winner = state.get("winner")
+    match_id = str(match.get("match_id") or state.get("match_id") or "")
+    seat_items = list(seats.items())
+    try:
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as conn:
+            cursor = conn.cursor()
+            for uid, seat in seat_items:
+                opp_seat = opponent_of(seat)
+                opp_uid = next(
+                    (other_uid for other_uid, other_seat in seat_items if other_seat == opp_seat),
+                    None,
+                )
+                my_profile = profiles.get(seat) or {}
+                opp_profile = profiles.get(opp_seat) or {}
+                outcome = (
+                    "win"
+                    if winner == seat
+                    else ("lose" if winner == opp_seat else "draw")
+                )
+                report_id = uuid.uuid4().hex
+                cursor.execute(
+                    """
+                    INSERT INTO dbo.PvpBattleReports (
+                        Id, UserId, MatchId, Outcome, ViewerSide,
+                        OpponentUserId, OpponentName, OpponentCharacterId,
+                        PlayerName, PlayerCharacterId, EndedAtUtc, ReplayData
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    report_id,
+                    int(uid),
+                    match_id,
+                    outcome,
+                    seat,
+                    int(opp_uid) if opp_uid is not None else None,
+                    str(opp_profile.get("player_name") or "Đối thủ")[:64],
+                    opp_profile.get("selected_character_id"),
+                    str(my_profile.get("player_name") or "Duelist")[:64],
+                    my_profile.get("selected_character_id"),
+                    ended_at,
+                    replay_json,
+                )
+                cursor.execute(
+                    """
+                    DELETE FROM dbo.PvpBattleReports
+                    WHERE UserId = ?
+                      AND Id NOT IN (
+                          SELECT TOP (10) Id
+                          FROM dbo.PvpBattleReports
+                          WHERE UserId = ?
+                          ORDER BY EndedAtUtc DESC, Id DESC
+                      )
+                    """,
+                    int(uid),
+                    int(uid),
+                )
+            if hasattr(conn, "commit"):
+                conn.commit()
+    except Exception:
+        app.logger.exception("Failed to save PvP battle reports for match %s", match_id)
 
 
 def _build_duel_state_response(match, viewer_user, viewer_side, since_version=None):
@@ -3796,39 +4726,14 @@ def _build_duel_state_response(match, viewer_user, viewer_side, since_version=No
     }
     if since_version is not None and match.get("events"):
         recent_events = [
-            {
-                "version": event["version"],
-                "actor_side": "me" if event["actor_side"] == viewer_side else "opp",
-                "action_type": event["action_type"],
-                **(
-                    {"attacker_instance_id": event["attacker_instance_id"]}
-                    if event.get("attacker_instance_id")
-                    else {}
-                ),
-                **(
-                    {"defender_instance_id": event["defender_instance_id"]}
-                    if event.get("defender_instance_id")
-                    else {}
-                ),
-                **(
-                    {"source_instance_id": event["source_instance_id"]}
-                    if event.get("source_instance_id")
-                    else {}
-                ),
-                **(
-                    {"target_instance_ids": list(event["target_instance_ids"])}
-                    if event.get("target_instance_ids")
-                    else {}
-                ),
-                "match": _public_duel_state(
-                    event["state"],
-                    viewer_name,
-                    viewer_char,
-                    viewer_side=viewer_side,
-                    opponent_name=opp_name,
-                    opponent_character_id=opp_char,
-                ),
-            }
+            _serialize_pvp_event(
+                event,
+                viewer_side,
+                viewer_name,
+                viewer_char,
+                opp_name,
+                opp_char,
+            )
             for event in match["events"]
             if event["version"] > since_version
         ]
@@ -3854,6 +4759,96 @@ def _notify_pvp_match_update(match_id, exclude_user_id=None):
         match_id,
         _build_for_viewer,
         exclude_user_id=exclude_user_id,
+    )
+
+
+@app.get("/api/arena/battle-reports")
+def api_arena_battle_reports():
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as conn:
+        rows = conn.cursor().execute(
+            """
+            SELECT TOP (10)
+                Id, MatchId, Outcome, ViewerSide,
+                OpponentName, OpponentCharacterId,
+                PlayerName, PlayerCharacterId, EndedAtUtc
+            FROM dbo.PvpBattleReports
+            WHERE UserId = ?
+            ORDER BY EndedAtUtc DESC, Id DESC
+            """,
+            int(user["id"]),
+        ).fetchall()
+
+    reports = []
+    for row in rows:
+        ended_at = row.EndedAtUtc
+        ended_iso = (
+            ended_at.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
+            if isinstance(ended_at, datetime)
+            else str(ended_at or "")
+        )
+        reports.append(
+            {
+                "id": row.Id,
+                "match_id": row.MatchId,
+                "outcome": row.Outcome,
+                "viewer_side": row.ViewerSide,
+                "opponent_name": row.OpponentName,
+                "opponent_character_id": row.OpponentCharacterId,
+                "player_name": row.PlayerName,
+                "player_character_id": row.PlayerCharacterId,
+                "ended_at": ended_iso,
+            }
+        )
+    return jsonify(reports=reports)
+
+
+@app.get("/api/arena/battle-reports/<report_id>")
+def api_arena_battle_report_detail(report_id):
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as conn:
+        row = conn.cursor().execute(
+            """
+            SELECT Id, MatchId, Outcome, ViewerSide,
+                   OpponentName, OpponentCharacterId,
+                   PlayerName, PlayerCharacterId, EndedAtUtc, ReplayData
+            FROM dbo.PvpBattleReports
+            WHERE Id = ? AND UserId = ?
+            """,
+            str(report_id),
+            int(user["id"]),
+        ).fetchone()
+
+    if not row:
+        return jsonify(error="Không tìm thấy chiến báo."), 404
+
+    replay_payload = json.loads(row.ReplayData)
+    perspectives = _build_pvp_replay_perspectives(replay_payload)
+    ended_at = row.EndedAtUtc
+    ended_iso = (
+        ended_at.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
+        if isinstance(ended_at, datetime)
+        else str(ended_at or "")
+    )
+    return jsonify(
+        report={
+            "id": row.Id,
+            "match_id": row.MatchId,
+            "outcome": row.Outcome,
+            "default_viewer_side": row.ViewerSide if row.ViewerSide in {"player", "ai"} else "player",
+            "opponent_name": row.OpponentName,
+            "opponent_character_id": row.OpponentCharacterId,
+            "player_name": row.PlayerName,
+            "player_character_id": row.PlayerCharacterId,
+            "ended_at": ended_iso,
+            "perspectives": perspectives,
+        }
     )
 
 
@@ -3919,6 +4914,13 @@ def api_duel_action():
         next_state["version"] = next_version
         match["state"] = next_state
         if match.get("mode") == "pvp":
+            if next_state.get("over"):
+                match["turn_deadline"] = None
+            elif (
+                int(next_state.get("turn", 1)) != match.get("timer_turn")
+                or next_state.get("turn_player") != match.get("timer_turn_player")
+            ):
+                _reset_pvp_turn_timer(match)
             event_attacker_id = None
             event_defender_id = None
             event_source_id = (
@@ -3958,21 +4960,25 @@ def api_duel_action():
             ):
                 event_attacker_id = prev_pending_battle.get("attacker_instance_id")
                 event_defender_id = prev_pending_battle.get("defender_instance_id")
+            event_entry = {
+                "version": next_version,
+                "actor_side": actor_side,
+                "action_type": action.get("type"),
+                "attacker_instance_id": event_attacker_id,
+                "defender_instance_id": event_defender_id,
+                "source_instance_id": event_source_id,
+                "target_instance_ids": event_target_ids,
+                "state": deepcopy(next_state),
+            }
             events = match.setdefault("events", [])
-            events.append(
-                {
-                    "version": next_version,
-                    "actor_side": actor_side,
-                    "action_type": action.get("type"),
-                    "attacker_instance_id": event_attacker_id,
-                    "defender_instance_id": event_defender_id,
-                    "source_instance_id": event_source_id,
-                    "target_instance_ids": event_target_ids,
-                    "state": deepcopy(next_state),
-                }
-            )
+            events.append(event_entry)
             if len(events) > 25:
                 del events[:-25]
+            match.setdefault("replay_events", []).append(event_entry)
+        pvp_report_snapshot = None
+        if match.get("mode") == "pvp" and next_state.get("over") and not match.get("battle_report_saved"):
+            match["battle_report_saved"] = True
+            pvp_report_snapshot = deepcopy(match)
         response = {
             "match": _serialize_duel_match_for_user(match, user, side=actor_side),
             "deck_number": _deck_number_for_side(match, actor_side),
@@ -3988,6 +4994,7 @@ def api_duel_action():
                         user["player_name"],
                         user.get("selected_character_id"),
                         viewer_side=actor_side,
+                        selected_avatar_id=user.get("selected_avatar_id"),
                     ),
                     **{
                         key: stage[key]
@@ -3999,6 +5006,12 @@ def api_duel_action():
             ]
     if is_pvp:
         _notify_pvp_match_update(match_id, exclude_user_id=user["id"])
+    if pvp_report_snapshot is not None:
+        threading.Thread(
+            target=_save_pvp_battle_reports,
+            args=(pvp_report_snapshot,),
+            daemon=True,
+        ).start()
     return jsonify(response)
 
 
@@ -4013,6 +5026,7 @@ def api_duel_abandon():
         return jsonify(error="Mã trận đấu không hợp lệ."), 400
     is_pvp_abandon = False
     abandoned_room_code = None
+    pvp_report_snapshot = None
     with _duel_sessions_lock:
         match, actor_side = _resolve_match_for_user(user["id"], match_id)
         if not match or match["state"]["match_id"] != match_id:
@@ -4026,14 +5040,17 @@ def api_duel_abandon():
                 state["abandon_by"] = actor_side
                 next_version = int(state.get("version", 1)) + 1
                 state["version"] = next_version
-                match.setdefault("events", []).append(
-                    {
-                        "version": next_version,
-                        "actor_side": actor_side,
-                        "action_type": "abandon",
-                        "state": deepcopy(state),
-                    }
-                )
+                abandon_event = {
+                    "version": next_version,
+                    "actor_side": actor_side,
+                    "action_type": "abandon",
+                    "state": deepcopy(state),
+                }
+                match.setdefault("events", []).append(abandon_event)
+                match.setdefault("replay_events", []).append(abandon_event)
+            if state.get("over") and not match.get("battle_report_saved"):
+                match["battle_report_saved"] = True
+                pvp_report_snapshot = deepcopy(match)
             _duel_sessions.pop(user["id"], None)
             still_active = any(
                 uid in _duel_sessions and _duel_sessions[uid] is match
@@ -4057,6 +5074,12 @@ def api_duel_abandon():
         _notify_pvp_match_update(match_id, exclude_user_id=user["id"])
     if abandoned_room_code:
         _notify_pvp_room_update(abandoned_room_code)
+    if pvp_report_snapshot is not None:
+        threading.Thread(
+            target=_save_pvp_battle_reports,
+            args=(pvp_report_snapshot,),
+            daemon=True,
+        ).start()
     return jsonify(message="Đã kết thúc trận đấu.")
 
 
@@ -4107,20 +5130,41 @@ def _subscribe_ws_matchmaking(client, user):
     client.matchmaking = True
     uid = user["id"]
     matched_payload = None
-    with _pvp_matchmaking_lock:
-        matched = _pvp_matchmaking_results.get(uid)
-        if matched:
+    with _duel_sessions_lock:
+        existing_match = _duel_sessions.get(uid)
+        if (
+            existing_match
+            and existing_match.get("mode") == "pvp"
+            and not existing_match["state"].get("over")
+        ):
+            opp_side = opponent_of(
+                "player" if existing_match["seats"].get(uid) == "player" else "ai"
+            )
+            opp_info = existing_match["state"]["players"][opp_side]
             matched_payload = {
                 "type": "matchmaking_matched",
                 "status": "matched",
-                "match_id": matched["match_id"],
+                "match_id": existing_match["state"]["match_id"],
                 "opponent": {
-                    "player_name": matched.get("opponent_name"),
-                    "selected_character_id": matched.get("opponent_character_id"),
+                    "player_name": opp_info.get("name"),
+                    "selected_character_id": opp_info.get("selected_character_id"),
                 },
             }
-        else:
-            _touch_ws_matchmaking_locked(uid)
+    if not matched_payload:
+        with _pvp_matchmaking_lock:
+            matched = _pvp_matchmaking_results.get(uid)
+            if matched:
+                matched_payload = {
+                    "type": "matchmaking_matched",
+                    "status": "matched",
+                    "match_id": matched["match_id"],
+                    "opponent": {
+                        "player_name": matched.get("opponent_name"),
+                        "selected_character_id": matched.get("opponent_character_id"),
+                    },
+                }
+            else:
+                _touch_ws_matchmaking_locked(uid)
     if matched_payload:
         _ws_hub.send_json(client, matched_payload)
 
@@ -4806,11 +5850,24 @@ def api_session():
         with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
             cursor = connection.cursor()
             account = cursor.execute(
-                "SELECT PlayerName FROM dbo.Users WHERE Id = ?",
+                "SELECT PlayerName, SelectedAvatarId FROM dbo.Users WHERE Id = ?",
                 user["id"],
             ).fetchone()
             progress = _progress_state(cursor, user["id"])
             unlocked = _unlocked_character_ids(cursor, user["id"])
+            if _sync_unclaimed_online_attendance_to_mailbox(cursor, user["id"]) > 0:
+                connection.commit()
+            mailbox_badge_row = cursor.execute(
+                """
+                SELECT COUNT(1) AS BadgeCount
+                FROM dbo.PlayerMailbox
+                WHERE UserId = ? AND (IsRead = 0 OR IsClaimed = 0)
+                """,
+                user["id"],
+            ).fetchone()
+            mailbox_badge_count = (
+                int(mailbox_badge_row.BadgeCount) if mailbox_badge_row else 0
+            )
     except AuthConfigurationError as error:
         return jsonify(error=str(error)), 503
     except pyodbc.Error as error:
@@ -4829,12 +5886,27 @@ def api_session():
         )
         return jsonify(error="Nhân vật đại diện trong tài khoản không hợp lệ."), 500
 
+    with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+        cursor = connection.cursor()
+        if character_id and _apply_level_unlocks(cursor, user["id"], 0, int(progress["level"])):
+            connection.commit()
+            unlocked = _unlocked_character_ids(cursor, user["id"])
+        starter_id = _starter_character_id(cursor, user["id"], character_id)
+
+    selected_avatar_id = (
+        account.SelectedAvatarId
+        if account.SelectedAvatarId in AVATAR_ITEM_IDS
+        else None
+    )
     user["selected_character_id"] = character_id
+    user["selected_avatar_id"] = selected_avatar_id
     user["progress"] = progress
     user["unlocked_characters"] = unlocked
-    user["character_unlock_levels"] = _character_unlock_levels(character_id)
+    user["character_unlock_levels"] = _character_unlock_levels(starter_id)
     user["needs_character_selection"] = character_id is None
+    user["mailbox_unread_count"] = mailbox_badge_count
     session["selected_character_id"] = character_id
+    session["selected_avatar_id"] = selected_avatar_id
     return jsonify(user=user)
 
 
@@ -5695,6 +6767,226 @@ def api_attendance_claim():
     return jsonify(result)
 
 
+@app.get("/api/mailbox")
+def api_mailbox_list():
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            snapshot = _mailbox_snapshot(cursor, user["id"])
+            connection.commit()
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+
+    return jsonify(snapshot)
+
+
+@app.post("/api/mailbox/<int:mail_id>/read")
+def api_mailbox_read(mail_id):
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                UPDATE dbo.PlayerMailbox
+                SET IsRead = 1,
+                    ReadAtUtc = COALESCE(ReadAtUtc, SYSUTCDATETIME())
+                WHERE Id = ? AND UserId = ?
+                """,
+                mail_id,
+                user["id"],
+            )
+            snapshot = _mailbox_snapshot(cursor, user["id"])
+            connection.commit()
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+
+    return jsonify(snapshot)
+
+
+@app.post("/api/mailbox/<int:mail_id>/claim")
+def api_mailbox_claim(mail_id):
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            row = cursor.execute(
+                """
+                SELECT Id, Title, RewardsJson, IsClaimed
+                FROM dbo.PlayerMailbox
+                WHERE Id = ? AND UserId = ?
+                """,
+                mail_id,
+                user["id"],
+            ).fetchone()
+            if not row:
+                return jsonify(error="Không tìm thấy thư này."), 404
+            if row.IsClaimed:
+                return jsonify(error="Phần thưởng của thư này đã được nhận."), 409
+
+            reward_pairs = _mailbox_reward_pairs(row.RewardsJson)
+            claim_req_id = str(
+                uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    f"mailbox-claim:{user['id']}:{mail_id}",
+                )
+            )
+            granted_rewards = _apply_attendance_rewards(
+                cursor,
+                user["id"],
+                reward_pairs,
+                "mailbox_claim",
+                claim_req_id,
+            )
+            cursor.execute(
+                """
+                UPDATE dbo.PlayerMailbox
+                SET IsRead = 1,
+                    IsClaimed = 1,
+                    ReadAtUtc = COALESCE(ReadAtUtc, SYSUTCDATETIME()),
+                    ClaimedAtUtc = COALESCE(ClaimedAtUtc, SYSUTCDATETIME())
+                WHERE Id = ? AND UserId = ?
+                """,
+                mail_id,
+                user["id"],
+            )
+            wallet = cursor.execute(
+                "SELECT Gold, Gems FROM dbo.Users WHERE Id = ?",
+                user["id"],
+            ).fetchone()
+            snapshot = _mailbox_snapshot(cursor, user["id"])
+            connection.commit()
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+
+    return jsonify(
+        {
+            "rewards": granted_rewards,
+            "wallet": {"gold": int(wallet.Gold), "gems": int(wallet.Gems)},
+            "snapshot": snapshot,
+        }
+    )
+
+
+@app.post("/api/mailbox/claim-all")
+def api_mailbox_claim_all():
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            rows = cursor.execute(
+                """
+                SELECT Id, RewardsJson
+                FROM dbo.PlayerMailbox
+                WHERE UserId = ? AND IsClaimed = 0
+                ORDER BY Id ASC
+                """,
+                user["id"],
+            ).fetchall()
+            if not rows:
+                return jsonify(error="Không có thư nào chưa nhận thưởng."), 409
+
+            all_granted = []
+            for row in rows:
+                reward_pairs = _mailbox_reward_pairs(row.RewardsJson)
+                claim_req_id = str(
+                    uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"mailbox-claim:{user['id']}:{int(row.Id)}",
+                    )
+                )
+                all_granted.extend(
+                    _apply_attendance_rewards(
+                        cursor,
+                        user["id"],
+                        reward_pairs,
+                        "mailbox_claim",
+                        claim_req_id,
+                    )
+                )
+            cursor.execute(
+                """
+                UPDATE dbo.PlayerMailbox
+                SET IsRead = 1,
+                    IsClaimed = 1,
+                    ReadAtUtc = COALESCE(ReadAtUtc, SYSUTCDATETIME()),
+                    ClaimedAtUtc = COALESCE(ClaimedAtUtc, SYSUTCDATETIME())
+                WHERE UserId = ? AND IsClaimed = 0
+                """,
+                user["id"],
+            )
+            wallet = cursor.execute(
+                "SELECT Gold, Gems FROM dbo.Users WHERE Id = ?",
+                user["id"],
+            ).fetchone()
+            snapshot = _mailbox_snapshot(cursor, user["id"])
+            connection.commit()
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+
+    return jsonify(
+        {
+            "rewards": _merge_mailbox_rewards(all_granted),
+            "claimed_count": len(rows),
+            "wallet": {"gold": int(wallet.Gold), "gems": int(wallet.Gems)},
+            "snapshot": snapshot,
+        }
+    )
+
+
+@app.delete("/api/mailbox/clear-all")
+def api_mailbox_clear_all():
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                DELETE FROM dbo.PlayerMailbox
+                WHERE UserId = ? AND IsClaimed = 1
+                """,
+                user["id"],
+            )
+            deleted_count = int(cursor.rowcount or 0)
+            snapshot = _mailbox_snapshot(cursor, user["id"])
+            connection.commit()
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+
+    return jsonify({"deleted_count": deleted_count, "snapshot": snapshot})
+
+
 @app.get("/api/wallet")
 def api_wallet():
     user = _current_user()
@@ -5892,6 +7184,182 @@ def api_shop_purchase_rename_cards():
     return jsonify(result)
 
 
+@app.post("/api/shop/items/purchase")
+def api_shop_purchase_item():
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    data = _request_data()
+    item_id = data.get("item_id")
+    quantity = data.get("quantity", 1)
+    catalog = _item_shop_catalog()
+    if not isinstance(item_id, str) or item_id not in catalog:
+        return jsonify(error="Vật phẩm không tồn tại trong cửa hàng."), 400
+    entry = catalog[item_id]
+    if (
+        not isinstance(quantity, int)
+        or isinstance(quantity, bool)
+        or quantity <= 0
+        or quantity > int(entry["max_quantity"])
+    ):
+        return jsonify(error="Số lượng mua không hợp lệ."), 400
+    request_id = _request_id(data)
+    if not request_id:
+        return jsonify(error="Mã giao dịch mua hàng không hợp lệ."), 400
+
+    unit_price = int(entry["unit_price"])
+    total_price = unit_price * quantity
+    currency = entry["currency"]
+    max_inventory = int(entry["max_inventory"])
+    action_name = "purchase_item"
+
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            wallet = cursor.execute(
+                """
+                SELECT Gold, Gems FROM dbo.Users WITH (UPDLOCK, ROWLOCK)
+                WHERE Id = ?
+                """,
+                user["id"],
+            ).fetchone()
+            if not wallet:
+                connection.rollback()
+                return jsonify(error="Không tìm thấy tài khoản. Vui lòng đăng nhập lại."), 404
+
+            previous = _previous_action_response(
+                cursor, user["id"], request_id, action_name
+            )
+            if previous is not None:
+                connection.commit()
+                return jsonify(previous)
+
+            balance = int(wallet.Gold) if currency == "gold" else int(wallet.Gems)
+            if balance < total_price:
+                connection.rollback()
+                label = "Vàng" if currency == "gold" else "Gem"
+                return jsonify(error=f"Bạn không đủ {label} để mua vật phẩm này."), 409
+
+            existing_item = cursor.execute(
+                """
+                SELECT Quantity FROM dbo.PlayerInventory WITH (UPDLOCK, ROWLOCK)
+                WHERE UserId = ? AND ItemId = ?
+                """,
+                user["id"],
+                item_id,
+            ).fetchone()
+            current_quantity = int(existing_item.Quantity) if existing_item else 0
+            if current_quantity > max_inventory - quantity:
+                connection.rollback()
+                return jsonify(
+                    error=(
+                        f"Bạn đã sở hữu {entry['name']}."
+                        if max_inventory == 1
+                        else f"Số lượng {entry['name']} vượt giới hạn kho vật phẩm."
+                    )
+                ), 409
+
+            column = "Gold" if currency == "gold" else "Gems"
+            updated_wallet = cursor.execute(
+                f"""
+                UPDATE dbo.Users
+                SET {column} = {column} - ?
+                OUTPUT INSERTED.Gold, INSERTED.Gems
+                WHERE Id = ?
+                """,
+                total_price,
+                user["id"],
+            ).fetchone()
+            _grant_inventory_item(
+                cursor,
+                user["id"],
+                item_id,
+                quantity,
+                "Shop Vật Phẩm",
+                request_id,
+            )
+            result = {
+                "message": f"Mua {entry['name']} thành công!",
+                "item": {
+                    "id": item_id,
+                    "name": entry["name"],
+                    "image": entry["image"],
+                    "quantity": quantity,
+                    "unit_price": unit_price,
+                    "total_price": total_price,
+                    "currency": currency,
+                },
+                "wallet": {
+                    "gold": int(updated_wallet.Gold),
+                    "gems": int(updated_wallet.Gems),
+                },
+                "inventory": _inventory_state(cursor, user["id"]),
+            }
+            _store_action_response(
+                cursor, user["id"], request_id, action_name, result
+            )
+            connection.commit()
+    except ActionRequestConflict as error:
+        return jsonify(error=str(error)), 409
+    except (AuthConfigurationError, ValueError) as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+
+    return jsonify(result)
+
+
+@app.post("/api/profile/avatar")
+def api_update_selected_avatar():
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    data = _request_data()
+    raw_avatar_id = data.get("avatar_id")
+    avatar_id = (
+        raw_avatar_id.strip()
+        if isinstance(raw_avatar_id, str) and raw_avatar_id.strip()
+        else None
+    )
+    if avatar_id is not None and avatar_id not in AVATAR_ITEM_IDS:
+        return jsonify(error="Ảnh đại diện không hợp lệ."), 400
+
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            if avatar_id is not None:
+                owned = cursor.execute(
+                    """
+                    SELECT Quantity FROM dbo.PlayerInventory
+                    WHERE UserId = ? AND ItemId = ?
+                    """,
+                    user["id"],
+                    avatar_id,
+                ).fetchone()
+                if not owned or int(owned.Quantity) <= 0:
+                    return jsonify(error="Bạn chưa mở khóa ảnh đại diện này."), 403
+            cursor.execute(
+                "UPDATE dbo.Users SET SelectedAvatarId = ? WHERE Id = ?",
+                avatar_id,
+                user["id"],
+            )
+            connection.commit()
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+
+    session["selected_avatar_id"] = avatar_id
+    return jsonify(
+        message="Đã cập nhật hình đại diện.",
+        selected_avatar_id=avatar_id,
+    )
+
+
 @app.post("/api/shop/purchase")
 def api_shop_purchase():
     user = _current_user()
@@ -5963,11 +7431,19 @@ def api_shop_purchase():
                     user["id"],
                 ).fetchall()
             }
+            pack_drawn = {
+                row.CardId: int(row.Quantity)
+                for row in cursor.execute(
+                    "SELECT CardId, Quantity FROM dbo.PlayerShopPackProgress WITH (UPDLOCK, HOLDLOCK) WHERE UserId = ? AND PackId = ?",
+                    user["id"],
+                    pack_id,
+                ).fetchall()
+            }
             try:
                 rewards = _choose_pack_rewards(
                     pack_cards,
                     pack_count,
-                    owned_quantities=owned,
+                    owned_quantities=pack_drawn,
                 )
             except ShopPackStockExhausted as error:
                 connection.rollback()
@@ -6070,6 +7546,19 @@ def api_shop_purchase():
                         reward["id"],
                     )
                 owned[reward["id"]] = owned.get(reward["id"], 0) + 1
+                progress_result = cursor.execute(
+                    "UPDATE dbo.PlayerShopPackProgress SET Quantity = Quantity + 1 WHERE UserId = ? AND PackId = ? AND CardId = ?",
+                    user["id"],
+                    pack_id,
+                    reward["id"],
+                )
+                if progress_result.rowcount == 0:
+                    cursor.execute(
+                        "INSERT INTO dbo.PlayerShopPackProgress (UserId, PackId, CardId, Quantity) VALUES (?, ?, ?, 1)",
+                        user["id"],
+                        pack_id,
+                        reward["id"],
+                    )
 
             _record_mission_event(
                 cursor,
@@ -6286,14 +7775,12 @@ def api_shop_reset():
         if not pack_cards:
             return jsonify(error="Gói bài hiện chưa có dữ liệu lá bài."), 503
 
-        card_ids = [card["id"] for card in pack_cards]
-        placeholders = ", ".join("?" for _ in card_ids)
         with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
             cursor = connection.cursor()
             cursor.execute(
-                f"DELETE FROM dbo.PlayerCards WHERE UserId = ? AND CardId IN ({placeholders})",
+                "DELETE FROM dbo.PlayerShopPackProgress WHERE UserId = ? AND PackId = ?",
                 user["id"],
-                *card_ids,
+                pack_id,
             )
             state = _shop_state(cursor, user["id"])
             if not state:
@@ -6425,7 +7912,7 @@ def api_login():
         with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
             row = connection.cursor().execute(
                 """
-                SELECT Id, Username, PlayerName, PasswordHash, SelectedCharacterId
+                SELECT Id, Username, PlayerName, PasswordHash, SelectedCharacterId, SelectedAvatarId
                 FROM dbo.Users
                 WHERE Username = ?
                 """,
@@ -6466,7 +7953,13 @@ def api_login():
     session["user_id"] = int(row.Id)
     session["username"] = row.Username
     session["player_name"] = row.PlayerName
+    selected_avatar_id = (
+        row.SelectedAvatarId
+        if row.SelectedAvatarId in AVATAR_ITEM_IDS
+        else None
+    )
     session["selected_character_id"] = row.SelectedCharacterId
+    session["selected_avatar_id"] = selected_avatar_id
     session["app_instance_id"] = _app_instance_id
     return jsonify(
         message="Đăng nhập thành công.",
@@ -6475,6 +7968,7 @@ def api_login():
             "username": row.Username,
             "player_name": row.PlayerName,
             "selected_character_id": row.SelectedCharacterId,
+            "selected_avatar_id": selected_avatar_id,
         },
     )
 
@@ -6551,6 +8045,7 @@ def api_update_selected_character():
             )
             connection.commit()
             unlocked = _unlocked_character_ids(cursor, user["id"])
+            starter_id = _starter_character_id(cursor, user["id"], character_id)
     except AuthConfigurationError as error:
         return jsonify(error=str(error)), 503
     except pyodbc.Error as error:
@@ -6561,7 +8056,7 @@ def api_update_selected_character():
         message="Đã lưu nhân vật đại diện.",
         selected_character_id=character_id,
         unlocked_characters=unlocked,
-        character_unlock_levels=_character_unlock_levels(character_id),
+        character_unlock_levels=_character_unlock_levels(starter_id),
     )
 
 

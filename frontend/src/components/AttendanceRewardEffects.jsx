@@ -50,10 +50,12 @@ export default function AttendanceRewardEffects() {
 
       particles.forEach((particle) => {
         const shimmer = 0.38 + (Math.sin(time * 0.0014 + particle.phase) + 1) * 0.28;
-        context.globalAlpha = shimmer;
         context.fillStyle = particle.color;
-        context.shadowColor = particle.color;
-        context.shadowBlur = 10;
+        context.globalAlpha = shimmer * 0.26;
+        context.beginPath();
+        context.arc(particle.x, particle.y, particle.radius * 2.1, 0, Math.PI * 2);
+        context.fill();
+        context.globalAlpha = shimmer;
         context.beginPath();
         context.arc(particle.x, particle.y, particle.radius, 0, Math.PI * 2);
         context.fill();
@@ -65,12 +67,11 @@ export default function AttendanceRewardEffects() {
         }
       });
       context.globalAlpha = 1;
-      context.shadowBlur = 0;
     };
 
     const animate = (time) => {
       frame = window.requestAnimationFrame(animate);
-      if (time - lastFrameTime < 32) return;
+      if (time - lastFrameTime < 42) return;
       lastFrameTime = time;
       draw(time);
     };
@@ -118,7 +119,7 @@ export default function AttendanceRewardEffects() {
           antialias: false,
           powerPreference: 'low-power'
         });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+        renderer.setPixelRatio(1);
         renderer.setClearColor(0x000000, 0);
         scene = new THREE.Scene();
         camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1000);
@@ -164,7 +165,7 @@ export default function AttendanceRewardEffects() {
 
         const animate = (time) => {
           frame = window.requestAnimationFrame(animate);
-          if (disposed || time - lastFrameTime < 32) return;
+          if (disposed || time - lastFrameTime < 42) return;
           lastFrameTime = time;
           rings.rotation.z = time * 0.00012;
           rings.rotation.y = Math.sin(time * 0.0002) * 0.12;

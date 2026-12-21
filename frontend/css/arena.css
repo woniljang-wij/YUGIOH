@@ -2175,9 +2175,10 @@
 .arena-dialog--report {
   display: flex;
   flex-direction: column;
-  width: min(640px, 94vw);
-  min-height: clamp(320px, 52vh, 440px);
-  padding: 0 24px 24px;
+  width: min(680px, 94vw);
+  height: min(460px, 82vh);
+  min-height: clamp(320px, 52vh, 460px);
+  padding: 0 22px 20px;
 }
 
 .arena-report__header {
@@ -2221,6 +2222,7 @@
 .arena-report__body {
   display: flex;
   flex: 1 1 auto;
+  min-height: 0;
   align-items: center;
   justify-content: center;
 }
@@ -2231,6 +2233,129 @@
   font-size: clamp(15px, 1.4vw, 18px);
   font-weight: 800;
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.75);
+}
+
+.arena-report__list {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 4px 6px 4px 2px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.arena-report__item {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1.5px solid #8ea2ca;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(246, 249, 255, 0.96), rgba(214, 224, 242, 0.96));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 3px 8px rgba(0, 0, 0, 0.35);
+}
+
+.arena-report__item--win {
+  border-color: #e4ba4f;
+  background: linear-gradient(180deg, rgba(255, 251, 232, 0.98), rgba(246, 231, 184, 0.96));
+}
+
+.arena-report__outcome {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  border-radius: 6px;
+  font-family: var(--f-title, sans-serif);
+  font-size: clamp(18px, 2vw, 24px);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.65);
+}
+
+.arena-report__outcome--win {
+  color: #ffe36e;
+  background: linear-gradient(180deg, #2758a8, #122d63);
+  border: 1.5px solid #f5cf64;
+}
+
+.arena-report__outcome--lose {
+  color: #edf1f8;
+  background: linear-gradient(180deg, #626b82, #3c4254);
+  border: 1.5px solid #9aa4be;
+}
+
+.arena-report__outcome--draw {
+  color: #bfe8ff;
+  background: linear-gradient(180deg, #35678a, #1d3c54);
+  border: 1.5px solid #76b8de;
+}
+
+.arena-report__opponent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.arena-report__avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  object-fit: cover;
+  object-position: top center;
+  border: 1.5px solid #485b84;
+  background: #101b36;
+  flex-shrink: 0;
+}
+
+.arena-report__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.arena-report__opponent-name {
+  color: #16233d;
+  font-size: clamp(14px, 1.3vw, 16px);
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.arena-report__time {
+  color: #495a7a;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.arena-report__replay-btn {
+  padding: 9px 18px;
+  border: 1.5px solid #a9dc5f;
+  border-radius: 6px;
+  color: #ffffff;
+  background: linear-gradient(180deg, #74c431, #3f8a17);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  font-family: var(--f-title, sans-serif);
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.arena-report__replay-btn:hover {
+  filter: brightness(1.08);
+}
+
+.arena-report__replay-btn:active {
+  transform: translateY(1px);
 }
 
 .arena-matchmaking-backdrop {

@@ -48,6 +48,14 @@ function resolveCardImageSource(image) {
   return image.startsWith('assets/') ? `/${image}` : image;
 }
 
+let sharedMeasureContext = null;
+function getMeasureContext() {
+  if (!sharedMeasureContext && typeof document !== 'undefined') {
+    sharedMeasureContext = document.createElement('canvas').getContext('2d');
+  }
+  return sharedMeasureContext;
+}
+
 function CardSubtypeIcon({ type }) {
   const canvasRef = useRef(null);
   useEffect(() => {
@@ -122,7 +130,7 @@ function CardAttributeOrbCanvas({ orbKey, className, label }) {
   );
 }
 
-export function CardFace({ card, className = '', elementRef, fallbackImage, showNewBadge = false }) {
+export function CardFace({ card, className = '', elementRef, fallbackImage, showNewBadge = false, syncDecode = false, lazy = false }) {
   const category = String(card.category || card.type || '').toLowerCase();
   const isMonster = category === 'monster' || category === 'fusion';
   const hasSubtypeRail = category === 'spell' || category === 'trap';
@@ -141,9 +149,15 @@ export function CardFace({ card, className = '', elementRef, fallbackImage, show
   const atkIncreased = Number.isFinite(atkValue)
     && Number.isFinite(baseAtkValue)
     && atkValue > baseAtkValue;
+  const atkDecreased = Number.isFinite(atkValue)
+    && Number.isFinite(baseAtkValue)
+    && atkValue < baseAtkValue;
   const defIncreased = Number.isFinite(defValue)
     && Number.isFinite(baseDefValue)
     && defValue > baseDefValue;
+  const defDecreased = Number.isFinite(defValue)
+    && Number.isFinite(baseDefValue)
+    && defValue < baseDefValue;
   const levelCount = Number.parseInt(String(level), 10) || 0;
   const cardNameRef = useRef(null);
   const [fallbackApplied, setFallbackApplied] = useState(false);
@@ -162,7 +176,7 @@ export function CardFace({ card, className = '', elementRef, fallbackImage, show
     const header = name?.parentElement;
     if (!name || !header) return undefined;
     let disposed = false;
-    const context = document.createElement('canvas').getContext('2d');
+    const context = getMeasureContext();
     const minimumFontSize = () => {
       const cardElement = name.closest('.card-detail__card');
       const cardWidth = cardElement?.clientWidth || 0;
@@ -200,11 +214,22 @@ export function CardFace({ card, className = '', elementRef, fallbackImage, show
         }
       }
     };
-    fitName();
+    let lastWidth = 0;
+    const scheduleFit = () => {
+      if (disposed) return;
+      const w = name.clientWidth;
+      if (w && w === lastWidth) return;
+      lastWidth = w;
+      fitName();
+    };
+    scheduleFit();
     document.fonts?.ready?.then(() => {
-      if (!disposed) fitName();
+      if (!disposed) {
+        lastWidth = 0;
+        scheduleFit();
+      }
     });
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(fitName) : null;
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleFit) : null;
     if (observer) {
       observer.observe(header);
       observer.observe(name);
@@ -218,14 +243,27 @@ export function CardFace({ card, className = '', elementRef, fallbackImage, show
     };
   }, [card.name, category]);
 
-  const cardVariant = category === 'monster' && monsterType !== 'Thường' ? 'effect' : category;
+  const isToken = Boolean(
+    card.is_token
+    || card.id === 'token-kuriboh'
+    || card.card_id === 'token-kuriboh'
+    || monsterType === 'Token'
+  );
+  const resolvedMonsterType = isToken ? 'Token' : monsterType;
+  const cardVariant = isToken
+    ? 'token'
+    : category === 'monster' && monsterType !== 'Thường'
+      ? 'effect'
+      : category;
   const cardType = category === 'spell'
     ? 'Bài Phép'
     : category === 'trap'
       ? 'Bài Bẫy'
-      : category === 'fusion'
-        ? `[${card.race || ''} / Dung hợp / ${monsterType}]`
-        : `[${card.race || ''} / ${monsterType}]`;
+      : isToken
+        ? `[${card.race || 'Quỷ'} / Token]`
+        : category === 'fusion'
+          ? `[${card.race || ''} / Dung hợp / ${monsterType}]`
+          : `[${card.race || ''} / ${monsterType}]`;
   const rarity = normalizeRarity(card.rarity);
   const rarityClass = {
     R: 'card-detail__rarity--r',
@@ -235,7 +273,7 @@ export function CardFace({ card, className = '', elementRef, fallbackImage, show
   }[rarity] || '';
 
   return <div ref={elementRef} className={`card-detail__card${cardVariant ? ` card-detail__card--${cardVariant}` : ''}${attribute ? ' card-detail__card--has-attribute' : ' card-detail__card--no-attribute'}${className ? ` ${className}` : ''}`}>
-    <CardFrameCanvas category={category} monsterType={monsterType} />
+    <CardFrameCanvas category={category} monsterType={resolvedMonsterType} />
     <header className="card-detail__card-header">
       <span ref={cardNameRef} className="card-detail__card-name" title={card.name}>{card.name}</span>
       {attribute && <CardAttributeOrbCanvas orbKey={attribute.key} className={`card-detail__attribute card-detail__attribute--${attribute.className}`} label={`Thuộc tính ${attribute.label}`} />}
@@ -251,10 +289,18 @@ export function CardFace({ card, className = '', elementRef, fallbackImage, show
     <div className="card-detail__card-art">
       {rarity && <span className={`card-detail__rarity${rarityClass ? ` ${rarityClass}` : ''} notranslate`} translate="no">{rarity}</span>}
       {imageSource && !imageFailed
-        ? <img src={imageSource} alt={card.name} draggable={false} onError={() => {
-          if (card.image && fallbackImage && !fallbackApplied) setFallbackApplied(true);
-          else setImageFailed(true);
-        }} />
+        ? <img
+            src={imageSource}
+            alt={card.name}
+            draggable={false}
+            loading={lazy ? 'lazy' : undefined}
+            decoding={syncDecode ? 'sync' : 'async'}
+            fetchPriority={lazy ? undefined : 'high'}
+            onError={() => {
+              if (card.image && fallbackImage && !fallbackApplied) setFallbackApplied(true);
+              else setImageFailed(true);
+            }}
+          />
         : <div className="card-detail__art-missing" aria-hidden="true">{isMonster ? '✦' : category === 'spell' ? '魔' : '罠'}<small>Ảnh bổ sung sau</small></div>}
       {card.monster_effects_negated && (
         <span
@@ -273,8 +319,8 @@ export function CardFace({ card, className = '', elementRef, fallbackImage, show
       {hasSubtypeRail ? <span className="card-detail__card-type-label">{cardType}</span> : cardType}
     </div>
     {isMonster && <div className="card-detail__stats notranslate" translate="no">
-      <div className={atkIncreased ? 'card-detail__stat--increased' : ''}><span>ATK</span><b>{card.atk ?? '?'}</b></div>
-      <div className={defIncreased ? 'card-detail__stat--increased' : ''}><span>{isLinkMonster ? 'LINK' : 'DEF'}</span><b>{isLinkMonster ? linkRating ?? level : card.def ?? '?'}</b></div>
+      <div className={atkIncreased ? 'card-detail__stat--increased' : atkDecreased ? 'card-detail__stat--decreased' : ''}><span>ATK</span><b>{card.atk ?? '?'}</b></div>
+      <div className={defIncreased ? 'card-detail__stat--increased' : defDecreased ? 'card-detail__stat--decreased' : ''}><span>{isLinkMonster ? 'LINK' : 'DEF'}</span><b>{isLinkMonster ? linkRating ?? level : card.def ?? '?'}</b></div>
     </div>}
   </div>;
 }

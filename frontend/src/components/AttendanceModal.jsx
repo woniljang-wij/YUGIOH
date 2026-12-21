@@ -3,6 +3,7 @@ import AttendanceCanvas from './AttendanceCanvas.jsx';
 import AttendanceConfirmDialog from './AttendanceConfirmDialog.jsx';
 import AttendanceRewardDialog from './AttendanceRewardDialog.jsx';
 import CurrencyBar from './CurrencyBar.jsx';
+import { createRandomUuid } from '../utils/randomUuid.js';
 
 const formatNumber = (value) => new Intl.NumberFormat('vi-VN').format(value ?? 0);
 
@@ -133,7 +134,7 @@ function AttendanceModal({ open, onClose, wallet, onWalletChange, onMissionsChan
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           claim_type: claimType,
-          request_id: window.crypto.randomUUID(),
+          request_id: createRandomUuid(),
           ...values
         })
       });
@@ -349,7 +350,6 @@ function AttendanceModal({ open, onClose, wallet, onWalletChange, onMissionsChan
                     <div className="attendance-online__bar" role="progressbar" aria-label="Tiến trình mốc online tiếp theo" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.floor(onlineProgress)}>
                       <i style={{ width: `${onlineProgress}%` }} />
                     </div>
-                    <p>Thời gian được máy chủ ghi nhận và tự đặt lại theo ngày mới.</p>
                   </section>
                   <div className="attendance-online__milestones" aria-label="Lộ trình phần thưởng online">
                     <div className="attendance-online__milestones-rail" aria-hidden="true">

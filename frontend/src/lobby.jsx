@@ -7,6 +7,8 @@ import '../css/card-frame.css';
 import '../css/deck-builder.css';
 import '../css/fragments.css';
 import '../css/card-dismantle.css';
-import LobbyPage from './pages/LobbyPage.jsx';
+import LobbyPage from './pages/lobby/LobbyPage.jsx';
+import { installDoubleTapFullscreen } from './utils/doubleTapFullscreen.js';
 
+installDoubleTapFullscreen();
 createRoot(document.body).render(<LobbyPage />);

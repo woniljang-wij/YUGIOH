@@ -91,7 +91,7 @@ function drawLightningFrame(ctx, width, height, targetX, targetY, boltData, prog
   const alpha = Math.max(0, Math.min(1, fadeOut * flicker));
   if (alpha <= 0.01) return;
 
-  // Overhead sky discharge glow
+  // Vầng sáng phóng điện từ bầu trời phía trên
   ctx.save();
   const topGlow = ctx.createRadialGradient(targetX, 0, 8, targetX, targetY * 0.35, Math.max(160, height * 0.45));
   topGlow.addColorStop(0, `rgba(255, 246, 178, ${0.42 * alpha})`);
@@ -100,7 +100,7 @@ function drawLightningFrame(ctx, width, height, targetX, targetY, boltData, prog
   ctx.fillStyle = topGlow;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle vertical beam column behind the bolt
+  // Cột sáng thẳng đứng dịu phía sau tia sét
   const beamGrad = ctx.createLinearGradient(targetX - 48, 0, targetX + 48, 0);
   beamGrad.addColorStop(0, 'rgba(255, 188, 56, 0)');
   beamGrad.addColorStop(0.5, `rgba(255, 224, 118, ${0.22 * alpha * strikeProgress})`);
@@ -111,14 +111,14 @@ function drawLightningFrame(ctx, width, height, targetX, targetY, boltData, prog
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Secondary electric arc
+  // Hồ quang điện phụ
   ctx.shadowColor = `rgba(255, 182, 48, ${0.8 * alpha})`;
   ctx.shadowBlur = 14;
   ctx.strokeStyle = `rgba(255, 212, 102, ${0.58 * alpha})`;
   ctx.lineWidth = 3.2;
   strokePolyline(ctx, boltData.secondaryBolt, strikeProgress);
 
-  // Branches
+  // Các nhánh sét
   for (const branch of boltData.branches) {
     if (strikeProgress <= branch.startRatio) continue;
     const localProgress = Math.min(1, (strikeProgress - branch.startRatio) / 0.2);
@@ -133,7 +133,7 @@ function drawLightningFrame(ctx, width, height, targetX, targetY, boltData, prog
     strokePolyline(ctx, branch.points, localProgress);
   }
 
-  // Main Thunderforce bolt: outer golden aura -> bright amber -> pure white core
+  // Tia sét Thunderforce chính: hào quang vàng ngoài -> hổ phách rực -> lõi trắng tinh khiết
   ctx.shadowColor = `rgba(255, 190, 46, ${0.98 * alpha})`;
   ctx.shadowBlur = 24;
   ctx.strokeStyle = `rgba(255, 196, 54, ${0.88 * alpha})`;
@@ -150,7 +150,7 @@ function drawLightningFrame(ctx, width, height, targetX, targetY, boltData, prog
   ctx.lineWidth = 2.6;
   strokePolyline(ctx, boltData.mainBolt, strikeProgress);
 
-  // Impact flash, shockwave ring & electric sparks on target monster zone
+  // Chớp va chạm, vòng sóng xung kích & tia lửa điện trên ô quái vật mục tiêu
   if (impactT > 0) {
     const impactAlpha = Math.max(0, (1 - easeOutCubic(impactT)) * (progress < 0.72 ? 1 : fadeOut));
     const impactRadius = 26 + easeOutCubic(impactT) * 78;
@@ -165,7 +165,7 @@ function drawLightningFrame(ctx, width, height, targetX, targetY, boltData, prog
     ctx.arc(targetX, targetY, impactRadius, 0, TAU);
     ctx.fill();
 
-    // Expanding shockwave ring
+    // Vòng sóng xung kích lan rộng
     const ringRadius = 14 + easeOutCubic(impactT) * 68;
     ctx.strokeStyle = `rgba(255, 242, 166, ${0.9 * impactAlpha})`;
     ctx.lineWidth = 3 * (1 - impactT * 0.7);
@@ -173,7 +173,7 @@ function drawLightningFrame(ctx, width, height, targetX, targetY, boltData, prog
     ctx.arc(targetX, targetY, ringRadius, 0, TAU);
     ctx.stroke();
 
-    // Electric discharge sparks
+    // Tia lửa phóng điện
     for (const sp of boltData.sparks) {
       const dist = 8 + easeOutCubic(impactT) * sp.speed;
       const sx = targetX + Math.cos(sp.angle) * dist;
@@ -288,7 +288,7 @@ export async function playSliferLightningMotion(board, targetZone, { duration = 
       scene.add(boltMesh);
       disposables.push(planeGeo, planeMat);
 
-      // Additive Three.js shader halo at the impact point
+      // Quầng sáng shader Three.js cộng dồn tại điểm va chạm
       impactUniforms = {
         uIntensity: { value: 0 },
         uTime: { value: 0 }
@@ -342,7 +342,7 @@ export async function playSliferLightningMotion(board, targetZone, { duration = 
       const elapsed = now - startTime;
       const progress = Math.min(1, elapsed / duration);
 
-      // Trigger board impact shake only when the descending bolt reaches the target zone.
+      // Chỉ kích hoạt rung bàn đấu khi tia sét giáng xuống chạm tới ô mục tiêu.
       if (!impactShakeTriggered && progress >= SLIFER_LIGHTNING_IMPACT_PROGRESS) {
         impactShakeTriggered = true;
         const shakeDuration = Math.min(
@@ -363,7 +363,7 @@ export async function playSliferLightningMotion(board, targetZone, { duration = 
         );
       }
 
-      // Re-jitter lightning silhouette every ~70ms while active for crisp electric crackle.
+      // Tạo lại độ nhiễu đường sét mỗi ~70ms khi đang hoạt động để giữ độ giật điện sắc nét.
       const jitterStep = Math.floor(elapsed / 70);
       if (jitterStep !== lastJitterStep && progress >= SLIFER_LIGHTNING_IMPACT_PROGRESS && progress < 0.72) {
         lastJitterStep = jitterStep;

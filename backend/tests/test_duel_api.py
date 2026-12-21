@@ -1574,7 +1574,7 @@ class DuelApiTests(unittest.TestCase):
                 )
             self.assertTrue(unchanged.json["unchanged"])
 
-            # P1 advances through turn 1 phases -> passes to P2 draw without AI automation
+            # P1 đi qua các phase của lượt 1 -> chuyển sang rút bài của P2 mà không tự động hóa AI
             with patch("app._current_user", return_value=self.user):
                 for _ in range(5):
                     p1_end = client_p1.post(
@@ -1596,7 +1596,7 @@ class DuelApiTests(unittest.TestCase):
                 any(ev["actor_side"] == "opp" for ev in p2_poll.json["pvp_events"])
             )
 
-            # P2 abandons -> P1 sees victory and abandon_by == "ai"
+            # P2 đầu hàng/thoát -> P1 thấy chiến thắng và abandon_by == "ai"
             with patch("app._current_user", return_value=guest_user):
                 abandoned = client_p2.post(
                     "/api/duel/abandon", json={"match_id": match_id}
@@ -1660,7 +1660,7 @@ class DuelApiTests(unittest.TestCase):
             client_p1 = flask_app.test_client()
             client_p2 = flask_app.test_client()
 
-            # P1 joins queue and waits, then cancels before rematching
+            # P1 vào hàng chờ và đợi, sau đó hủy trước khi ghép trận lại
             with patch("app._current_user", return_value=self.user):
                 join1 = client_p1.post("/api/arena/matchmaking/join")
                 status1 = client_p1.get("/api/arena/matchmaking/status")
@@ -1672,7 +1672,7 @@ class DuelApiTests(unittest.TestCase):
             self.assertEqual(canceled.json["status"], "idle")
             self.assertEqual(status_after_cancel.json["status"], "idle")
 
-            # P1 rejoins, then P2 joins and both match into a PvP duel
+            # P1 vào lại, sau đó P2 tham gia và cả hai ghép thành một trận PvP
             with patch("app._current_user", return_value=self.user):
                 join_again = client_p1.post("/api/arena/matchmaking/join")
             self.assertEqual(join_again.json["status"], "searching")
@@ -1731,7 +1731,7 @@ class DuelApiTests(unittest.TestCase):
         self.assertEqual(placed.status_code, 200, placed.json)
         self.assertTrue(placed.json["match"]["players"]["player"]["spell_trap_zone"][1]["face_down"])
 
-        # Advance main1 -> main2 -> end -> AI turn 2 -> Player turn 3 draw
+        # Chuyển main1 -> main2 -> end -> lượt 2 của AI -> rút bài lượt 3 của Người chơi
         for _ in range(3):
             res = self._act(match_id, {"type": "advance_phase"})
             self.assertEqual(res.status_code, 200, res.json)

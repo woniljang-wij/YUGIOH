@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { CardFace } from './CardFace.jsx';
 import GameTopBar from './GameTopBar.jsx';
 import { moveDeckEntry, sortMainDeckEntries } from './deckOrdering.js';
+import { createRandomUuid } from '../utils/randomUuid.js';
 
 const PAGE_SIZE = 10;
 const CATEGORY_LABELS = {
@@ -163,7 +164,8 @@ function DeckBuilder({
   selectedDuelDeckNumber = 1,
   selectionBusy = false,
   refreshKey,
-  wallet
+  wallet,
+  initialSnapshot = null
 }) {
   const [snapshot, setSnapshot] = useState(null);
   const [decks, setDecks] = useState([]);
@@ -183,6 +185,7 @@ function DeckBuilder({
   const [unlocking, setUnlocking] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [hasOpened, setHasOpened] = useState(Boolean(open));
   const dialogRef = useRef(null);
   const dragSuppressionTimer = useRef(0);
   const draggedRef = useRef(false);
@@ -194,6 +197,7 @@ function DeckBuilder({
   const settlingPreviewRef = useRef(null);
   const reflowAnimationsRef = useRef(new WeakMap());
   const cancelDragRef = useRef(() => {});
+  const noticeTimerRef = useRef(0);
 
   useEffect(() => {
     dirtyRef.current = dirtyDecks;
@@ -225,8 +229,8 @@ function DeckBuilder({
     onSnapshotChange?.(normalizedSnapshot);
   };
 
-  const loadSnapshot = async () => {
-    setLoading(true);
+  const loadSnapshot = async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const result = await deckRequest('/api/decks');
@@ -235,18 +239,37 @@ function DeckBuilder({
       }
       mergeSnapshot(result.snapshot);
     } catch (requestError) {
-      setError(requestError.message || 'Không thể tải dữ liệu bộ bài.');
+      if (!silent) {
+        setError(requestError.message || 'Không thể tải dữ liệu bộ bài.');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      cancelDragRef.current();
+      setFilterOpen(false);
+      setDeckManagerOpen(false);
+      setUnlockConfirmDeck(null);
+      window.clearTimeout(noticeTimerRef.current);
+      setNotice('');
+      setError('');
+      return;
+    }
+    setHasOpened(true);
+    window.clearTimeout(noticeTimerRef.current);
+    setNotice('');
+    setError('');
     if (selectionMode) {
       setSelectedDeckNumber(Number(selectedDuelDeckNumber) || 1);
     }
-    void loadSnapshot();
+    const hasSeed = Array.isArray(initialSnapshot?.decks) && initialSnapshot.decks.length > 0;
+    if (hasSeed && !decks.length) {
+      mergeSnapshot(initialSnapshot);
+    }
+    void loadSnapshot({ silent: hasSeed || decks.length > 0 });
   }, [open, refreshKey, selectionMode, selectedDuelDeckNumber]);
 
   useEffect(() => {
@@ -278,6 +301,7 @@ function DeckBuilder({
       window.removeEventListener('blur', handleBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.clearTimeout(dragSuppressionTimer.current);
+      window.clearTimeout(noticeTimerRef.current);
       if (scrollMomentumRef.current !== null) {
         window.cancelAnimationFrame(scrollMomentumRef.current);
         scrollMomentumRef.current = null;
@@ -385,8 +409,14 @@ function DeckBuilder({
   };
 
   const showNotice = (message) => {
+    window.clearTimeout(noticeTimerRef.current);
     setNotice(message);
     setError('');
+    if (message) {
+      noticeTimerRef.current = window.setTimeout(() => {
+        setNotice('');
+      }, 3500);
+    }
   };
 
   const captureDeckLayout = (location) => {
@@ -464,7 +494,6 @@ function DeckBuilder({
       ? snapshot?.deck_limits?.main || 60
       : snapshot?.deck_limits?.extra || 20;
     if (amount > 0 && totalCards(currentEntries) + amount > limit) {
-      showNotice(`${location === 'main' ? 'Main Deck' : 'Extra Deck'} đã đủ ${limit} lá.`);
       return false;
     }
     if (amount > 0 && ownedQuantity < 1) {
@@ -650,6 +679,7 @@ function DeckBuilder({
       element.style.transform = 'none';
 
       let targetElement = null;
+      let isContainerFallback = false;
       if (targetSelector && destination.cardId) {
         const targetCard = [...document.querySelectorAll(targetSelector)]
           .find((candidate) => candidate.dataset.cardId === String(destination.cardId));
@@ -657,9 +687,11 @@ function DeckBuilder({
       }
       if (!targetElement && destination?.type === 'deck') {
         targetElement = document.querySelector(`.deck-zone[aria-label="${destination.location === 'extra' ? 'Extra Deck' : 'Bộ Bài Chính'}"].is-active`);
+        if (targetElement) isContainerFallback = true;
       }
       if (!targetElement && destination?.type === 'inventory') {
         targetElement = document.querySelector('.deck-builder__inventory');
+        if (targetElement) isContainerFallback = true;
       }
       if (!targetElement) targetElement = sourceElement.isConnected ? sourceElement : null;
 
@@ -669,13 +701,21 @@ function DeckBuilder({
         restoreSource();
         return;
       }
-      if (destination && targetElement !== sourceElement) {
+      if (destination && targetElement !== sourceElement && !isContainerFallback) {
         const arrivalCard = targetElement.matches('.card-detail__card')
           ? targetElement
           : targetElement.querySelector('.card-detail__card');
         arrivalCard?.classList.add('is-drop-arriving');
         window.setTimeout(() => arrivalCard?.classList.remove('is-drop-arriving'), 520);
       }
+      const endLeft = isContainerFallback
+        ? end.left + (end.width - start.width) / 2
+        : end.left;
+      const endTop = isContainerFallback
+        ? end.top + (end.height - start.height) / 2
+        : end.top;
+      const endWidth = isContainerFallback ? start.width : end.width;
+      const endHeight = isContainerFallback ? start.height : end.height;
       const animation = element.animate([
         {
           left: `${start.left}px`,
@@ -686,12 +726,12 @@ function DeckBuilder({
           transform: 'scale(1.04) rotate(-2deg)'
         },
         {
-          left: `${end.left + (end.width - start.width) / 2}px`,
-          top: `${end.top + (end.height - start.height) / 2}px`,
-          width: `${end.width}px`,
-          height: `${end.height}px`,
-          opacity: 1,
-          transform: 'scale(1) rotate(0deg)'
+          left: `${endLeft}px`,
+          top: `${endTop}px`,
+          width: `${endWidth}px`,
+          height: `${endHeight}px`,
+          opacity: isContainerFallback ? 0 : 1,
+          transform: isContainerFallback ? 'scale(0.76) rotate(0deg)' : 'scale(1) rotate(0deg)'
         }
       ], { duration: 380, easing: 'cubic-bezier(0.2, 0.75, 0.25, 1)' });
       settlingPreview.animation = animation;
@@ -788,7 +828,6 @@ function DeckBuilder({
         ? snapshot?.deck_limits?.extra || 20
         : snapshot?.deck_limits?.main || 60;
       if (totalCards(entries) >= limit) {
-        showNotice(`${deckLocation === 'main' ? 'Main Deck' : 'Extra Deck'} đã đủ ${limit} lá.`);
         return;
       }
     }
@@ -1101,7 +1140,7 @@ function DeckBuilder({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           deck_number: deck.number,
-          request_id: window.crypto.randomUUID()
+          request_id: createRandomUuid()
         })
       });
       mergeSnapshot(result.snapshot);
@@ -1125,7 +1164,7 @@ function DeckBuilder({
     }));
   };
 
-  if (!open) return null;
+  if (!open && !hasOpened) return null;
 
   const savedMainCards = selectedDeck?.main_cards || [];
   const savedExtraCards = selectedDeck?.extra_cards || [];
@@ -1173,6 +1212,8 @@ function DeckBuilder({
     <div
       className="deck-builder"
       role="presentation"
+      aria-hidden={!open}
+      style={open ? undefined : { display: 'none' }}
       onDragStart={(event) => event.preventDefault()}
     >
       <section
@@ -1206,14 +1247,19 @@ function DeckBuilder({
         {error && <p className="deck-builder__message is-error" role="alert">{error}</p>}
         {notice && <p className="deck-builder__message" role="status">{notice}</p>}
 
-        {!selectedDeck?.unlocked ? (
+        {!selectedDeck ? (
           <div className="deck-builder__locked">
-            <h2>{selectedDeck?.name || 'Bộ bài'} đang khóa</h2>
-            {selectedDeck?.unlock_gems
-              ? <button type="button" className="deck-builder__primary" disabled={unlocking} onClick={() => void unlockDeck(selectedDeck)}>
+            <p>{error ? error : 'Đang tải dữ liệu bộ bài...'}</p>
+          </div>
+        ) : !selectedDeck.unlocked ? (
+          <div className="deck-builder__locked">
+            {selectedDeck.unlock_gems ? (
+              <button type="button" className="deck-builder__primary" disabled={unlocking} onClick={() => void unlockDeck(selectedDeck)}>
                 {unlocking ? 'ĐANG MỞ…' : `MỞ KHÓA · ${selectedDeck.unlock_gems.toLocaleString('vi-VN')} GEM`}
               </button>
-              : <p>Giá mở khóa chưa được cấu hình.</p>}
+            ) : (
+              <p>{error ? error : 'Đang tải dữ liệu bộ bài...'}</p>
+            )}
           </div>
         ) : (
           <div className="deck-builder__body">
@@ -1255,7 +1301,7 @@ function DeckBuilder({
                         onPointerDown={(event) => startPointerDrag(event, 'inventory')}
                       >
                         <button className="deck-card__face" type="button" onClick={() => void openCard(card)} aria-label={`Xem ${card.name}, còn ${remainingCount} lá khả dụng, sở hữu ${ownedCount}, giới hạn ${maxCopies} lá`}>
-                          <CardFace card={card} showNewBadge={card.isNew} />
+                          <CardFace card={card} showNewBadge={card.isNew} lazy />
                         </button>
                         <footer>
                           <span>{remainingCount}/{maxCopies}</span>
@@ -1319,7 +1365,7 @@ function DeckBuilder({
                     data-drop-zone="main"
                     onPointerDown={(event) => startPointerDrag(event, 'deck')}
                   >
-                    {(selectedDeck.main_cards || []).map((entry) => {
+                    {!extraMode && (selectedDeck.main_cards || []).map((entry) => {
                       const card = ownedCardsById.get(entry.card_id);
                       if (!card) return null;
                       return (
@@ -1330,7 +1376,7 @@ function DeckBuilder({
                           draggable={false}
                         >
                           <button type="button" className="deck-zone__face" onClick={() => void openCard(card)}>
-                            <CardFace card={card} />
+                            <CardFace card={card} lazy />
                           </button>
                           <span className="deck-zone__quantity">×{entry.quantity}</span>
                         </article>
@@ -1349,7 +1395,7 @@ function DeckBuilder({
                     data-drop-zone="extra"
                     onPointerDown={(event) => startPointerDrag(event, 'deck')}
                   >
-                    {(selectedDeck.extra_cards || []).map((entry) => {
+                    {extraMode && (selectedDeck.extra_cards || []).map((entry) => {
                       const card = ownedCardsById.get(entry.card_id);
                       if (!card) return null;
                       return (
@@ -1360,7 +1406,7 @@ function DeckBuilder({
                           draggable={false}
                         >
                           <button type="button" className="deck-zone__face" onClick={() => void openCard(card)}>
-                            <CardFace card={card} />
+                            <CardFace card={card} lazy />
                           </button>
                           <span className="deck-zone__quantity">×{entry.quantity}</span>
                         </article>

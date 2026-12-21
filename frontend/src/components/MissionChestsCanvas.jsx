@@ -211,7 +211,7 @@ function createLid(THREE, pivot, tier, wood, metal, darkMetal, index) {
   shell.receiveShadow = true;
   pivot.add(shell);
 
-  // Inner lid lining so opening the chest reveals a finished dark underside
+  // Lớp lót mặt trong nắp để khi mở rương lộ ra mặt dưới tối hoàn thiện
   const lidLinerMaterial = new THREE.MeshStandardMaterial({
     color: 0x181022,
     roughness: 0.78,
@@ -350,7 +350,7 @@ function createChest(THREE, chest, index) {
   group.add(lidPivot);
   createLid(THREE, lidPivot, tier, frontMaterial, metal, darkMetal, tierIndex);
 
-  // Chest opening cavity, velvet bed & warm inner glow visible when opened
+  // Khoang mở rương, đệm nhung & ánh sáng ấm bên trong hiện ra khi mở
   const interiorRim = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.032, 0.8), metal);
   interiorRim.position.set(0, 0.405, 0);
   group.add(interiorRim);

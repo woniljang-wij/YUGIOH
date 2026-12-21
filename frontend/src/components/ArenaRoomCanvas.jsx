@@ -109,7 +109,7 @@ export function ArenaRoomStageCanvas({ active = true }) {
 
         renderLoop(performance.now());
       } catch {
-        // Fallback silently to CSS cosmic gradient if WebGL is unavailable
+        // Âm thầm dùng nền gradient vũ trụ CSS dự phòng nếu không có WebGL
       }
     };
 
@@ -165,7 +165,7 @@ export function ArenaRoomPanelCanvas({ variant, active = true }) {
       const pulse = 0.5 + 0.5 * Math.sin(t * 2.1);
 
       if (variant === 'top-slot') {
-        // Upper metallic teal-navy trapezoid deck (Image 2 & 3)
+        // Bệ hình thang xanh ngọc-lam đậm ánh kim phía trên (Ảnh 2 & 3)
         const insetTop = Math.min(18, w * 0.04);
         const insetBot = Math.min(46, w * 0.11);
         const headerH = Math.min(36, Math.max(28, h * 0.22));
@@ -189,7 +189,7 @@ export function ArenaRoomPanelCanvas({ variant, active = true }) {
         ctx.lineWidth = 1.6;
         ctx.stroke();
 
-        // Top metallic header bar strip
+        // Dải thanh tiêu đề kim loại phía trên
         const barPts = [
           [4, 2],
           [w - 4, 2],
@@ -244,7 +244,7 @@ export function ArenaRoomPanelCanvas({ variant, active = true }) {
         ctx.lineWidth = 1.8;
         ctx.stroke();
 
-        // Metallic bevel highlight along top edge
+        // Đường vát sáng kim loại dọc theo mép trên
         ctx.beginPath();
         if (isLeft) {
           ctx.moveTo(0, 12);

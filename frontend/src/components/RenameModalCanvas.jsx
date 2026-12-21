@@ -131,6 +131,7 @@ export default function RenameModalCanvas({ panelRef, active }) {
     };
 
     bindHover('.rename-modal__close', 'close');
+    bindHover('.rename-modal__cancel', 'cancel');
     bindHover('.rename-modal__confirm', 'confirm');
 
     const inputEl = panel.querySelector('#renamePlayerNameInput');
@@ -245,6 +246,7 @@ export default function RenameModalCanvas({ panelRef, active }) {
       const eyebrowBox = relBox(panel.querySelector('.rename-modal__eyebrow'), panelRect);
       const closeBox = relBox(panel.querySelector('.rename-modal__close'), panelRect);
       const inputBox = relBox(panel.querySelector('#renamePlayerNameInput'), panelRect);
+      const cancelBox = relBox(panel.querySelector('.rename-modal__cancel'), panelRect);
       const confirmBox = relBox(panel.querySelector('.rename-modal__confirm'), panelRect);
 
       if (headerBox) {
@@ -278,6 +280,7 @@ export default function RenameModalCanvas({ panelRef, active }) {
 
       if (closeBox) drawChamferPlate(bgCtx, closeBox, 7, 'danger', hoverKey === 'close', false);
       if (inputBox) drawChamferPlate(bgCtx, inputBox, 8, 'input', false, focusInputRef.current);
+      if (cancelBox) drawChamferPlate(bgCtx, cancelBox, 9, 'input', hoverKey === 'cancel', false);
       if (confirmBox) drawChamferPlate(bgCtx, confirmBox, 9, 'gold', hoverKey === 'confirm', false);
 
       if (crestBox) {
@@ -452,7 +455,7 @@ export default function RenameModalCanvas({ panelRef, active }) {
 
         renderThree(performance.now());
       } catch {
-        // Fallback gracefully to Canvas 2D layer
+        // Chuyển sang lớp Canvas 2D dự phòng một cách mượt mà
       }
     };
 

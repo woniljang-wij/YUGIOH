@@ -18,7 +18,7 @@ function createDrumTexture() {
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Horizontal spinning motion-blur bands resembling rapid duelist slots
+  // Các dải mờ chuyển động xoay ngang giống máy quay chọn bài thủ tốc độ cao
   const stripeColors = [
     'rgba(104, 224, 255, 0.34)',
     'rgba(22, 48, 88, 0.56)',
@@ -38,7 +38,7 @@ function createDrumTexture() {
     ctx.fillRect(0, y, canvas.width, h);
   }
 
-  // Soft vertical silhouette streaks smudged by high-speed horizontal drum rotation
+  // Các vệt bóng mờ dọc bị nhòe do trống xoay ngang tốc độ cao
   for (let i = 0; i < 16; i += 1) {
     const sx = 54 + ((i * 79) % (canvas.width - 108));
     const sw = 18 + ((i * 17) % 34);
@@ -50,7 +50,7 @@ function createDrumTexture() {
     ctx.fillRect(sx, 0, sw, canvas.height);
   }
 
-  // Edge dark rim shading inside the cylinder drum
+  // Đổ bóng tối viền mép bên trong trống hình trụ
   const edgeShade = ctx.createLinearGradient(0, 0, canvas.width, 0);
   edgeShade.addColorStop(0, 'rgba(4, 10, 24, 0.72)');
   edgeShade.addColorStop(0.1, 'rgba(4, 10, 24, 0.14)');
@@ -159,7 +159,7 @@ export function ArenaMatchmakingModal({
         });
         disposables.push(silverMat, darkSteelMat, blueClampMat, redCoilMat, goldArrowMat);
 
-        // Central spinning horizontal drum
+        // Trống xoay ngang ở trung tâm
         const drumCanvas = createDrumTexture();
         const drumTex = new THREE.CanvasTexture(drumCanvas);
         drumTex.wrapS = THREE.RepeatWrapping;
@@ -184,7 +184,7 @@ export function ArenaMatchmakingModal({
         drumGroup.add(drumMesh);
         disposables.push(drumGeo, drumMat);
 
-        // Outer glass/energy scan sheen around the drum
+        // Lớp kính/ánh quét năng lượng bên ngoài quanh trống
         const auraGeo = new THREE.CylinderGeometry(0.955, 0.955, 2.98, 40, 1, true);
         const auraMat = new THREE.MeshBasicMaterial({
           color: 0x70e4ff,
@@ -198,7 +198,7 @@ export function ArenaMatchmakingModal({
         machine.add(auraMesh);
         disposables.push(auraGeo, auraMat);
 
-        // End collar rings bordering the spinning drum
+        // Vòng cổ chặn hai đầu bao quanh trống xoay
         const collarGeo = new THREE.CylinderGeometry(0.97, 0.97, 0.14, 44);
         const innerShaftGeo = new THREE.CylinderGeometry(0.56, 0.56, 1.38, 32);
         const capPlateGeo = new THREE.CylinderGeometry(0.84, 0.84, 0.18, 36);
@@ -261,7 +261,7 @@ export function ArenaMatchmakingModal({
             assembly.add(rail);
           });
 
-          // Red glowing energy coils wrapped around the side shaft
+          // Các cuộn năng lượng phát sáng đỏ quấn quanh trục bên hông
           for (let c = 0; c < 5; c += 1) {
             const coil = new THREE.Mesh(coilTorusGeo, redCoilMat);
             coil.rotation.y = Math.PI / 2;
@@ -269,7 +269,7 @@ export function ArenaMatchmakingModal({
             assembly.add(coil);
           }
 
-          // Inward-pointing gold arrow at each side edge of the drum
+          // Mũi tên vàng hướng vào trong ở mỗi mép bên của trống
           const pointerGroup = new THREE.Group();
           pointerGroup.position.set(side * 1.56, 0, 0.98);
           const arrowMesh = new THREE.Mesh(arrowConeGeo, goldArrowMat);
@@ -284,7 +284,7 @@ export function ArenaMatchmakingModal({
           pointers.push({ group: pointerGroup, side });
         });
 
-        // Subtle cyan/gold energy sparks circulating around the spinning drum
+        // Các tia lửa năng lượng lục lam/vàng nhẹ xoay quanh trống
         const sparkCount = 48;
         const sparkPos = new Float32Array(sparkCount * 3);
         const sparkSeeds = Array.from({ length: sparkCount }, (_, idx) => ({

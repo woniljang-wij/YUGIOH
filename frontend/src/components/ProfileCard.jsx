@@ -16,7 +16,7 @@ function drawAvatarBackdrop(ctx, ax, ay, rx, ry, ch, time) {
   tracePoly(ctx, innerPts);
   ctx.clip();
 
-  // Deep royal cosmic indigo -> arcane violet radial backdrop
+  // Nền tỏa tròn từ xanh chàm hoàng gia đậm -> tím huyền bí
   const pulse = 0.5 + 0.5 * Math.sin(time * 2.1);
   const bg = ctx.createRadialGradient(ax, ay * 0.96, 2, ax, ay, rx * 1.18);
   bg.addColorStop(0, `rgba(116, 64, 214, ${0.9 + pulse * 0.08})`);
@@ -26,10 +26,10 @@ function drawAvatarBackdrop(ctx, ax, ay, rx, ry, ch, time) {
   ctx.fillStyle = bg;
   ctx.fillRect(ax - rx, ay - ry, rx * 2, ry * 2);
 
-  // Slowly rotating arcane magic circle behind character portrait
+  // Vòng tròn ma thuật huyền bí xoay chậm phía sau chân dung nhân vật
   drawMagicCircle(ctx, ax, ay * 0.98, rx * 0.66, time * 0.22, 0.32 + pulse * 0.1, '#a994ff');
 
-  // Faint canonical Eye of Wdjat silhouette at left of arcane halo
+  // Hình bóng Con mắt Ngàn Năm (Eye of Wdjat) mờ phía bên trái quầng sáng ma thuật
   drawCanonicalMillenniumEye(ctx, ax - rx * 0.44, ay - ry * 0.14, rx * 0.18, {
     alpha: 0.2 + pulse * 0.08,
     glowIntensity: 0,
@@ -37,7 +37,7 @@ function drawAvatarBackdrop(ctx, ax, ay, rx, ry, ch, time) {
     strokeColor: '#c8b8ff'
   });
 
-  // Subtle recessed inner vignette
+  // Viền tối tụ nhẹ vào trong
   const vignette = ctx.createRadialGradient(ax, ay, rx * 0.3, ax, ay, rx * 1.05);
   vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
   vignette.addColorStop(1, 'rgba(3, 6, 22, 0.56)');
@@ -55,7 +55,7 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
   const by1 = h * 0.86;
   const noseW = h * 0.16;
 
-  // Outer wing banner silhouette matching Reference Image 2
+  // Hình dáng cánh ngoài của biểu ngữ khớp Ảnh tham chiếu 2
   const bodyPts = [
     [bx0, by0 + h * 0.035],
     [bx0 + (bx1 - bx0) * 0.34, by0 + h * 0.035],
@@ -68,7 +68,7 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
     [bx0, by1]
   ];
 
-  // Outer dark aura & subtle blue drop glow
+  // Hào quang tối bên ngoài & ánh sáng xanh đổ bóng nhẹ
   ctx.save();
   ctx.shadowColor = hovered ? 'rgba(92, 198, 255, 0.7)' : 'rgba(20, 88, 198, 0.5)';
   ctx.shadowBlur = hovered ? 14 : 9;
@@ -77,7 +77,7 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
   ctx.fill();
   ctx.restore();
 
-  // Deep royal navy banner fill
+  // Nền biểu ngữ xanh navy hoàng gia đậm
   tracePoly(ctx, bodyPts);
   const navyGrad = ctx.createLinearGradient(bx0, by0, bx1, by1);
   navyGrad.addColorStop(0, '#0a1c4d');
@@ -86,12 +86,12 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
   ctx.fillStyle = navyGrad;
   ctx.fill();
 
-  // Clipped interior artwork: ancient frieze pattern, Millennium Eye watermark, laser divider
+  // Họa tiết cắt bên trong: hoa văn cổ đại, hình mờ Con mắt Ngàn Năm, đường chia laser
   ctx.save();
   tracePoly(ctx, bodyPts);
   ctx.clip();
 
-  // Top & bottom subtle ancient hieroglyph strip shimmer
+  // Dải chữ tượng hình cổ đại lấp lánh nhẹ ở trên & dưới
   ctx.fillStyle = 'rgba(90, 178, 255, 0.07)';
   ctx.fillRect(bx0, by0, bx1 - bx0, h * 0.09);
   ctx.fillRect(bx0, by1 - h * 0.09, bx1 - bx0, h * 0.09);
@@ -107,7 +107,7 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
     ctx.stroke();
   }
 
-  // Right-side faint canonical Millennium Eye Pendant watermark (breathing softly)
+  // Hình mờ dây chuyền Con mắt Ngàn Năm bên phải (nhấp nhô nhẹ)
   const wmX = w * 0.815;
   const wmY = h * 0.41;
   drawCanonicalMillenniumEye(ctx, wmX, wmY, h * 0.125, {
@@ -118,7 +118,7 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
     fillPupil: false
   });
 
-  // Horizontal glowing cyan beam divider between Player Name and EXP bar
+  // Tia sáng cyan phát sáng nằm ngang ngăn cách Tên người chơi và thanh EXP
   const beamY = h * 0.51;
   const beamX0 = ax + rx * 0.92;
   const beamX1 = bx1 - noseW * 0.95;
@@ -135,7 +135,7 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
   ctx.lineTo(beamX1, beamY);
   ctx.stroke();
 
-  // Animated bright light glint sliding along the cyan laser divider
+  // Tia sáng lấp lánh chạy dọc theo đường chia laser cyan
   const glintPos = beamX0 + (((time * 0.32) % 1.4) - 0.2) * (beamX1 - beamX0);
   const glintGrad = ctx.createLinearGradient(glintPos - 28, beamY, glintPos + 28, beamY);
   glintGrad.addColorStop(0, 'rgba(255,255,255,0)');
@@ -150,7 +150,7 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
 
   ctx.restore();
 
-  // Top purple-violet shoulder bevel + stepped gold upper armor rail
+  // Phần vai vát tím-violet phía trên + thanh giáp vàng bậc thang phía trên
   const purpleTab = [
     [bx0, by0 + h * 0.02],
     [bx0 + (bx1 - bx0) * 0.35, by0 + h * 0.02],
@@ -181,7 +181,7 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
   ctx.fillStyle = railGold;
   ctx.fill();
 
-  // Far right stepped nose armor & lower-right violet wing tip
+  // Mũi giáp bậc thang cực phải & chóp cánh tím góc dưới-phải
   const noseArmor = [
     [bx1 - noseW * 1.05, by0 + h * 0.02],
     [bx1 - noseW * 0.42, by0 + h * 0.14],
@@ -208,7 +208,7 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
   ctx.fillStyle = '#8b63de';
   ctx.fill();
 
-  // Bottom metallic gold armor rail with 3 angled vent cuts
+  // Thanh giáp vàng kim loại phía dưới với 3 khe thông khí vát chéo
   const botGoldRail = [
     [bx0, by1 - h * 0.052],
     [bx1 - noseW * 1.18, by1 - h * 0.052],
@@ -231,13 +231,13 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
     ctx.fill();
   }
 
-  // Cyan inner outline hairline along outer edge of navy wing
+  // Đường viền mảnh màu cyan bên trong dọc mép ngoài của cánh xanh navy
   tracePoly(ctx, bodyPts);
   ctx.strokeStyle = hovered ? 'rgba(135, 228, 255, 0.72)' : 'rgba(84, 178, 255, 0.45)';
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  // EXP bar chamfered golden frame & plasma fill
+  // Khung vàng vát góc của thanh EXP & phần lõi plasma đầy năng lượng
   const lvCx = w * 0.876;
   const lvCy = h * 0.675;
   const lvR = h * 0.185;
@@ -263,7 +263,7 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
     [barX0 + barTip + 2, barY1 - 2.5]
   ];
 
-  // Outer gold frame of EXP bar
+  // Khung vàng ngoài của thanh EXP
   tracePoly(ctx, barOuterPts);
   const expFrameGrad = ctx.createLinearGradient(barX0, barY0, barX0, barY1);
   expFrameGrad.addColorStop(0, '#ffe99c');
@@ -272,12 +272,12 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
   ctx.fillStyle = expFrameGrad;
   ctx.fill();
 
-  // Dark inner trough
+  // Rãnh lõm tối bên trong
   tracePoly(ctx, barInnerPts);
   ctx.fillStyle = '#05102b';
   ctx.fill();
 
-  // Active glowing electric-cyan plasma EXP fill
+  // Phần lõi EXP plasma cyan-điện đang phát sáng
   const ratio = Math.max(0, Math.min(1, progress / 100));
   if (ratio > 0) {
     ctx.save();
@@ -293,11 +293,11 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
     ctx.fillStyle = fillGrad;
     ctx.fillRect(barX0, barY0, fillW, barH);
 
-    // Top specular highlight inside liquid cyan bar
+    // Điểm sáng phản quang phía trên bên trong thanh cyan lỏng
     ctx.fillStyle = 'rgba(230, 253, 255, 0.58)';
     ctx.fillRect(barX0, barY0 + 2.5, fillW, Math.max(2, barH * 0.22));
 
-    // Flowing diagonal energy wave inside EXP bar
+    // Sóng năng lượng chéo chảy bên trong thanh EXP
     const waveX = barX0 + (((time * 0.55) % 1.5) - 0.25) * fillW;
     const waveGrad = ctx.createLinearGradient(waveX - 24, barY0, waveX + 24, barY1);
     waveGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
@@ -306,7 +306,7 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
     ctx.fillStyle = waveGrad;
     ctx.fillRect(barX0, barY0, fillW, barH);
 
-    // Bright edge tip spark
+    // Tia sáng ở đầu mép thanh tiến trình
     if (ratio > 0.03 && ratio < 0.99) {
       const tipX = barX0 + fillW;
       ctx.fillStyle = 'rgba(235, 255, 255, 0.9)';
@@ -316,9 +316,9 @@ function drawBannerLayer(ctx, w, h, ax, rx, ay, ry, progress, hovered, time) {
     ctx.restore();
   }
 
-  // Golden laurel wreath medallion ring for player level
+  // Vòng huy chương vòng nguyệt quế vàng cho cấp độ người chơi
   ctx.save();
-  // Small golden pointer tab to the right of the medallion
+  // Mũi nhọn vàng nhỏ bên phải huy chương
   ctx.beginPath();
   ctx.moveTo(lvCx + lvR * 0.86, lvCy - lvR * 0.26);
   ctx.lineTo(lvCx + lvR * 1.24, lvCy);
@@ -336,7 +336,7 @@ function drawAvatarForegroundBezel(ctx, ax, ay, rx, ry, ch, h, time) {
   const midPts = buildOctagonPts(ax, ay, rx - ch * 0.22, ry - ch * 0.22, ch * 0.84);
   const innerPts = buildOctagonPts(ax, ay, rx - ch * 0.4, ry - ch * 0.4, ch * 0.72);
 
-  // Left stepped metallic armor wing brackets protruding cleanly outside left vertical edge
+  // Các giá đỡ giáp kim loại bậc thang bên trái nhô gọn ra ngoài mép dọc trái
   const lx = ax - rx;
   const wingArmorPts = [
     [lx + 2, ay - ry * 0.56],
@@ -360,7 +360,7 @@ function drawAvatarForegroundBezel(ctx, ax, ay, rx, ry, ch, h, time) {
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  // Outer dark shadow drop under octagon ring ONLY (uses tracePolyHole so interior portrait remains transparent!)
+  // Đổ bóng tối bên ngoài chỉ dưới vòng bát giác (dùng tracePolyHole để chân dung bên trong giữ nguyên trong suốt!)
   ctx.save();
   tracePolyHole(ctx, outerPts, innerPts);
   ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
@@ -369,7 +369,7 @@ function drawAvatarForegroundBezel(ctx, ax, ay, rx, ry, ch, h, time) {
   ctx.fill('evenodd');
   ctx.restore();
 
-  // Multi-facet metallic gold octagon bezel
+  // Viền bát giác vàng kim loại nhiều mặt vát
   ctx.save();
   tracePolyHole(ctx, outerPts, innerPts);
 
@@ -382,7 +382,7 @@ function drawAvatarForegroundBezel(ctx, ax, ay, rx, ry, ch, h, time) {
   ctx.fillStyle = goldGrad;
   ctx.fill('evenodd');
 
-  // Sweeping animated glint diagonally across the gold octagon ring
+  // Ánh lướt chéo động dọc theo vòng bát giác vàng
   ctx.clip('evenodd');
   const glintSweep = (((time * 0.28) % 2.4) - 0.7) * (rx * 2.6);
   const glint = ctx.createLinearGradient(
@@ -398,7 +398,7 @@ function drawAvatarForegroundBezel(ctx, ax, ay, rx, ry, ch, h, time) {
   ctx.fillRect(ax - rx - 8, ay - ry - 8, rx * 2 + 16, ry * 2 + 16);
   ctx.restore();
 
-  // Violet-amethyst top-left beveled trim highlight matching Reference Image 2
+  // Viền trang trí vát màu tím-thạch anh góc trên-trái khớp Ảnh tham chiếu 2
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(ax - rx * 0.64, ay - ry);
@@ -415,7 +415,7 @@ function drawAvatarForegroundBezel(ctx, ax, ay, rx, ry, ch, h, time) {
   ctx.fill();
   ctx.restore();
 
-  // Sharp inner gold step & bright highlight strokes
+  // Bậc vàng sắc nét bên trong & các nét nhấn sáng rực
   tracePoly(ctx, midPts);
   ctx.strokeStyle = 'rgba(42, 22, 4, 0.72)';
   ctx.lineWidth = 1.4;
@@ -431,7 +431,7 @@ function drawAvatarForegroundBezel(ctx, ax, ay, rx, ry, ch, h, time) {
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Bottom-center Hexagonal-Diamond Millennium Eye Crest Emblem
+  // Huy hiệu Con mắt Ngàn Năm hình lục giác-kim cương ở giữa phía dưới
   const crx = h * 0.16;
   const cry = h * 0.115;
   const cy = Math.min(h - cry - 2, ay + ry + cry * 0.08);
@@ -500,7 +500,7 @@ export default function ProfileCard({
     progressRef.current = Number(progressPercent) || 0;
   }, [progressPercent]);
 
-  // Synchronized Canvas 2D backdrop + bezel + animated EXP/crest effects
+  // Nền Canvas 2D đồng bộ + viền khung + hiệu ứng EXP/huy hiệu động
   useEffect(() => {
     if (!active) return undefined;
     const root = rootRef.current;
@@ -569,7 +569,7 @@ export default function ProfileCard({
     };
   }, [active]);
 
-  // Three.js WebGL golden & electric-cyan particle motes + subtle holographic sheen
+  // Hạt bụi sáng vàng & cyan-điện bằng Three.js WebGL + ánh hologram nhẹ
   useEffect(() => {
     if (!active) return undefined;
     const root = rootRef.current;
@@ -637,7 +637,7 @@ export default function ProfileCard({
         scene.add(points);
         disposables.push(geo, mat);
 
-        // Animated tilted holographic sheen beam across banner & avatar frame
+        // Tia sáng hologram nghiêng chuyển động ngang qua biểu ngữ & khung ảnh đại diện
         const beamGeo = new THREE.PlaneGeometry(0.75, 1.9);
         const beamMat = new THREE.MeshBasicMaterial({
           color: 0xffe484,
@@ -688,13 +688,13 @@ export default function ProfileCard({
             }
             const twinkle = 0.4 + 0.6 * Math.sin(t * 2.5 + phase);
             if (tone === 0) {
-              // Millennium gold motes
+              // Hạt bụi vàng Ngàn Năm
               colAttr.setXYZ(i, 1.0 * twinkle, 0.84 * twinkle, 0.34 * twinkle);
             } else if (tone === 1) {
-              // Cyber cyan motes
+              // Hạt bụi cyan cyber
               colAttr.setXYZ(i, 0.36 * twinkle, 0.88 * twinkle, 1.0 * twinkle);
             } else {
-              // Arcane violet-white motes
+              // Hạt bụi tím-trắng huyền bí
               colAttr.setXYZ(i, 0.72 * twinkle, 0.56 * twinkle, 1.0 * twinkle);
             }
           }
@@ -712,7 +712,7 @@ export default function ProfileCard({
 
         renderThree(performance.now());
       } catch {
-        // Fallback smoothly to Canvas 2D layer when WebGL context is unavailable
+        // Dự phòng mượt mà về lớp Canvas 2D khi ngữ cảnh WebGL không khả dụng
       }
     };
 

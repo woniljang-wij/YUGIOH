@@ -9,7 +9,7 @@ function resolveThreeUrl() {
     const parsed = JSON.parse(importMap?.textContent || '{}');
     if (parsed?.imports?.three) return parsed.imports.three;
   } catch {
-    // Fallback to bundled vendor path
+    // Dự phòng về đường dẫn vendor đóng gói sẵn
   }
   return '/assets/vendor/three/three.module.min.js';
 }
@@ -64,7 +64,7 @@ function drawCyberCapsule(ctx, box, plusBox, time, hovered, phaseOffset) {
   ctx.save();
   ctx.translate(x, y);
 
-  // Outer ice-blue / cyan holographic aura
+  // Hào quang hologram xanh băng / cyan bên ngoài
   ctx.save();
   ctx.shadowColor = hovered ? 'rgba(116, 218, 255, 0.78)' : 'rgba(62, 168, 255, 0.52)';
   ctx.shadowBlur = hovered ? 14 : 9;
@@ -73,7 +73,7 @@ function drawCyberCapsule(ctx, box, plusBox, time, hovered, phaseOffset) {
   ctx.fill();
   ctx.restore();
 
-  // Deep royal-blue + violet-cobalt cyber interior gradient
+  // Gradient bên trong kiểu cyber xanh hoàng gia + tím-cobalt đậm
   tracePoly(ctx, outerPts);
   const bgGrad = ctx.createLinearGradient(0, 0, w, 0);
   bgGrad.addColorStop(0, hovered ? '#2d55bd' : '#203f96');
@@ -84,12 +84,12 @@ function drawCyberCapsule(ctx, box, plusBox, time, hovered, phaseOffset) {
   ctx.fillStyle = bgGrad;
   ctx.fill();
 
-  // Clipped interior cyber highlights, violet-blue emblem glow & scanlines
+  // Cắt vùng bên trong cho ánh sáng cyber, hào quang biểu tượng tím-xanh & đường quét scanline
   ctx.save();
   tracePoly(ctx, outerPts);
   ctx.clip();
 
-  // Soft radiant glow behind left icon
+  // Ánh sáng tỏa nhẹ phía sau biểu tượng bên trái
   const iconGlow = ctx.createRadialGradient(28, h * 0.5, 2, 28, h * 0.5, h * 0.95);
   iconGlow.addColorStop(0, 'rgba(130, 184, 255, 0.5)');
   iconGlow.addColorStop(0.55, 'rgba(98, 108, 255, 0.24)');
@@ -97,13 +97,13 @@ function drawCyberCapsule(ctx, box, plusBox, time, hovered, phaseOffset) {
   ctx.fillStyle = iconGlow;
   ctx.fillRect(0, 0, h * 2.2, h);
 
-  // Subtle horizontal tech scanlines
+  // Các đường quét công nghệ ngang tinh tế
   ctx.fillStyle = 'rgba(152, 218, 255, 0.05)';
   for (let sy = 2; sy < h; sy += 3) {
     ctx.fillRect(0, sy, w, 1);
   }
 
-  // Subtle diagonal holographic energy lines near center/right
+  // Các đường năng lượng hologram chéo nhẹ gần giữa/phải
   ctx.strokeStyle = 'rgba(112, 206, 255, 0.14)';
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -115,7 +115,7 @@ function drawCyberCapsule(ctx, box, plusBox, time, hovered, phaseOffset) {
   ctx.lineTo(w * 0.72, h * 0.62);
   ctx.stroke();
 
-  // Moving translucent cyan shimmer pulse inside capsule
+  // Xung ánh sáng cyan bán trong suốt lướt qua bên trong khung viên thuốc
   const sweepRatio = ((time * 0.36 + phaseOffset) % 2.2) - 0.3;
   if (sweepRatio >= -0.2 && sweepRatio <= 1.2) {
     const sx = sweepRatio * w;
@@ -128,13 +128,13 @@ function drawCyberCapsule(ctx, box, plusBox, time, hovered, phaseOffset) {
   }
   ctx.restore();
 
-  // Inner bright cyan tech frame
+  // Khung công nghệ cyan sáng bên trong
   tracePoly(ctx, innerPts);
   ctx.strokeStyle = 'rgba(108, 212, 255, 0.56)';
   ctx.lineWidth = 1.1;
   ctx.stroke();
 
-  // Outer silver-ice neon border around stepped hexagon
+  // Viền neon bạc-băng bên ngoài quanh hình lục giác bậc thang
   tracePoly(ctx, outerPts);
   const rimGrad = ctx.createLinearGradient(0, 0, w, h);
   rimGrad.addColorStop(0, '#ffffff');
@@ -146,7 +146,7 @@ function drawCyberCapsule(ctx, box, plusBox, time, hovered, phaseOffset) {
   ctx.lineWidth = 2.1;
   ctx.stroke();
 
-  // Left & right bright white-chrome pointed arrow brackets (< and >)
+  // Ngoặc mũi tên nhọn crôm-trắng sáng bên trái & phải (< và >)
   const leftBracket = [
     [-1.5, h * 0.5],
     [tip + 1, -1.5],
@@ -185,7 +185,7 @@ function drawCyberCapsule(ctx, box, plusBox, time, hovered, phaseOffset) {
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Sharp white-silver octagonal bezel around green '+' button
+  // Viền bát giác trắng-bạc sắc nét quanh nút '+' xanh lá
   if (plusBox) {
     const px = plusBox.x - x;
     const py = plusBox.y - y;
@@ -244,7 +244,7 @@ export default function CurrencyBar({
   const gemPlusRef = useRef(null);
   const hoverRef = useRef({ gold: false, gem: false });
 
-  // Canvas 2D hexagonal cyber-blue frame + white-chrome pointed brackets + '+' bezel
+  // Khung xanh cyber lục giác Canvas 2D + ngoặc nhọn crôm-trắng + viền nút '+'
   useEffect(() => {
     if (!active) return undefined;
     const root = rootRef.current;
@@ -323,7 +323,7 @@ export default function CurrencyBar({
     };
   }, [active]);
 
-  // Three.js WebGL ice-blue & light-indigo holographic particles and energy sweep
+  // Hạt hologram xanh băng & chàm nhạt cùng luồng quét năng lượng bằng Three.js WebGL
   useEffect(() => {
     if (!active) return undefined;
     const root = rootRef.current;
@@ -363,7 +363,7 @@ export default function CurrencyBar({
         host.innerHTML = '';
         host.appendChild(renderer.domElement);
 
-        // Ice-blue, white & cobalt holographic motes drifting horizontally
+        // Các hạt hologram xanh băng, trắng & cobalt trôi theo phương ngang
         const count = 36;
         const positions = new Float32Array(count * 3);
         const colors = new Float32Array(count * 3);
@@ -392,7 +392,7 @@ export default function CurrencyBar({
         scene.add(points);
         disposables.push(geo, mat);
 
-        // Sleek slanted holographic sheen plane
+        // Mặt phẳng ánh sáng hologram vát chéo thanh mảnh
         const sheenGeo = new THREE.PlaneGeometry(0.9, 1.4);
         const sheenMat = new THREE.MeshBasicMaterial({
           color: 0x6cd4ff,
@@ -462,7 +462,7 @@ export default function CurrencyBar({
 
         renderThree(performance.now());
       } catch {
-        // Fallback gracefully to Canvas 2D layer if WebGL context cannot be created
+        // Dự phòng mượt mà về lớp Canvas 2D nếu không thể tạo ngữ cảnh WebGL
       }
     };
 

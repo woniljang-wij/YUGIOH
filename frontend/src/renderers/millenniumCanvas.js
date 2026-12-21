@@ -5,7 +5,7 @@ export function resolveThreeUrl() {
     const parsed = JSON.parse(importMap?.textContent || '{}');
     if (parsed?.imports?.three) return parsed.imports.three;
   } catch {
-    // Fallback to bundled vendor path
+    // Dự phòng bằng đường dẫn vendor đóng gói sẵn
   }
   return '/assets/vendor/three/three.module.min.js';
 }
@@ -62,9 +62,9 @@ export function buildChamferRectPts(x, y, w, h, cut) {
 }
 
 /**
- * Draws the canonical Yu-Gi-Oh! Millennium Eye / Eye of Wdjat
- * (arched brow, almond eye + pupil, Horus cheek spiral curl, swept outer wing tail,
- * and optional inverted beveled pyramid base).
+ * Vẽ biểu tượng Con Mắt Ngàn Năm / Mắt Horus (Eye of Wdjat) chuẩn Yu-Gi-Oh!
+ * (lông mày cong, mắt hạnh nhân + đồng tử, xoắn ốc má Horus, đuôi cánh vuốt ngoài,
+ * và tùy chọn đế kim tự tháp ngược vát cạnh).
  */
 export function drawCanonicalMillenniumEye(
   ctx,
@@ -93,7 +93,7 @@ export function drawCanonicalMillenniumEye(
   const eyeY = withTriangle ? -r * 0.14 : 0;
 
   if (withTriangle) {
-    // Outer inverted Millennium pyramid triangle
+    // Tam giác kim tự tháp Ngàn Năm đảo ngược bên ngoài
     ctx.beginPath();
     ctx.moveTo(-r * 1.18, eyeY - r * 0.36);
     ctx.lineTo(r * 1.18, eyeY - r * 0.36);
@@ -103,7 +103,7 @@ export function drawCanonicalMillenniumEye(
     ctx.lineWidth = Math.max(1.2, r * 0.12);
     ctx.stroke();
 
-    // Inner recessed triangle bevel
+    // Đường vát tam giác lõm bên trong
     ctx.beginPath();
     ctx.moveTo(-r * 0.94, eyeY - r * 0.22);
     ctx.lineTo(r * 0.94, eyeY - r * 0.22);
@@ -113,7 +113,7 @@ export function drawCanonicalMillenniumEye(
     ctx.stroke();
   }
 
-  // Stylized upper Horus brow arch spanning over the eye
+  // Vòm lông mày Horus cách điệu uốn phía trên con mắt
   ctx.beginPath();
   ctx.moveTo(-r * 0.86, eyeY - r * 0.12);
   ctx.quadraticCurveTo(0, eyeY - r * 0.72, r * 0.92, eyeY - r * 0.08);
@@ -121,7 +121,7 @@ export function drawCanonicalMillenniumEye(
   ctx.lineWidth = Math.max(1.3, r * 0.13);
   ctx.stroke();
 
-  // Almond Eye of Wdjat contour
+  // Đường viền Mắt Horus hình hạnh nhân
   ctx.beginPath();
   ctx.moveTo(-r * 0.68, eyeY);
   ctx.quadraticCurveTo(0, eyeY - r * 0.44, r * 0.68, eyeY);
@@ -134,7 +134,7 @@ export function drawCanonicalMillenniumEye(
   ctx.lineWidth = Math.max(1.2, r * 0.12);
   ctx.stroke();
 
-  // Inner circle iris + deep vertical slit/round pupil
+  // Vòng tròng tròn trong + đồng tử dọc sâu/tròn
   ctx.beginPath();
   ctx.arc(0, eyeY, r * 0.22, 0, Math.PI * 2);
   ctx.fillStyle = strokeColor;
@@ -145,7 +145,7 @@ export function drawCanonicalMillenniumEye(
   ctx.fillStyle = '#121536';
   ctx.fill();
 
-  // Left tear-drop vertical stem + curved Horus cheek spiral
+  // Cuống giọt lệ thẳng đứng bên trái + đường xoắn má Horus uốn cong
   ctx.beginPath();
   ctx.moveTo(-r * 0.1, eyeY + r * 0.22);
   ctx.lineTo(-r * 0.12, eyeY + r * 0.62);
@@ -168,14 +168,14 @@ export function drawCanonicalMillenniumEye(
   ctx.lineWidth = Math.max(1.1, r * 0.105);
   ctx.stroke();
 
-  // Right diagonal falcon wing stroke sweeping cleanly down-right
+  // Nét cánh chim ưng chéo bên phải vuốt gọn xuống phải
   ctx.beginPath();
   ctx.moveTo(r * 0.2, eyeY + r * 0.22);
   ctx.quadraticCurveTo(r * 0.42, eyeY + r * 0.55, r * 0.66, eyeY + r * 0.78);
   ctx.lineWidth = Math.max(1.1, r * 0.105);
   ctx.stroke();
 
-  // Inner/outer corner horizontal eye lashes
+  // Lông mi ngang ở khóe mắt trong/ngoài
   ctx.beginPath();
   ctx.moveTo(-r * 0.68, eyeY);
   ctx.lineTo(-r * 0.9, eyeY + r * 0.04);
@@ -208,7 +208,7 @@ export function drawMagicCircle(ctx, cx, cy, r, rotation, alpha = 0.22, color = 
   ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Two rotated triangles forming the hexagram arcane ring
+  // Hai tam giác xoay tạo thành vòng ma pháp lục giác sao sáu cánh
   for (let pass = 0; pass < 2; pass += 1) {
     ctx.beginPath();
     for (let i = 0; i < 3; i += 1) {
@@ -243,7 +243,7 @@ export function drawCardBackArt(ctx, cx, cy, w, h, angle, alpha = 0.94) {
   ctx.shadowBlur = 14;
   ctx.shadowOffsetY = 6;
 
-  // Scale exact project card-back reference design (265 x 357)
+  // Co giãn theo đúng thiết kế mặt sau lá bài của dự án (265 x 357)
   ctx.translate(-w / 2, -h / 2);
   ctx.scale(w / 265, h / 357);
 
@@ -277,7 +277,7 @@ export function drawCardBackArt(ctx, cx, cy, w, h, angle, alpha = 0.94) {
 export function drawLaurelMedallion(ctx, cx, cy, r, time, pulsePhase = 0) {
   ctx.save();
 
-  // Golden outer coin ring
+  // Vành đồng xu vàng bên ngoài
   ctx.save();
   ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
   ctx.shadowBlur = 7;
@@ -292,7 +292,7 @@ export function drawLaurelMedallion(ctx, cx, cy, r, time, pulsePhase = 0) {
   ctx.fill();
   ctx.restore();
 
-  // Engraved golden laurel leaf arcs around left and right halves
+  // Vòng cung lá nguyệt quế vàng chạm khắc quanh nửa trái và phải
   ctx.strokeStyle = 'rgba(110, 62, 4, 0.75)';
   ctx.lineWidth = Math.max(1.1, r * 0.055);
   for (const side of [-1, 1]) {
@@ -306,7 +306,7 @@ export function drawLaurelMedallion(ctx, cx, cy, r, time, pulsePhase = 0) {
     }
   }
 
-  // Dark obsidian interior medallion core
+  // Lõi huy chương đá obsidian tối bên trong
   ctx.beginPath();
   ctx.arc(cx, cy, r * 0.68, 0, Math.PI * 2);
   const coreGrad = ctx.createRadialGradient(cx, cy - r * 0.2, 2, cx, cy, r * 0.7);
@@ -318,7 +318,7 @@ export function drawLaurelMedallion(ctx, cx, cy, r, time, pulsePhase = 0) {
   ctx.lineWidth = Math.max(1.1, r * 0.06);
   ctx.stroke();
 
-  // Soft animated metallic sheen sweeping across medallion ring
+  // Ánh kim loại mềm mại chuyển động quét qua vành huy chương
   const sheenAng = time * 1.1 + pulsePhase;
   ctx.beginPath();
   ctx.arc(cx, cy, r * 0.92, sheenAng, sheenAng + 0.85);

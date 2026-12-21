@@ -11,6 +11,7 @@
 
 .card-detail__card--effect,
 .card-detail__card--fusion,
+.card-detail__card--token,
 .card-detail__card--spell,
 .card-detail__card--trap {
   border: 0;
@@ -61,6 +62,32 @@
 
 .card-detail__card--trap .card-detail__card-art {
   border-color: #c54bc5;
+}
+
+.card-detail__card--token .card-detail__card-art {
+  border-color: #cfd6df;
+}
+
+.card-detail__card--token .card-detail__card-header {
+  border-color: #b4bcc7;
+  background: linear-gradient(180deg, #434952, #1b1f25 82%, #0c0e11);
+  box-shadow:
+    inset 0 1px 0 rgba(242, 246, 252, 0.38),
+    inset 0 0 0 1px rgba(205, 213, 224, 0.28);
+}
+
+.card-detail__card--token .card-detail__card-stars {
+  background: linear-gradient(
+    90deg,
+    #dce2ea 0%,
+    #9fa8b4 15%,
+    #636c77 50%,
+    #9fa8b4 85%,
+    #dce2ea 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(248, 250, 255, 0.65),
+    inset 0 -2px 3px rgba(20, 24, 30, 0.68);
 }
 
 .card-detail__card--effect .card-detail__card-header {
@@ -364,7 +391,7 @@
 }
 
 .card-detail__card.card-detail__card--has-attribute .card-detail__card-name {
-  left: 3.5cqi;
+  left: 15cqi;
   right: 15cqi;
   width: auto;
   transform: scaleX(var(--card-name-fit-scale, 1));
@@ -372,8 +399,8 @@
 
 .card-detail__card.card-detail__card--spell .card-detail__card-name,
 .card-detail__card.card-detail__card--trap .card-detail__card-name {
-  left: 3.5cqi;
-  right: 17cqi;
+  left: 16cqi;
+  right: 16cqi;
   width: auto;
   transform: scaleX(var(--card-name-fit-scale, 1));
 }
@@ -405,7 +432,13 @@
   color: #f8e9ff;
 }
 
-.card-detail__card:not(.card-detail__card--effect):not(.card-detail__card--fusion):not(.card-detail__card--spell):not(.card-detail__card--trap) .card-detail__card-type {
+.card-detail__card--token .card-detail__card-type {
+  border-color: #d2d8e0;
+  background: linear-gradient(90deg, #68707a, #cfd6df 24%, #9da6b1 74%, #5e6670);
+  color: #f8fafd;
+}
+
+.card-detail__card:not(.card-detail__card--effect):not(.card-detail__card--fusion):not(.card-detail__card--token):not(.card-detail__card--spell):not(.card-detail__card--trap) .card-detail__card-type {
   border-color: #d6b83a;
   background: linear-gradient(90deg, #705c10, #d6b83a 24%, #a88918 74%, #705c10);
   color: #fff8dc;

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import AttendanceRewardDialog from './AttendanceRewardDialog.jsx';
 import FragmentCanvas from './FragmentCanvas.jsx';
+import { createRandomUuid } from '../utils/randomUuid.js';
 
 const FRAGMENT_ROWS = [
   { itemId: 'r_fragment', name: 'Mảnh R', quantity: 40, gold: 1000, rewardId: 'sr_fragment', rewardName: 'Mảnh SR' },
@@ -105,7 +106,7 @@ export default function FragmentFusion({
     if (requestRef.current?.itemId !== row.itemId) {
       requestRef.current = {
         itemId: row.itemId,
-        requestId: window.crypto.randomUUID()
+        requestId: createRandomUuid()
       };
     }
     try {

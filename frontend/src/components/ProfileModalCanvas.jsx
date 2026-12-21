@@ -118,7 +118,7 @@ function drawGoldChamferPlate(ctx, box, cut, variant, hovered, pressed, time) {
   ctx.fillStyle = bgGrad;
   ctx.fill();
 
-  // Inner electric cyan rim highlight
+  // Điểm nhấn viền cyan-điện bên trong
   tracePoly(ctx, inner);
   ctx.strokeStyle = variant === 'danger'
     ? 'rgba(255, 198, 176, 0.65)'
@@ -200,7 +200,7 @@ export default function ProfileModalCanvas({
     return () => cleanups.forEach((fn) => fn());
   }, [panelRef, active]);
 
-  // Canvas 2D full UI chassis, animated Millennium backdrop, cards, buttons & bars
+  // Toàn bộ khung giao diện Canvas 2D, nền Ngàn Năm động, thẻ bài, nút bấm & thanh tiến trình
   useEffect(() => {
     if (!active) return undefined;
     const panel = panelRef?.current;
@@ -217,23 +217,29 @@ export default function ProfileModalCanvas({
     let rafId = 0;
     let disposed = false;
 
+    let scaleX = 1;
+    let scaleY = 1;
     const relBox = (el, panelRect) => {
       if (!el) return null;
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height) return null;
       return {
-        x: r.left - panelRect.left,
-        y: r.top - panelRect.top,
-        w: r.width,
-        h: r.height
+        x: (r.left - panelRect.left) / scaleX + (panel.scrollLeft || 0),
+        y: (r.top - panelRect.top) / scaleY + (panel.scrollTop || 0),
+        w: r.width / scaleX,
+        h: r.height / scaleY
       };
     };
 
     const draw = (now) => {
       if (disposed) return;
       const panelRect = panel.getBoundingClientRect();
-      const w = Math.max(320, Math.round(panelRect.width || 880));
-      const h = Math.max(320, Math.round(panelRect.height || 580));
+      const baseW = panel.clientWidth || panelRect.width || 880;
+      const baseH = panel.clientHeight || panelRect.height || 580;
+      scaleX = panelRect.width && baseW ? panelRect.width / baseW : 1;
+      scaleY = panelRect.height && baseH ? panelRect.height / baseH : 1;
+      const w = Math.max(320, Math.round(baseW));
+      const h = Math.max(320, Math.round(Math.max(panel.clientHeight || 0, panel.scrollHeight || 0) || 580));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const pw = Math.round(w * dpr);
       const ph = Math.round(h * dpr);
@@ -244,6 +250,8 @@ export default function ProfileModalCanvas({
         fgCanvas.width = pw;
         fgCanvas.height = ph;
       }
+      bgCanvas.style.height = `${h}px`;
+      fgCanvas.style.height = `${h}px`;
 
       bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       bgCtx.clearRect(0, 0, w, h);
@@ -254,7 +262,7 @@ export default function ProfileModalCanvas({
       const pulse = 0.5 + 0.5 * Math.sin(t * 2.0);
       const hoverKey = hoverKeyRef.current;
 
-      // 1. Outer panel chamfered navy chassis + animated Millennium circle watermark
+      // 1. Khung bảng ngoài xanh navy vát cạnh + hình mờ vòng tròn Ngàn Năm động
       const outerPts = buildChamferRectPts(2, 2, w - 4, h - 4, 18);
       const innerPts = buildChamferRectPts(7, 7, w - 14, h - 14, 15);
 
@@ -270,7 +278,7 @@ export default function ProfileModalCanvas({
       tracePoly(bgCtx, innerPts);
       bgCtx.clip();
 
-      // Subtle atmospheric royal-blue upper radial glow
+      // Ánh sáng tỏa tròn xanh hoàng gia dịu nhẹ phía trên
       const topGlow = bgCtx.createRadialGradient(w * 0.54, h * 0.16, 12, w * 0.54, h * 0.28, w * 0.58);
       topGlow.addColorStop(0, 'rgba(34, 118, 255, 0.34)');
       topGlow.addColorStop(0.55, 'rgba(18, 56, 152, 0.16)');
@@ -278,13 +286,13 @@ export default function ProfileModalCanvas({
       bgCtx.fillStyle = topGlow;
       bgCtx.fillRect(0, 0, w, h);
 
-      // Slow-rotating large arcane magic circle + Millennium Pendant watermark (upper center)
+      // Vòng tròn ma thuật huyền bí lớn xoay chậm + hình mờ Dây chuyền Ngàn Năm (trên-giữa)
       const wmX = w * 0.55;
       const wmY = h * 0.24;
       const wmR = Math.min(w * 0.17, 138);
       drawMagicCircle(bgCtx, wmX, wmY, wmR, t * 0.07, 0.14 + pulse * 0.04, '#5fa8ff');
 
-      // Subtle pendant chain + large Millennium Eye watermark
+      // Dây chuyền mờ + hình mờ Con mắt Ngàn Năm cỡ lớn
       bgCtx.save();
       bgCtx.strokeStyle = `rgba(116, 184, 255, ${0.14 + pulse * 0.04})`;
       bgCtx.lineWidth = 1.6;
@@ -304,13 +312,13 @@ export default function ProfileModalCanvas({
         fillPupil: false
       });
 
-      // Subtle horizontal holographic scanlines
+      // Các đường quét scanline hologram ngang tinh tế
       bgCtx.fillStyle = 'rgba(110, 178, 255, 0.025)';
       for (let y = 12; y < h; y += 4) {
         bgCtx.fillRect(0, y, w, 1);
       }
 
-      // Bottom-right fanned classic Yu-Gi-Oh! card backs (matching Reference Image 3!)
+      // Mặt sau lá bài Yu-Gi-Oh! cổ điển xòe quạt góc dưới-phải (khớp Ảnh tham chiếu 3!)
       const cardBaseX = w - Math.min(130, w * 0.155);
       const cardBaseY = h - Math.min(136, h * 0.24);
       const cw = Math.min(68, w * 0.078);
@@ -322,7 +330,7 @@ export default function ProfileModalCanvas({
 
       bgCtx.restore();
 
-      // 2. Measure layout slots
+      // 2. Đo kích thước các vùng bố cục
       const headerEl = panel.querySelector('.profile-modal__header');
       const crestSlot = panel.querySelector('.profile-modal__crest-slot');
       const eyebrowEl = panel.querySelector('.profile-modal__eyebrow');
@@ -358,7 +366,7 @@ export default function ProfileModalCanvas({
       const footerBox = relBox(footerEl, panelRect);
       const logoutBox = relBox(logoutEl, panelRect);
 
-      // Header bottom glowing gold-to-cyan divider line
+      // Đường phân cách phát sáng chuyển sắc từ vàng sang cyan ở đáy phần đầu
       if (headerBox) {
         const divY = headerBox.y + headerBox.h;
         const divG = bgCtx.createLinearGradient(headerBox.x, divY, headerBox.x + headerBox.w, divY);
@@ -382,7 +390,7 @@ export default function ProfileModalCanvas({
         drawGoldChamferPlate(bgCtx, closeBox, 8, 'danger', hoverKey === 'close', false, t);
       }
 
-      // Header top-left Millennium Eye diamond crest
+      // Huy hiệu kim cương Con mắt Ngàn Năm góc trên-trái phần đầu
       if (crestBox) {
         drawDiamondCrest(
           fgCtx,
@@ -395,7 +403,7 @@ export default function ProfileModalCanvas({
         );
       }
 
-      // Octagonal Portrait Backdrop (behind avatar img) + Gold Bezel & Millennium Eye badge (in front of avatar edge!)
+      // Nền chân dung hình bát giác (sau ảnh đại diện) + Viền vàng & huy hiệu Con mắt Ngàn Năm (trước mép ảnh!)
       if (portraitBox) {
         const px = portraitBox.x + portraitBox.w * 0.5;
         const py = portraitBox.y + portraitBox.h * 0.5;
@@ -418,7 +426,7 @@ export default function ProfileModalCanvas({
         drawMagicCircle(bgCtx, px, py, rx * 0.72, t * 0.24, 0.3 + pulse * 0.1, '#a994ff');
         bgCtx.restore();
 
-        // Foreground gold octagon rim using tracePolyHole so avatar inside stays 100% crisp!
+        // Viền bát giác vàng tiền cảnh dùng tracePolyHole để ảnh đại diện bên trong sắc nét 100%!
         fgCtx.save();
         tracePolyHole(fgCtx, outerOct, innerOct);
         fgCtx.shadowColor = 'rgba(0, 0, 0, 0.75)';
@@ -438,11 +446,11 @@ export default function ProfileModalCanvas({
         fgCtx.lineWidth = 1.25;
         fgCtx.stroke();
 
-        // Bottom-center Millennium Eye diamond crest on avatar frame
+        // Huy hiệu kim cương Con mắt Ngàn Năm ở giữa phía dưới khung ảnh đại diện
         drawDiamondCrest(fgCtx, px, py + ry + 5, 19, 14, t, pulse);
       }
 
-      // PLAYER NAME tag, underline glow & compact edit button
+      // Nhãn TÊN NGƯỜI CHƠI, đường gạch chân phát sáng & nút chỉnh sửa gọn nhẹ
       if (nameTagBox) {
         drawSlantedTag(bgCtx, nameTagBox, '#1c4f9e', '#0d2658', '#68beff');
       }
@@ -460,7 +468,7 @@ export default function ProfileModalCanvas({
         bgCtx.stroke();
       }
 
-      // Level Golden Laurel Medallion & Chamfered EXP Progress Track
+      // Huy chương vòng nguyệt quế vàng cấp độ & thanh tiến trình EXP vát góc
       if (laurelBox) {
         drawLaurelMedallion(
           bgCtx,
@@ -524,7 +532,7 @@ export default function ProfileModalCanvas({
         }
       }
 
-      // Section divider above actions
+      // Đường ngăn cách khu vực phía trên các nút hành động
       if (actionEls.length > 0) {
         const firstAct = relBox(actionEls[0], panelRect);
         if (firstAct) {
@@ -542,7 +550,7 @@ export default function ProfileModalCanvas({
         }
       }
 
-      // 4 Chamfered Royal Blue + Gold Action Buttons
+      // 4 nút hành động Xanh Hoàng Gia + Vàng vát góc
       actionEls.forEach((btn, idx) => {
         const b = relBox(btn, panelRect);
         if (b) {
@@ -550,7 +558,7 @@ export default function ProfileModalCanvas({
         }
       });
 
-      // Audio section heading & wide cyber panel + live animated equalizer wave
+      // Tiêu đề mục Âm thanh & bảng cyber rộng + sóng equalizer động trực tiếp
       if (audioHeadBox) {
         drawSlantedTag(bgCtx, audioHeadBox, '#163c7e', '#0a1f4a', '#ffd36b');
       }
@@ -566,7 +574,7 @@ export default function ProfileModalCanvas({
       }
       if (audioBox) {
         drawGoldChamferPlate(bgCtx, audioBox, 10, 'panel', hoverKey === 'audio', false, t);
-        // Subtle animated equalizer spectrum bars inside audio panel
+        // Các cột phổ âm equalizer động nhẹ bên trong bảng âm thanh
         const eqX0 = audioBox.x + audioBox.w * 0.34;
         const eqX1 = audioSwBox ? audioSwBox.x - 18 : audioBox.x + audioBox.w - 64;
         if (eqX1 - eqX0 > 32) {
@@ -619,7 +627,7 @@ export default function ProfileModalCanvas({
         bgCtx.restore();
       }
 
-      // Footer top divider & Crimson Gold-Rimmed Logout Button
+      // Đường ngăn trên chân trang & nút Đăng xuất đỏ thẫm viền vàng
       if (footerBox) {
         const fy = footerBox.y;
         const fGrad = bgCtx.createLinearGradient(footerBox.x, fy, footerBox.x + footerBox.w, fy);
@@ -637,7 +645,7 @@ export default function ProfileModalCanvas({
         drawGoldChamferPlate(bgCtx, logoutBox, 10, 'danger', hoverKey === 'logout', false, t);
       }
 
-      // 3. Outer Dual Metallic Gold & Electric-Blue Armor Border Frame (Foreground Chrome)
+      // 3. Khung viền giáp đôi Vàng Kim Loại & Xanh Điện bên ngoài (Lớp kim loại tiền cảnh)
       tracePoly(fgCtx, outerPts);
       const outerGold = fgCtx.createLinearGradient(0, 0, w, h);
       outerGold.addColorStop(0, '#ffe492');
@@ -654,7 +662,7 @@ export default function ProfileModalCanvas({
       fgCtx.lineWidth = 1.25;
       fgCtx.stroke();
 
-      // Gliding subtle top-bottom specular glint along metallic borders
+      // Tia sáng phản quang trên-dưới lướt nhẹ dọc theo viền kim loại
       const glintX = (((t * 0.22) % 1.4) - 0.2) * w;
       const gg = fgCtx.createLinearGradient(glintX - 80, 0, glintX + 80, 0);
       gg.addColorStop(0, 'rgba(255,255,255,0)');
@@ -664,7 +672,7 @@ export default function ProfileModalCanvas({
       fgCtx.fillRect(Math.max(20, glintX - 80), 1, 160, 2.5);
       fgCtx.fillRect(Math.max(20, w - glintX - 80), h - 3.5, 160, 2.5);
 
-      // Stepped Gold Corner Armor Brackets
+      // Các khung góc giáp vàng bậc thang
       const cLen = 32;
       fgCtx.strokeStyle = '#ffdc78';
       fgCtx.lineWidth = 2.4;
@@ -702,7 +710,7 @@ export default function ProfileModalCanvas({
     };
   }, [active, panelRef]);
 
-  // Three.js WebGL ambient golden & electric-blue stardust motes floating behind content
+  // Các hạt bụi sao vàng & xanh điện bằng Three.js WebGL bay phía sau nội dung
   useEffect(() => {
     if (!active) return undefined;
     const panel = panelRef?.current;
@@ -723,9 +731,8 @@ export default function ProfileModalCanvas({
         const THREE = await import(/* @vite-ignore */ resolveThreeUrl());
         if (cancelled || !panel || !host) return;
 
-        const rect = panel.getBoundingClientRect();
-        const width = Math.max(320, Math.round(rect.width || 880));
-        const height = Math.max(320, Math.round(rect.height || 580));
+        const width = Math.max(320, Math.round(panel.clientWidth || 880));
+        const height = Math.max(320, Math.round(panel.clientHeight || 580));
 
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 30);
@@ -771,9 +778,8 @@ export default function ProfileModalCanvas({
 
         const syncSize = () => {
           if (!panel || !renderer) return;
-          const r = panel.getBoundingClientRect();
-          const w = Math.max(320, Math.round(r.width));
-          const h = Math.max(320, Math.round(r.height));
+          const w = Math.max(320, Math.round(panel.clientWidth || 880));
+          const h = Math.max(320, Math.round(panel.clientHeight || 580));
           camera.aspect = w / h;
           camera.updateProjectionMatrix();
           renderer.setSize(w, h, false);
@@ -823,7 +829,7 @@ export default function ProfileModalCanvas({
 
         renderThree(performance.now());
       } catch {
-        // Fallback gracefully to Canvas 2D layer
+        // Dự phòng mượt mà về lớp Canvas 2D
       }
     };
 

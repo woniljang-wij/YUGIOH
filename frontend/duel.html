@@ -2,7 +2,27 @@
 <html lang="vi">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=1440,viewport-fit=cover">
+<script>
+  (function(){
+    if(!( 'ontouchstart' in window || (navigator.maxTouchPoints||0)>0 )) return;
+    var m=document.querySelector('meta[name="viewport"]');
+    if(!m) return;
+    function apply(){
+      var ls=(window.matchMedia&&window.matchMedia('(orientation: landscape)').matches)||((window.screen&&window.screen.width>window.screen.height));
+      var sw=window.screen?(ls?Math.max(window.screen.width,window.screen.height):Math.min(window.screen.width,window.screen.height)):window.innerWidth;
+      if(!sw||sw>=1440) return;
+      var s=Math.max(0.25,Math.min(1,sw/1440)).toFixed(4);
+      m.setAttribute('content','width=1440,initial-scale='+s+',minimum-scale='+s+',maximum-scale='+s+',user-scalable=no,viewport-fit=cover');
+    }
+    apply();
+    window.addEventListener('orientationchange',function(){setTimeout(apply,120);});
+  })();
+</script>
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
 <base href="/">
 <title>Yugioh! DuelMonster</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">

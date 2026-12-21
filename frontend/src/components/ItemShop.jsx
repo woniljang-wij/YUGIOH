@@ -2,8 +2,38 @@ import React, { useEffect, useRef, useState } from 'react';
 import AttendanceConfirmDialog from './AttendanceConfirmDialog.jsx';
 import AttendanceRewardDialog from './AttendanceRewardDialog.jsx';
 import GameTopBar from './GameTopBar.jsx';
+import { createRandomUuid } from '../utils/randomUuid.js';
+import { AVATAR_CATALOG } from '../utils/avatarCatalog.js';
 
-const ITEM_ID = 'rename_card';
+const DEFAULT_ITEM_ID = 'rename_card';
+const DEFAULT_ITEM_SHOP_CATALOG = {
+  [DEFAULT_ITEM_ID]: {
+    id: DEFAULT_ITEM_ID,
+    name: 'Thẻ Đổi Tên',
+    description: 'Dùng để thay đổi tên tài khoản người chơi.',
+    image: 'assets/images/items/rename-card.png',
+    unit_price: 500,
+    currency: 'gems',
+    max_quantity: 2147483,
+    max_inventory: 2147483647
+  },
+  ...Object.fromEntries(
+    AVATAR_CATALOG.map((avatar) => [
+      avatar.id,
+      {
+        id: avatar.id,
+        name: avatar.name,
+        description: avatar.description,
+        image: avatar.image,
+        unit_price: avatar.price,
+        currency: 'gold',
+        max_quantity: 1,
+        max_inventory: 1,
+        kind: 'avatar'
+      }
+    ])
+  )
+};
 const formatCurrency = (value) => new Intl.NumberFormat('vi-VN').format(value ?? 0);
 
 async function shopRequest(url, options) {
@@ -18,6 +48,13 @@ async function shopRequest(url, options) {
   return result;
 }
 
+function currencyMeta(currency) {
+  if (currency === 'gold') {
+    return { label: 'Vàng', icon: '/assets/images/currency/gold.png' };
+  }
+  return { label: 'Gem', icon: '/assets/images/currency/gem.png' };
+}
+
 function ItemShop({
   open,
   wallet,
@@ -30,6 +67,7 @@ function ItemShop({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [serverItemCatalog, setServerItemCatalog] = useState(null);
+  const [selectedItemId, setSelectedItemId] = useState(DEFAULT_ITEM_ID);
   const [quantity, setQuantity] = useState(1);
   const [detailOpen, setDetailOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -37,26 +75,33 @@ function ItemShop({
   const [celebration, setCelebration] = useState(null);
   const purchaseRequest = useRef(null);
 
-  const renameCard = serverItemCatalog?.[ITEM_ID] || itemShopCatalog?.[ITEM_ID] || null;
-  const itemName = renameCard?.name || 'Thẻ Đổi Tên';
-  const itemDescription = renameCard?.description || 'Vật phẩm dùng để thay đổi tên người chơi.';
-  const itemImage = renameCard?.image || 'assets/images/items/rename-card.png';
-  const unitPrice = Number(renameCard?.unit_price);
-  const maxQuantity = Number(renameCard?.max_quantity);
-  const maxInventory = Number(renameCard?.max_inventory) || 2147483647;
-  const pricingReady = Number.isFinite(unitPrice) && unitPrice > 0
-    && Number.isFinite(maxQuantity) && maxQuantity > 0;
+  const catalogMap = serverItemCatalog || itemShopCatalog || DEFAULT_ITEM_SHOP_CATALOG;
+  const products = Object.values(catalogMap);
+  const activeProduct = catalogMap[selectedItemId] || products[0];
+  const itemId = activeProduct?.id || DEFAULT_ITEM_ID;
+  const itemName = activeProduct?.name || 'Vật phẩm';
+  const itemDescription = activeProduct?.description || '';
+  const itemImage = activeProduct?.image || 'assets/images/items/rename-card.png';
+  const unitPrice = Number(activeProduct?.unit_price);
+  const currency = activeProduct?.currency === 'gold' ? 'gold' : 'gems';
+  const cMeta = currencyMeta(currency);
+  const maxQuantity = Number(activeProduct?.max_quantity) || 1;
+  const maxInventory = Number(activeProduct?.max_inventory) || 2147483647;
+  const pricingReady = Number.isFinite(unitPrice) && unitPrice > 0 && maxQuantity > 0;
 
-  const ownedQuantity = inventory.find((item) => item.id === ITEM_ID)?.quantity || 0;
+  const ownedQuantity = inventory.find((item) => item.id === itemId)?.quantity || 0;
+  const walletBalance = currency === 'gold' ? (Number(wallet?.gold) || 0) : (Number(wallet?.gems) || 0);
   const affordableQuantity = pricingReady
     ? Math.min(
-      Math.floor((Number(wallet?.gems) || 0) / unitPrice),
+      Math.floor(walletBalance / unitPrice),
       maxQuantity,
       Math.max(0, maxInventory - ownedQuantity)
     )
     : 0;
   const sliderMax = Math.max(1, affordableQuantity);
   const totalPrice = pricingReady ? quantity * unitPrice : 0;
+  const isSingleOwnership = maxInventory === 1;
+  const alreadyOwned = isSingleOwnership && ownedQuantity >= 1;
 
   const closeDetail = () => {
     if (!purchasing) {
@@ -96,7 +141,7 @@ function ItemShop({
 
   useEffect(() => {
     setQuantity((current) => Math.min(Math.max(1, current), sliderMax));
-  }, [sliderMax]);
+  }, [sliderMax, selectedItemId]);
 
   useEffect(() => {
     if (!open) {
@@ -123,20 +168,26 @@ function ItemShop({
   if (!open) return null;
 
   const confirmPurchase = async () => {
-    if (purchasing || affordableQuantity < quantity) return;
-    if (!purchaseRequest.current || purchaseRequest.current.quantity !== quantity) {
+    if (purchasing || affordableQuantity < quantity || alreadyOwned) return;
+    if (
+      !purchaseRequest.current
+      || purchaseRequest.current.itemId !== itemId
+      || purchaseRequest.current.quantity !== quantity
+    ) {
       purchaseRequest.current = {
+        itemId,
         quantity,
-        requestId: window.crypto.randomUUID()
+        requestId: createRandomUuid()
       };
     }
     setPurchasing(true);
     setError('');
     try {
-      const result = await shopRequest('/api/shop/items/rename-card', {
+      const result = await shopRequest('/api/shop/items/purchase', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          item_id: itemId,
           quantity,
           request_id: purchaseRequest.current.requestId
         })
@@ -150,9 +201,9 @@ function ItemShop({
       setDetailOpen(false);
       purchaseRequest.current = null;
       setCelebration({
-        message: `Mua ${itemName} thành công! Đã thêm ${formatCurrency(quantity)} thẻ vào Hộp Ma Thuật. Bạn còn ${formatCurrency(result.wallet.gems)} Gem.`,
+        message: `Mua ${itemName} thành công!`,
         rewards: [{
-          kind: ITEM_ID,
+          kind: itemId,
           name: itemName,
           image: itemImage,
           amount: quantity
@@ -181,27 +232,39 @@ function ItemShop({
             active={open}
           />
           {error && <p className="item-shop__error" role="alert">{error}</p>}
-          {loading
+          {loading && !products.length
             ? <p className="item-shop__status" role="status">Đang tải dữ liệu cửa hàng…</p>
             : <main className="item-shop__products">
-              <button
-                className="item-shop__product"
-                type="button"
-                onClick={() => {
-                  setQuantity(1);
-                  setDetailOpen(true);
-                }}
-                aria-label={`Xem chi tiết ${itemName}`}
-              >
-                <span className="item-shop__artwork"><img src={`/${itemImage}`} alt="" /></span>
-                <strong>{itemName}</strong>
-                <span className="item-shop__description">{itemDescription}</span>
-                <span className="item-shop__price">
-                  <img src="/assets/images/currency/gem.png" alt="" />
-                  {pricingReady ? `${formatCurrency(unitPrice)} Gem` : 'Đang đồng bộ giá…'}
-                </span>
-                <span className="item-shop__buy">Mua</span>
-              </button>
+              {products.map((product) => {
+                const pCurrency = product.currency === 'gold' ? 'gold' : 'gems';
+                const pMeta = currencyMeta(pCurrency);
+                const pOwned = inventory.find((item) => item.id === product.id)?.quantity || 0;
+                const pIsOwned = Number(product.max_inventory) === 1 && pOwned >= 1;
+                return (
+                  <button
+                    key={product.id}
+                    className={`item-shop__product${pIsOwned ? ' is-owned' : ''}`}
+                    type="button"
+                    disabled={pIsOwned}
+                    onClick={() => {
+                      setSelectedItemId(product.id);
+                      setQuantity(1);
+                      setError('');
+                      setDetailOpen(true);
+                    }}
+                    aria-label={`Xem chi tiết ${product.name}`}
+                  >
+                    <span className="item-shop__artwork"><img src={`/${product.image}`} alt="" /></span>
+                    <strong>{product.name}</strong>
+                    <span className="item-shop__description">{product.description}</span>
+                    <span className="item-shop__price">
+                      <img src={pMeta.icon} alt="" />
+                      {`${formatCurrency(product.unit_price)} ${pMeta.label}`}
+                    </span>
+                    <span className="item-shop__buy">{pIsOwned ? 'Đã sở hữu' : 'Mua'}</span>
+                  </button>
+                );
+              })}
             </main>}
         </div>
       </section>
@@ -222,36 +285,41 @@ function ItemShop({
                 <p>{itemDescription}</p>
               </div>
             </div>
-            <div className="item-shop__quantity">
-              <label htmlFor="itemShopQuantity">Số lượng: <strong>{quantity}</strong></label>
-              <div className="item-shop__quantity-control">
-                <button type="button" aria-label="Giảm số lượng" disabled={quantity <= 1} onClick={() => setQuantity((value) => Math.max(1, value - 1))}>−</button>
-                <input
-                  id="itemShopQuantity"
-                  type="range"
-                  min="1"
-                  max={sliderMax}
-                  step="1"
-                  value={quantity}
-                  onChange={(event) => setQuantity(Number(event.target.value))}
-                  aria-valuetext={`${quantity} thẻ`}
-                />
-                <button type="button" aria-label="Tăng số lượng" disabled={quantity >= affordableQuantity} onClick={() => setQuantity((value) => Math.min(sliderMax, value + 1))}>+</button>
+            {maxQuantity > 1 && (
+              <div className="item-shop__quantity">
+                <label htmlFor="itemShopQuantity">Số lượng: <strong>{quantity}</strong></label>
+                <div className="item-shop__quantity-control">
+                  <button type="button" aria-label="Giảm số lượng" disabled={quantity <= 1} onClick={() => setQuantity((value) => Math.max(1, value - 1))}>−</button>
+                  <input
+                    id="itemShopQuantity"
+                    type="range"
+                    min="1"
+                    max={sliderMax}
+                    step="1"
+                    value={quantity}
+                    onChange={(event) => setQuantity(Number(event.target.value))}
+                    aria-valuetext={`${quantity} vật phẩm`}
+                  />
+                  <button type="button" aria-label="Tăng số lượng" disabled={quantity >= affordableQuantity} onClick={() => setQuantity((value) => Math.min(sliderMax, value + 1))}>+</button>
+                </div>
+                <small>Tối đa có thể mua: {formatCurrency(affordableQuantity)}</small>
               </div>
-              <small>Tối đa có thể mua: {formatCurrency(affordableQuantity)} thẻ</small>
-            </div>
+            )}
             <div className="item-shop__total">
               <span>Tổng thanh toán</span>
-              <strong><img src="/assets/images/currency/gem.png" alt="" />{formatCurrency(totalPrice)} Gem</strong>
+              <strong><img src={cMeta.icon} alt="" />{formatCurrency(totalPrice)} {cMeta.label}</strong>
             </div>
-            {affordableQuantity < 1 && <p className="item-shop__insufficient" role="alert">Bạn không đủ Gem để mua vật phẩm này.</p>}
+            {alreadyOwned && <p className="item-shop__insufficient" role="status">Bạn đã sở hữu vật phẩm này.</p>}
+            {!alreadyOwned && affordableQuantity < 1 && (
+              <p className="item-shop__insufficient" role="alert">Bạn không đủ {cMeta.label} để mua vật phẩm này.</p>
+            )}
             <button
               className="item-shop__purchase"
               type="button"
-              disabled={affordableQuantity < quantity || purchasing}
+              disabled={alreadyOwned || affordableQuantity < quantity || purchasing}
               onClick={() => setConfirmOpen(true)}
             >
-              Mua
+              {alreadyOwned ? 'Đã sở hữu' : 'Mua'}
             </button>
           </section>
         </div>
@@ -267,17 +335,17 @@ function ItemShop({
             cancelLabel="Hủy"
             confirmLabel="Xác nhận"
             pending={purchasing}
-            confirmDisabled={affordableQuantity < quantity}
+            confirmDisabled={alreadyOwned || affordableQuantity < quantity}
             onCancel={() => setConfirmOpen(false)}
             onConfirm={confirmPurchase}
           >
             <div className="item-shop__confirm-item">
               <img src={`/${itemImage}`} alt="" />
-              <div><strong>{itemName} × {formatCurrency(quantity)}</strong><span>Bạn có chắc chắn muốn mua {formatCurrency(quantity)} {itemName} với giá {formatCurrency(totalPrice)} Gem không?</span></div>
+              <div><strong>{itemName} × {formatCurrency(quantity)}</strong><span>Bạn có chắc chắn muốn mua {formatCurrency(quantity)} {itemName} với giá {formatCurrency(totalPrice)} {cMeta.label} không?</span></div>
             </div>
             <div className="attendance-dialog__balance">
-              <span>Gem hiện có <b>{formatCurrency(wallet.gems)}</b></span>
-              <span>Còn lại <b>{formatCurrency(Math.max(0, Number(wallet.gems) - totalPrice))}</b></span>
+              <span>{cMeta.label} hiện có <b>{formatCurrency(walletBalance)}</b></span>
+              <span>Còn lại <b>{formatCurrency(Math.max(0, walletBalance - totalPrice))}</b></span>
             </div>
           </AttendanceConfirmDialog>
         </div>

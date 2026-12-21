@@ -64,6 +64,19 @@ const FRAME_WIDTH = 300;
       railMiddle: '#8b288c',
       railBottom: '#5a185f',
       header: '#35103a'
+    },
+    token: {
+      shadow: '#1e2228',
+      dark: '#6c747e',
+      bronze: '#9fa8b3',
+      gold: '#d4dbe3',
+      bright: '#f5f8fc',
+      accent: '#b2bac4',
+      accentLight: '#eef2f7',
+      railTop: '#e0e6ed',
+      railMiddle: '#a9b2bc',
+      railBottom: '#707883',
+      header: '#2a2f36'
     }
   };
 
@@ -517,8 +530,8 @@ const FRAME_WIDTH = 300;
 
   function measureCanvasLayoutSize(canvas) {
     const bounds = canvas.getBoundingClientRect();
-    // Use CSS layout dimensions when available so transient transform scales
-    // (such as draw-from-deck WAAPI animations) never cache low-res bitmaps.
+    // Dùng kích thước bố cục CSS khi có sẵn để các tỉ lệ biến đổi tạm thời
+    // (như hoạt ảnh rút bài từ bộ bài bằng WAAPI) không bao giờ lưu cache bitmap độ phân giải thấp.
     const width = canvas.clientWidth || bounds.width;
     const height = canvas.clientHeight || bounds.height;
     return { width, height, bounds };
@@ -808,7 +821,7 @@ function drawAttributeOrb(context, size, def) {
     }
   }
 
-  // Lower-right spherical shadow depth
+  // Độ sâu bóng đổ hình cầu ở góc dưới phải
   const lowerShadow = context.createRadialGradient(
     cx - radius * 0.12,
     cy - radius * 0.12,
@@ -823,7 +836,7 @@ function drawAttributeOrb(context, size, def) {
   context.fillStyle = lowerShadow;
   context.fillRect(0, 0, size, size);
 
-  // Subtle upper-left specular glass reflection
+  // Ánh phản chiếu thủy tinh nhẹ ở góc trên trái
   context.save();
   context.translate(cx - radius * 0.34, cy - radius * 0.36);
   context.rotate(-0.62);
@@ -838,7 +851,7 @@ function drawAttributeOrb(context, size, def) {
   context.fill();
   context.restore();
 
-  // Crisp centered Kanji character
+  // Ký tự Hán tự sắc nét ở chính giữa
   const fontSize = size * 0.66;
   context.font = `900 ${fontSize}px "Yu Gothic", "Noto Sans JP", "Meiryo", sans-serif`;
   context.textAlign = 'center';
@@ -857,7 +870,7 @@ function drawAttributeOrb(context, size, def) {
 
   context.restore();
 
-  // Crisp dark outer ring matching physical Yu-Gi-Oh! attribute orbs
+  // Vòng ngoài tối sắc nét khớp với các viên ngọc thuộc tính Yu-Gi-Oh! thật
   context.beginPath();
   context.arc(cx, cy, radius, 0, Math.PI * 2);
   context.lineWidth = Math.max(0.9, size * 0.055);
@@ -1015,7 +1028,7 @@ function drawBeveledSilverShape(context, size, drawPath, fillStyle, fillRule = '
   context.lineJoin = 'round';
   context.lineCap = 'round';
 
-  // Stroke dark border FIRST so fill sits crisply on top without eating shape thickness
+  // Vẽ nét viền tối TRƯỚC để phần tô nằm gọn sắc nét lên trên mà không ăn mất độ dày hình khối
   drawPath();
   context.lineWidth = outerShadowWidth;
   context.strokeStyle = '#070605';
@@ -1038,13 +1051,13 @@ function drawSubtypeBadge(context, size, subtype) {
   const silverFill = getSilverMarbleFill(context, size);
   const cutoutStroke = Math.max(0.55, size * 0.025);
 
-  // Dark obsidian rim backing
+  // Lớp nền vành đá obsidian tối
   context.beginPath();
   context.arc(cx, cy, outerR, 0, Math.PI * 2);
   context.fillStyle = '#070605';
   context.fill();
 
-  // Clip inside silverOuterR for seamless ring + connected emblems
+  // Cắt vùng bên trong silverOuterR để tạo vòng liền mạch + các biểu tượng nối liền nhau
   context.save();
   context.beginPath();
   context.arc(cx, cy, silverOuterR, 0, Math.PI * 2);
@@ -1110,7 +1123,7 @@ function drawSubtypeBadge(context, size, subtype) {
       context.stroke();
     });
   } else {
-    // Silver ring + dark stone interior for Field, Ritual, Continuous, Counter
+    // Vòng bạc + phần lõi đá tối cho Môi Trường, Nghi Thức, Vĩnh Cửu, Phản Đòn
     context.fillStyle = silverFill;
     context.fillRect(0, 0, size, size);
 
@@ -1170,7 +1183,7 @@ function drawSubtypeBadge(context, size, subtype) {
         context.stroke();
       });
     } else if (subtype === 'continuous') {
-      // Bold solid two-loop infinity ribbon using thick stroke-first dark border then thick silver fill
+      // Dải vô cực hai vòng đậm đặc bằng cách vẽ viền tối dày trước rồi tô bạc dày lên trên
       const loopX = size * 0.142;
       const rx = size * 0.146;
       const ry = size * 0.122;
@@ -1274,13 +1287,15 @@ export function drawCardSubtypeIcon(canvas, subtype) {
 }
 
 export function drawCardFrame(canvas, category, monsterType) {
-  const paletteName = category === 'fusion'
-    ? 'fusion'
-    : category === 'spell' || category === 'trap'
-      ? category
-      : category === 'monster' && monsterType !== 'Thường'
-        ? 'effect'
-        : 'monster';
+  const paletteName = monsterType === 'Token'
+    ? 'token'
+    : category === 'fusion'
+      ? 'fusion'
+      : category === 'spell' || category === 'trap'
+        ? category
+        : category === 'monster' && monsterType !== 'Thường'
+          ? 'effect'
+          : 'monster';
   const palette = palettes[paletteName];
   if (!palette) throw new Error('Unsupported card frame category: ' + category);
   canvas.dataset.cardFramePalette = paletteName;

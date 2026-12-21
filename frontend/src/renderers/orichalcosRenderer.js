@@ -1,6 +1,6 @@
 const TAU = Math.PI * 2;
 
-// 10 distinct Orichalcos glyphs matching the artwork, repeated twice around the 20-slot ring.
+// 10 ký tự Orichalcos riêng biệt khớp với nguyên tác, lặp lại 2 lần quanh vòng 20 ô.
 const ORICHALCOS_GLYPH_PATTERN = [
   'doubleArch',
   'crossedSeven',
@@ -197,7 +197,7 @@ function drawOrichalcosSealCanvas(canvas, ringCache, progress) {
 
   ctx.clearRect(0, 0, size, size);
 
-  // Subtle emerald inner aura once hexagram completes.
+  // Hào quang ngọc lục bảo dịu bên trong sau khi vẽ xong ngôi sao sáu cánh.
   if (progress.hexComplete > 0) {
     const aura = ctx.createRadialGradient(cx, cy, innerR * 0.06, cx, cy, innerR);
     aura.addColorStop(0, 'rgba(170, 255, 215, 0.22)');
@@ -209,7 +209,7 @@ function drawOrichalcosSealCanvas(canvas, ringCache, progress) {
     ctx.fill();
   }
 
-  // Blit pre-rendered static outer rings + 20 glyphs (zero per-frame shadowBlur cost).
+  // Vẽ đè vòng ngoài tĩnh + 20 ký tự đã render sẵn (không tốn chi phí shadowBlur mỗi khung hình).
   ctx.drawImage(ringCache, 0, 0);
 
   const vertices = Array.from({ length: 6 }, (_, idx) => {
@@ -224,24 +224,24 @@ function drawOrichalcosSealCanvas(canvas, ringCache, progress) {
       ctx,
       () => {
         if (p1 > 0) {
-          // Stage 1: V0 (12h) -> V2 (4h) and V3 (6h) -> V5 (10h).
+          // Giai đoạn 1: V0 (12h) -> V2 (4h) và V3 (6h) -> V5 (10h).
           drawSegmentProgress(ctx, vertices[0], vertices[2], p1, false);
           drawSegmentProgress(ctx, vertices[3], vertices[5], p1, false);
         }
         if (p2 > 0) {
-          // Stage 2a: Two symmetric strokes from V5 (10h) and V2 (4h) converge at center.
+          // Giai đoạn 2a: Hai nét đối xứng từ V5 (10h) và V2 (4h) hội tụ tại tâm.
           const inwardT = Math.min(1, p2 / 0.52);
           drawSegmentProgress(ctx, vertices[5], center, inwardT, false);
           drawSegmentProgress(ctx, vertices[2], center, inwardT, false);
 
-          // Stage 2b: From center, cross stroke expands symmetrically out to V4 (8h) and V1 (2h).
+          // Giai đoạn 2b: Từ tâm, nét ngang mở rộng đối xứng ra V4 (8h) và V1 (2h).
           const centerCrossProgress = Math.max(0, Math.min(1, (p2 - 0.44) / 0.56));
           if (centerCrossProgress > 0) {
             drawSegmentProgress(ctx, vertices[4], vertices[1], centerCrossProgress, true);
           }
         }
         if (p3 > 0) {
-          // Stage 3: Closing strokes continue directly from V1 -> V3 (2h -> 6h) and V4 -> V0 (8h -> 12h).
+          // Giai đoạn 3: Các nét khép kín nối tiếp trực tiếp từ V1 -> V3 (2h -> 6h) và V4 -> V0 (8h -> 12h).
           drawSegmentProgress(ctx, vertices[1], vertices[3], p3, false);
           drawSegmentProgress(ctx, vertices[4], vertices[0], p3, false);
         }
@@ -259,7 +259,10 @@ function easeInOutQuad(t) {
   return t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
 }
 
-export async function mountOrichalcosBoardEffect(board, { onIntroComplete } = {}) {
+export async function mountOrichalcosBoardEffect(
+  board,
+  { onIntroComplete, skipIntro = false } = {}
+) {
   if (!board) {
     onIntroComplete?.();
     return { destroy() {} };
@@ -338,10 +341,10 @@ export async function mountOrichalcosBoardEffect(board, { onIntroComplete } = {}
       };
     }
 
-    // 0.0 -> 2.8s: Zoom in from oversized rotating ring into centered board ring (stops upright at V0=12h).
-    // 2.8 -> 5.15s: Draw the 3 continuous symmetric stages of the unicursal hexagram.
-    // 5.15 -> 7.5s: Volumetric emerald god-rays burst + smooth fade of veil.
-    // 5.65s+: Single crisp Orichalcos seal stays on the board & rotates gently.
+    // 0.0 -> 2.8s: Thu phóng từ vòng xoay cỡ lớn vào giữa bàn đấu (dừng thẳng đứng tại V0=12h).
+    // 2.8 -> 5.15s: Vẽ 3 giai đoạn đối xứng liên tục của ngôi sao sáu cánh liền nét.
+    // 5.15 -> 7.5s: Bùng nổ tia sáng ngọc lục bảo khối + làm mờ dần lớp màn phủ.
+    // 5.65s+: Một ấn chú Orichalcos sắc nét ở lại trên bàn đấu & xoay nhẹ.
     const ringZoomProgress = Math.min(1, elapsedSec / 2.2);
     const scale = 1.8 - 0.8 * easeOutCubic(ringZoomProgress);
 
@@ -350,7 +353,7 @@ export async function mountOrichalcosBoardEffect(board, { onIntroComplete } = {}
       const spinProgress = easeOutCubic(elapsedSec / 2.8);
       rotation = -Math.PI * 1.15 * (1 - spinProgress);
     } else if (elapsedSec >= 5.65) {
-      // Smooth quadratic velocity ramp so rotation starts seamlessly with zero jerk.
+      // Đường tăng tốc bậc hai mượt mà để vòng xoay bắt đầu liền mạch không bị giật.
       const dt = elapsedSec - 5.65;
       const ramp = Math.min(1, dt / 1.2);
       const effectiveT = dt < 1.2 ? 0.5 * ramp * dt : dt - 0.6;
@@ -406,8 +409,11 @@ export async function mountOrichalcosBoardEffect(board, { onIntroComplete } = {}
   let resizeObserver = null;
   const disposables = [];
 
-  const SEAL_Y_OFFSET = 0.05;
+  const SEAL_Y_OFFSET = 0;
   const SEAL_SIZE_MULTIPLIER = 1.02;
+  let sealNormX = 0.5;
+  let sealNormY = 0.5;
+  let sealPxDiameter = 0;
 
   const updateViewportSize = () => {
     const w = Math.max(1, board.clientWidth || window.innerWidth || 960);
@@ -416,7 +422,35 @@ export async function mountOrichalcosBoardEffect(board, { onIntroComplete } = {}
     const aspect = w / h;
     const halfH = 1;
     const halfW = halfH * aspect;
-    const baseDiameter = Math.min(halfW * 2, halfH * 2) * SEAL_SIZE_MULTIPLIER;
+
+    let targetPxDiameter = Math.min(w, h) * SEAL_SIZE_MULTIPLIER;
+    let worldCenterX = 0;
+    let worldCenterY = SEAL_Y_OFFSET;
+    sealNormX = 0.5;
+    sealNormY = 0.5 - SEAL_Y_OFFSET * 0.5;
+
+    const boardRect = board.getBoundingClientRect();
+    const oppMonRect = board.querySelector('.side--opp .row--mon')?.getBoundingClientRect();
+    const meMonRect = board.querySelector('.side--me .row--mon')?.getBoundingClientRect();
+    if (boardRect.width > 0 && boardRect.height > 0 && (oppMonRect?.width || meMonRect?.width)) {
+      const rects = [oppMonRect, meMonRect].filter((r) => r && r.width > 0 && r.height > 0);
+      const minLeft = Math.min(...rects.map((r) => r.left));
+      const maxRight = Math.max(...rects.map((r) => r.right));
+      const minTop = Math.min(...rects.map((r) => r.top));
+      const maxBottom = Math.max(...rects.map((r) => r.bottom));
+      const monW = maxRight - minLeft;
+      const monH = maxBottom - minTop;
+      const cxRel = (minLeft + maxRight) / 2 - boardRect.left;
+      const cyRel = (minTop + maxBottom) / 2 - boardRect.top;
+      sealNormX = cxRel / boardRect.width;
+      sealNormY = cyRel / boardRect.height;
+      worldCenterX = (sealNormX * 2 - 1) * halfW;
+      worldCenterY = (1 - sealNormY * 2) * halfH;
+      targetPxDiameter = Math.max(targetPxDiameter, Math.hypot(monW, monH) * 1.08);
+    }
+
+    sealPxDiameter = targetPxDiameter;
+    const baseDiameter = (targetPxDiameter / h) * (halfH * 2);
 
     if (renderer && camera) {
       renderer.setPixelRatio(dpr);
@@ -426,8 +460,14 @@ export async function mountOrichalcosBoardEffect(board, { onIntroComplete } = {}
       camera.top = halfH;
       camera.bottom = -halfH;
       camera.updateProjectionMatrix();
-      if (sealMesh) sealMesh.scale.set(baseDiameter, baseDiameter, 1);
-      if (rayMesh) rayMesh.scale.set(baseDiameter * 1.48, baseDiameter * 1.48, 1);
+      if (sealMesh) {
+        sealMesh.position.set(worldCenterX, worldCenterY, 0.5);
+        sealMesh.scale.set(baseDiameter, baseDiameter, 1);
+      }
+      if (rayMesh) {
+        rayMesh.position.set(worldCenterX, worldCenterY, 0.25);
+        rayMesh.scale.set(baseDiameter * 1.48, baseDiameter * 1.48, 1);
+      }
       if (veilMesh) veilMesh.scale.set(halfW * 2.2, halfH * 2.2, 1);
     } else {
       glCanvas.width = Math.round(w * dpr);
@@ -473,7 +513,7 @@ export async function mountOrichalcosBoardEffect(board, { onIntroComplete } = {}
       sealTexture.magFilter = THREE.LinearFilter;
       disposables.push(sealTexture);
 
-      // Additive Volumetric Radial God-Rays shader (matches frames 14-18 in video)
+      // Shader tia sáng tỏa tròn khối cộng dồn (khớp khung hình 14-18 trong video)
       rayUniforms = {
         uIntensity: { value: 0 },
         uTime: { value: 0 }
@@ -526,7 +566,7 @@ export async function mountOrichalcosBoardEffect(board, { onIntroComplete } = {}
       scene.add(sealMesh);
       disposables.push(sealMat);
 
-      // Ambient emerald mana particles
+      // Các hạt mana ngọc lục bảo xung quanh
       const sparkCount = 36;
       const positions = new Float32Array(sparkCount * 3);
       for (let i = 0; i < sparkCount; i += 1) {
@@ -562,7 +602,7 @@ export async function mountOrichalcosBoardEffect(board, { onIntroComplete } = {}
     window.addEventListener('resize', updateViewportSize);
   }
 
-  const startTime = performance.now();
+  const startTime = skipIntro ? performance.now() - 8000 : performance.now();
   let lastCanvasKey = '';
 
   const renderLoop = (now) => {
@@ -619,10 +659,11 @@ export async function mountOrichalcosBoardEffect(board, { onIntroComplete } = {}
           ctx2d.fillStyle = `rgba(2, 20, 10, ${tl.veilOpacity})`;
           ctx2d.fillRect(0, 0, cw, ch);
         }
-        const drawDiameter = Math.min(cw, ch) * SEAL_SIZE_MULTIPLIER * tl.scale;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const drawDiameter = (sealPxDiameter > 0 ? sealPxDiameter * dpr : Math.min(cw, ch) * SEAL_SIZE_MULTIPLIER) * tl.scale;
         ctx2d.save();
         ctx2d.globalAlpha = tl.sealOpacity;
-        ctx2d.translate(cw / 2, ch * (0.5 - SEAL_Y_OFFSET * 0.5));
+        ctx2d.translate(cw * sealNormX, ch * sealNormY);
         ctx2d.rotate(-tl.rotation);
         ctx2d.drawImage(
           sealCanvas,

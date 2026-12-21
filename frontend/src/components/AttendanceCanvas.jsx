@@ -236,8 +236,11 @@ export default function AttendanceCanvas({ activeTab, panelRef }) {
 
         context.globalAlpha = alpha;
         context.fillStyle = particle.color;
-        context.shadowColor = particle.color;
-        context.shadowBlur = particle.sparkle ? 13 : 7;
+        context.globalAlpha = alpha * 0.26;
+        context.beginPath();
+        context.arc(particle.x, particle.y, particle.radius * (particle.sparkle ? 2.4 : 1.9), 0, Math.PI * 2);
+        context.fill();
+        context.globalAlpha = alpha;
         context.beginPath();
         context.arc(particle.x, particle.y, particle.radius, 0, Math.PI * 2);
         context.fill();
@@ -262,7 +265,7 @@ export default function AttendanceCanvas({ activeTab, panelRef }) {
 
     const animate = (time) => {
       frame = window.requestAnimationFrame(animate);
-      if (time - lastFrameTime < 30) return;
+      if (time - lastFrameTime < 42) return;
       const delta = previousFrameTime ? Math.min(time - previousFrameTime, 50) : 0;
       previousFrameTime = time;
       lastFrameTime = time;
@@ -317,7 +320,7 @@ export default function AttendanceCanvas({ activeTab, panelRef }) {
           antialias: false,
           powerPreference: 'low-power'
         });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+        renderer.setPixelRatio(1);
         renderer.setClearColor(0x000000, 0);
         scene = new THREE.Scene();
         camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1000);

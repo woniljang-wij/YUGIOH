@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createRandomUuid } from '../utils/randomUuid.js';
 
 async function dismantleRequest(cardId, requestId) {
   const response = await fetch('/api/cards/dismantle', {
@@ -24,7 +25,7 @@ export default function CardDismantleDialog({ card, onCancel, onSuccess }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const pendingRef = useRef(false);
-  const requestIdRef = useRef(window.crypto.randomUUID());
+  const requestIdRef = useRef(createRandomUuid());
   const rewardItemId = {
     R: 'r_fragment',
     RARE: 'r_fragment',

@@ -760,16 +760,16 @@
       "race": null,
       "atk": null,
       "def": null,
-      "spellType": "Tức Thời",
+      "spellType": "Liên Tục",
       "trapType": null,
       "rarity": "R",
-      "keyword": "Tức Thời",
+      "keyword": "Liên Tục",
       "description": "",
       "maxCopies": 3,
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Hiến tế 1 “Kuriboh” ngửa; Triệu hồi Đặc biệt nhiều nhất có thể các “Kuriboh Token” ở thế Phòng thủ. Chúng được Hiến tế để Triệu hồi Hiến tế."
+          "description": "Hiến tế 1 “Kuriboh” ngửa trên sân của bạn; Triệu hồi Đặc biệt nhiều nhất có thể các “Kuriboh Token” (Quỷ/BÓNG TỐI/Cấp 1/ATK 300/DEF 200) ở Thế Phòng thủ. Khi “Kuriboh Token” trên sân bạn bị phá hủy bởi chiến đấu hoặc hiệu ứng bài trong lúc lá này còn ngửa trên sân, lập tức Triệu hồi Đặc biệt 1 “Kuriboh Token” mới ở Thế Phòng thủ vào đúng ô đó. Có thể dùng “Kuriboh Token” để Hiến tế (không hồi sinh khi bị Hiến tế)."
         }
       ],
       "fusion": [],
@@ -1387,7 +1387,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Bỏ 1000 LP; Triệu hồi Đặc Biệt 2 quái thú Rồng từ Bộ bài hoặc trên tay. Chúng không thể tấn công trong lượt này."
+          "description": "Bỏ 1000 LP (khi còn ít nhất 2 ô Quái thú trống); Triệu hồi Đặc Biệt 2 quái thú Rồng từ Bộ bài hoặc trên tay. Chúng không thể tấn công trong lượt này."
         }
       ],
       "fusion": [],
@@ -1527,7 +1527,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Chọn tối đa 2 lá Phép/Bẫy trên sân; phá hủy chúng."
+          "description": "Chọn tối đa hai lá phép bẫy trên sân, vô hiệu và phá hủy nó."
         }
       ],
       "fusion": [],
@@ -2211,7 +2211,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Nếu đối thủ điều khiển từ 2 quái thú trở lên và lá bài này ở trên tay: Bạn có thể Triệu hồi Đặc biệt nó. Nếu lá bài này được Triệu hồi Thường hoặc Đặc biệt: Bạn có thể bỏ 1 lá Phép; phá hủy tất cả lá Phép và Bẫy trên sân đối thủ. Mỗi hiệu ứng chỉ được sử dụng 1 lần mỗi lượt."
+          "description": "Nếu đối thủ điều khiển từ 2 quái thú trở lên và lá bài này ở trên tay: Bạn có thể Triệu hồi Đặc biệt nó. Nếu lá bài này được Triệu hồi Thường hoặc Đặc biệt: Bạn có thể bỏ 1 lá Phép; phá hủy tất cả lá Phép và Bẫy trên sân đối thủ."
         }
       ],
       "fusion": [],
@@ -2297,7 +2297,7 @@
       "id": "t-magical-trick-mirror",
       "externalId": 85758066,
       "category": "trap",
-      "name": "Cổ Máy Gương Ma Thuật",
+      "name": "Cỗ Máy Gương Ma Thuật",
       "image": "assets/images/artwork/Magical%20Trick%20Mirror.png",
       "monsterType": null,
       "attribute": null,
@@ -2314,7 +2314,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Khi quái thú đối thủ tuyên bố tấn công: Chọn 1 lá Phép trong Mộ của đối thủ; Úp nó lên sân của bạn, bạn có thể kích hoạt nó ngay trong lượt này."
+          "description": "Khi quái thú đối thủ tuyên bố tấn công: Chọn 1 lá Phép trong Mộ của đối thủ; kích hoạt nó ngay trong lượt này."
         }
       ],
       "fusion": [],
@@ -2341,7 +2341,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Mỗi khi quái thú bạn điều khiển gây sát thương chiến đấu cho đối thủ, đối thủ bỏ ngẫu nhiên 1 lá trên tay."
+          "description": "Mỗi khi bạn gây sát thương cho đối thủ, đối thủ bỏ ngẫu nhiên 1 lá trên tay."
         }
       ],
       "fusion": [],
@@ -2449,7 +2449,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Giảm Cấp của tất cả quái thú trên tay bạn đi 2, kể cả sau khi chúng được Triệu hồi."
+          "description": "Chọn 1 quái thú trên tay bạn; giảm Cấp của quái thú đó đi 2."
         }
       ],
       "fusion": [],
@@ -2905,7 +2905,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "(Hiệu ứng Nhanh): Bạn có thể Triệu hồi Đặc biệt lá bài này từ tay nếu đối thủ kích hoạt một lá bài hoặc hiệu ứng. Khi lá bài này ngửa trên sân, quái thú Phù thủy bạn điều khiển không bị ảnh hưởng bởi hiệu ứng bài. Nếu lá bài này bị phá hủy bởi chiến đấu hoặc hiệu ứng bài: Bạn có thể Triệu hồi Đặc biệt 1 “Nữ Phù Thủy Bóng Đêm” từ tay, Bộ Bài hoặc Mộ của bạn; nếu làm vậy, quái thú đó không thể bị phá hủy bởi chiến đấu."
+          "description": "(Hiệu ứng Nhanh): Bạn có thể Triệu hồi Đặc biệt lá bài này từ tay nếu đối thủ kích hoạt một lá bài hoặc hiệu ứng. Khi lá bài này ngửa trên sân, các quái thú phù thủy khác bạn điều khiển không bị ảnh hưởng bởi hiệu ứng bài. Nếu lá bài này bị phá hủy bởi chiến đấu hoặc hiệu ứng bài và vào mộ: Bạn có thể Triệu hồi Đặc biệt 1 “Nữ Phù Thủy Bóng Đêm” từ tay, Bộ Bài hoặc Mộ của bạn; nếu làm vậy, quái thú đó không thể bị phá hủy bởi chiến đấu."
         }
       ],
       "fusion": [],
@@ -3323,7 +3323,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Khi lật ngửa, cả hai người chơi bỏ bài trên tay rồi rút 5 lá."
+          "description": "Khi lá bài này vào Mộ, cả hai người chơi bỏ bài trên tay rồi rút 5 lá."
         }
       ],
       "fusion": [],
@@ -4181,27 +4181,8 @@
       "maxCopies": 3,
       "skills": [
         {
-          "name": "Chọn 1 hoặc cả 2 hiệu ứng",
-          "description": "Khi kích hoạt lá Bẫy này, chọn một hoặc cả hai hiệu ứng dưới đây để áp dụng đồng thời.",
-          "activation": {
-            "selection": "choose_one_or_both"
-          },
-          "effects": [
-            {
-              "id": "kunai_with_chain_change_attacking_monster_to_defense",
-              "name": "Hiệu ứng 1 — Chuyển quái thú tấn công sang Thế Thủ",
-              "activationType": "on_opponent_attack_declaration",
-              "condition": "Khi quái thú đối thủ tuyên bố tấn công.",
-              "description": "Chọn quái thú tấn công đó; nhắm mục tiêu quái thú đó, trang bị lá bài này lên nó, quái thú đó không thể tấn công."
-            },
-            {
-              "id": "kunai_with_chain_equip_and_boost",
-              "name": "Hiệu ứng 2 — Trang bị Kunai và tăng ATK",
-              "activationType": "on_activation",
-              "condition": "Khi kích hoạt lá Bẫy này.",
-              "description": "Chọn 1 quái thú ngửa bạn điều khiển; trang bị lá này cho nó. Quái thú được trang bị tăng 500 ATK."
-            }
-          ]
+          "name": "Kỹ năng",
+          "description": "Khi quái thú đối thủ tuyên bố tấn công: Nhắm mục tiêu quái thú tấn công đó; vô hiệu hóa đòn tấn công đó, và trong khi lá bài này còn ngửa trên sân, quái thú đó không thể tấn công. Sau đó, nếu bạn điều khiển quái thú ngửa, chọn 1 quái thú ngửa bạn điều khiển; trang bị lá bài này cho nó và nó tăng 500 ATK. Khi tất cả mục tiêu của lá bài này đều rời khỏi sân, phá hủy lá bài này."
         }
       ],
       "fusion": [],
@@ -4273,10 +4254,10 @@
       "race": null,
       "atk": null,
       "def": null,
-      "spellType": "Thường",
+      "spellType": "Liên tục",
       "trapType": null,
       "rarity": "R",
-      "keyword": "Thường",
+      "keyword": "Liên tục",
       "description": "Cơn mưa nhân từ hồi phục Điểm Sinh Mệnh cho người chơi.",
       "maxCopies": 3,
       "skills": [
@@ -4309,7 +4290,7 @@
       "skills": [
         {
           "name": "Kỹ năng",
-          "description": "Không thể kích hoạt Bẫy hoặc hiệu ứng của chúng trên sân; vô hiệu hóa toàn bộ hiệu ứng Bẫy trên sân đối thủ."
+          "description": "Vô hiệu hóa toàn bộ bài bẫy sân đối thủ. Đối thủ không thể kích hoạt hay úp bài bẫy lên sân đấu."
         }
       ],
       "fusion": [],

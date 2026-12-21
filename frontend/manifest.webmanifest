@@ -1,0 +1,9 @@
+{
+  "name": "Yugioh! DuelMonster",
+  "short_name": "DuelMonster",
+  "start_url": "/index.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#060b18",
+  "theme_color": "#060b18"
+}

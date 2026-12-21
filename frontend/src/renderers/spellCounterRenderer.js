@@ -58,7 +58,7 @@ function createMoteSeeds(count) {
 }
 
 /**
- * Renders the golden circular Spell Counter jewel badge onto a 2D Canvas.
+ * Vẽ huy hiệu ngọc Spell Counter hình tròn màu vàng lên Canvas 2D.
  */
 export function drawSpellCounterBadge(canvas, count, pulseProgress = 1) {
   if (!canvas) return;
@@ -134,16 +134,17 @@ async function play2DSpellCounterFallback({
   const canvas = document.createElement('canvas');
   canvas.className = 'duel-spell-counter-canvas';
   canvas.setAttribute('aria-hidden', 'true');
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const z = window.__desktopZoomFactor || 1;
+  const width = (window.innerWidth || 1280) / z;
+  const height = (window.innerHeight || 720) / z;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
   Object.assign(canvas.style, {
     position: 'fixed',
     inset: '0',
-    width: '100vw',
-    height: '100vh',
+    width: 'calc(100 * var(--vw, 1vw))',
+    height: 'calc(100 * var(--vh, 1vh))',
     pointerEvents: 'none',
     zIndex: '84'
   });
@@ -171,7 +172,7 @@ async function play2DSpellCounterFallback({
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
 
-      // Flowing tapered magic wave rising smoothly inside the card toward the top-center badge
+      // Làn sóng ma thuật thuôn nhọn dâng mượt trong lá bài hướng tới huy hiệu giữa đỉnh
       const waveHeadY = bottomY - easeOutCubic(Math.min(1, t * 1.35)) * (cardHeight * 0.96);
       const streamGrad = ctx.createLinearGradient(centerX, bottomY, centerX, topY);
       streamGrad.addColorStop(0, `rgba(64, 240, 224, ${0.42 * env})`);
@@ -188,7 +189,7 @@ async function play2DSpellCounterFallback({
       ctx.closePath();
       ctx.fill();
 
-      // Base soft surge cradle inside the bottom of the card
+      // Vùng sáng dâng nhẹ làm nền ở phía dưới lá bài
       const baseGlow = ctx.createRadialGradient(centerX, bottomY - 6, 2, centerX, bottomY - 6, cardWidth * 0.42);
       baseGlow.addColorStop(0, `rgba(180, 255, 248, ${0.65 * env})`);
       baseGlow.addColorStop(0.55, `rgba(68, 240, 224, ${0.28 * env})`);
@@ -198,7 +199,7 @@ async function play2DSpellCounterFallback({
       ctx.ellipse(centerX, bottomY - 6, cardWidth * 0.4, cardHeight * 0.08, 0, 0, TAU);
       ctx.fill();
 
-      // Converging glowing particles riding the upward stream into the top-center badge
+      // Các hạt sáng hội tụ nương theo luồng dâng lên huy hiệu giữa đỉnh
       motes.forEach((m) => {
         const lt = clamp01((t - m.delay) / Math.max(0.24, 1 - m.delay));
         if (lt <= 0 || lt >= 1) return;
@@ -214,7 +215,7 @@ async function play2DSpellCounterFallback({
         ctx.fill();
       });
 
-      // Top-center jewel convergence flare right as counter increments
+      // Tia lóe hội tụ ở viên ngọc giữa đỉnh ngay khi bộ đếm tăng lên
       if (t >= 0.44) {
         const jt = clamp01((t - 0.44) / 0.46);
         const je = Math.sin(jt * Math.PI);
@@ -253,32 +254,32 @@ const STREAM_FRAGMENT_SHADER = /* glsl */ `
   uniform float uAlpha;
 
   void main() {
-    // Advance upward surge front smoothly from bottom (0) to top (1)
+    // Đẩy đầu luồng dâng lên mượt mà từ đáy (0) lên đỉnh (1)
     float head = clamp(uProgress * 1.48, 0.0, 1.15);
     float trailMask = 1.0 - smoothstep(head - 0.35, head + 0.05, vUv.y);
     float bottomFade = smoothstep(0.0, 0.14, vUv.y);
     float topFade = 1.0 - smoothstep(0.84, 1.0, vUv.y);
 
-    // Taper width organically toward the top-center Spell Counter badge
+    // Thu hẹp bề rộng tự nhiên hướng về huy hiệu Spell Counter giữa đỉnh
     float dx = vUv.x - 0.5;
     float sway = sin(vUv.y * 8.5 - uProgress * 9.0) * 0.045;
     float halfWidth = mix(0.42, 0.15, pow(vUv.y, 1.15));
     float radial = abs(dx + sway * (1.0 - vUv.y * 0.45)) / max(0.05, halfWidth);
     float coreFalloff = exp(-radial * radial * 2.1);
 
-    // Layered flowing arcane plasma ripples moving upward cleanly without seams
+    // Nhiều lớp gợn plasma ma thuật chảy lên mượt mà không lộ đường nối
     float waveA = 0.5 + 0.5 * sin(vUv.y * 14.0 - uProgress * 13.5 + dx * 12.0);
     float waveB = 0.5 + 0.5 * sin(vUv.y * 21.0 - uProgress * 18.0 - dx * 16.0);
     float flowDetail = 0.52 + 0.30 * waveA + 0.18 * waveB;
 
-    // Color transitions smoothly from arcane turquoise-cyan at bottom to radiant gold near badge
+    // Màu chuyển mượt từ xanh ngọc ma thuật ở đáy sang vàng rực gần huy hiệu
     vec3 cyan = vec3(0.28, 0.96, 0.90);
     vec3 aqua = vec3(0.74, 1.0, 0.96);
     vec3 gold = vec3(1.0, 0.89, 0.46);
     vec3 col = mix(cyan, aqua, smoothstep(0.15, 0.65, vUv.y) * 0.65 + waveA * 0.25);
     col = mix(col, gold, smoothstep(0.45, 0.96, vUv.y) * 0.72 + waveB * 0.18);
 
-    // Central bright energy filament rising up the spine
+    // Sợi năng lượng sáng trung tâm dâng dọc theo sống luồng
     float spine = exp(-(dx * dx) / mix(0.032, 0.008, vUv.y)) * (0.45 + 0.55 * waveA);
     col += vec3(0.32, 0.30, 0.16) * spine;
 
@@ -289,8 +290,8 @@ const STREAM_FRAGMENT_SHADER = /* glsl */ `
 `;
 
 /**
- * Plays a unified, flowing arcane magic surge rising through the Magician card
- * into its top-center Spell Counter jewel, firing `onCounterIncrement` on arrival.
+ * Phát luồng ma thuật huyền bí chảy mượt dâng qua lá bài Pháp Sư
+ * vào viên ngọc Spell Counter giữa đỉnh, gọi `onCounterIncrement` khi chạm tới.
  */
 export async function playSpellCounterStream({
   targetElement,
@@ -327,8 +328,9 @@ export async function playSpellCounterStream({
     return;
   }
 
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const z = window.__desktopZoomFactor || 1;
+  const width = (window.innerWidth || 1280) / z;
+  const height = (window.innerHeight || 720) / z;
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({
@@ -357,14 +359,14 @@ export async function playSpellCounterStream({
   Object.assign(canvas.style, {
     position: 'fixed',
     inset: '0',
-    width: '100vw',
-    height: '100vh',
+    width: 'calc(100 * var(--vw, 1vw))',
+    height: 'calc(100 * var(--vh, 1vh))',
     pointerEvents: 'none',
     zIndex: '84'
   });
   document.body.appendChild(canvas);
 
-  // Orthographic projection aligns cleanly 1:1 with the card's pixel bounds
+  // Phép chiếu trực giao khớp gọn 1:1 với khung pixel của lá bài
   const camera = new THREE.OrthographicCamera(
     -width / 2,
     width / 2,
@@ -393,7 +395,7 @@ export async function playSpellCounterStream({
     crownTex.colorSpace = THREE.SRGBColorSpace;
   }
 
-  // 1. Unified seamless upward-flowing magic stream shader spanning inside the card bounds
+  // 1. Shader luồng ma thuật chảy lên liền mạch phủ bên trong khung lá bài
   const streamMat = new THREE.ShaderMaterial({
     vertexShader: STREAM_VERTEX_SHADER,
     fragmentShader: STREAM_FRAGMENT_SHADER,
@@ -412,7 +414,7 @@ export async function playSpellCounterStream({
   streamMesh.position.set(worldCenterX, worldCenterY, 0.45);
   scene.add(streamMesh);
 
-  // 2. Soft source glow nested cleanly inside the bottom edge of the card
+  // 2. Vầng sáng nguồn dịu nằm gọn bên trong mép dưới lá bài
   const sourceGlowMat = new THREE.MeshBasicMaterial({
     map: glowTex,
     transparent: true,
@@ -427,7 +429,7 @@ export async function playSpellCounterStream({
   sourceGlowMesh.position.set(worldCenterX, worldBottomY + cardHeight * 0.08, 0.42);
   scene.add(sourceGlowMesh);
 
-  // 3. Cohesive arcane particles drifting along the tapering flow up to the top-center badge
+  // 3. Các hạt ma thuật gắn kết trôi dọc theo luồng thuôn lên huy hiệu giữa đỉnh
   const moteSeeds = createMoteSeeds(28);
   const moteGeo = new THREE.PlaneGeometry(cardWidth * 0.11, cardWidth * 0.11);
   const motes = moteSeeds.map((seed) => {
@@ -444,7 +446,7 @@ export async function playSpellCounterStream({
     return { mesh, mat, seed };
   });
 
-  // 4. Clean convergence bloom right behind the top-center Spell Counter jewel
+  // 4. Quầng sáng hội tụ sạch sẽ ngay phía sau viên ngọc Spell Counter giữa đỉnh
   const crownGlowMat = new THREE.MeshBasicMaterial({
     map: crownTex,
     transparent: true,

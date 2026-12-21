@@ -1,5 +1,5 @@
 /**
- * Builds a same-origin ws:// or wss:// URL for the real-time WebSocket endpoint.
+ * Tạo URL ws:// hoặc wss:// cùng nguồn cho điểm cuối WebSocket thời gian thực.
  */
 export function buildRealtimeWsUrl(params = {}, locationObj = typeof window !== 'undefined' ? window.location : null) {
   if (!locationObj?.host) return '';
@@ -15,7 +15,7 @@ export function buildRealtimeWsUrl(params = {}, locationObj = typeof window !== 
 }
 
 /**
- * Connects to the backend /ws endpoint with JSON messaging, heartbeat, and automatic reconnect.
+ * Kết nối tới điểm cuối /ws của backend với thông điệp JSON, nhịp giữ kết nối và tự động kết nối lại.
  */
 export function createRealtimeSocket({
   params = {},
@@ -130,7 +130,7 @@ export function createRealtimeSocket({
         try {
           socket.close();
         } catch {
-          // Ignore close errors during teardown.
+          // Bỏ qua lỗi đóng kết nối trong quá trình dọn dẹp.
         }
         socket = null;
       }

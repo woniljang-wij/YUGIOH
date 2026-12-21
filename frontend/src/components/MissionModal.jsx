@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import MissionChestsCanvas from './MissionChestsCanvas.jsx';
+import MissionDialogCanvas from './MissionDialogCanvas.jsx';
 import MissionPanelCanvas from './MissionPanelCanvas.jsx';
+import { createRandomUuid } from '../utils/randomUuid.js';
 
 const ACTIVITY_ICON = '/assets/images/progression/activity-points.png';
 const CUSTOM_MISSION_HERO = '/assets/images/missions/mission-hero.png';
@@ -66,6 +68,8 @@ function MissionModal({
   onOpenShop
 }) {
   const panelRef = useRef(null);
+  const chestDialogRef = useRef(null);
+  const celebrationDialogRef = useRef(null);
   const closeTimerRef = useRef(0);
   const closingRef = useRef(false);
   const [snapshot, setSnapshot] = useState(initialSnapshot);
@@ -144,7 +148,7 @@ function MissionModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mission_id: mission.id,
-          request_id: window.crypto.randomUUID()
+          request_id: createRandomUuid()
         })
       });
       applyClaimResult(result);
@@ -168,7 +172,7 @@ function MissionModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chest_id: chest.id,
-          request_id: window.crypto.randomUUID()
+          request_id: createRandomUuid()
         })
       });
       if (!result.snapshot || !Array.isArray(result.rewards) || !result.wallet) {
@@ -412,7 +416,8 @@ function MissionModal({
       {currentChest && (
         <div className="mission-dialog-layer">
           <button className="mission-dialog__scrim" type="button" onClick={() => setDetailChestId('')} aria-label="Đóng chi tiết rương" />
-          <section className="mission-dialog mission-chest-detail" role="dialog" aria-modal="true" aria-labelledby="chestDetailTitle">
+          <section ref={chestDialogRef} className="mission-dialog mission-chest-detail" role="dialog" aria-modal="true" aria-labelledby="chestDetailTitle">
+            <MissionDialogCanvas dialogRef={chestDialogRef} variant="chest" />
             <header className="mission-dialog__header">
               <div>
                 <span>PHẦN THƯỞNG ĐIỂM NĂNG ĐỘNG</span>
@@ -454,9 +459,10 @@ function MissionModal({
       {celebration && (
         <div className="mission-dialog-layer mission-celebration-layer">
           <button className="mission-dialog__scrim" type="button" onClick={() => setCelebration(null)} aria-label="Đóng thông báo phần thưởng" />
-          <section className="mission-dialog mission-celebration" role="dialog" aria-modal="true" aria-labelledby="missionCelebrationTitle">
+          <section ref={celebrationDialogRef} className="mission-dialog mission-celebration" role="dialog" aria-modal="true" aria-labelledby="missionCelebrationTitle">
+            <MissionDialogCanvas dialogRef={celebrationDialogRef} variant="celebration" />
             <button className="mission-close mission-close--small" type="button" onClick={() => setCelebration(null)} aria-label="Đóng">×</button>
-            <span className="mission-celebration__seal" aria-hidden="true">✦</span>
+            <span className="mission-celebration__seal" aria-hidden="true"></span>
             <h2 id="missionCelebrationTitle">CHÚC MỪNG!</h2>
             <p>{celebration.message}</p>
             <RewardList rewards={celebration.rewards} />

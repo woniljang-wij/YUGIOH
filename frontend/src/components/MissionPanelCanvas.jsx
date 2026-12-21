@@ -9,7 +9,7 @@ function drawMillenniumEye(ctx, cx, cy, r, alpha = 1, glow = false) {
     ctx.shadowBlur = 12;
   }
 
-  // Inverted triangle
+  // Tam giác ngược
   ctx.beginPath();
   ctx.moveTo(-r * 0.92, -r * 0.25);
   ctx.lineTo(r * 0.92, -r * 0.25);
@@ -19,7 +19,7 @@ function drawMillenniumEye(ctx, cx, cy, r, alpha = 1, glow = false) {
   ctx.lineWidth = Math.max(1.5, r * 0.12);
   ctx.stroke();
 
-  // Outer eye almond
+  // Viền mắt hình hạnh nhân bên ngoài
   ctx.beginPath();
   ctx.moveTo(-r * 0.95, 0);
   ctx.quadraticCurveTo(0, -r * 0.68, r * 0.95, 0);
@@ -31,13 +31,13 @@ function drawMillenniumEye(ctx, cx, cy, r, alpha = 1, glow = false) {
   ctx.lineWidth = Math.max(1.5, r * 0.13);
   ctx.stroke();
 
-  // Iris
+  // Tròng mắt
   ctx.beginPath();
   ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
   ctx.fillStyle = '#ffd76b';
   ctx.fill();
 
-  // Center pupil
+  // Con ngươi ở giữa
   ctx.beginPath();
   ctx.arc(0, 0, r * 0.11, 0, Math.PI * 2);
   ctx.fillStyle = '#182442';
@@ -82,14 +82,14 @@ function drawCardBackSilhouette(ctx, cx, cy, w, h, angle) {
   ctx.rotate(angle);
   ctx.globalAlpha = 0.24;
 
-  // Outer card border
+  // Viền lá bài bên ngoài
   ctx.fillStyle = '#1b110d';
   ctx.fillRect(-w / 2, -h / 2, w, h);
   ctx.strokeStyle = '#b9894c';
   ctx.lineWidth = 2;
   ctx.strokeRect(-w / 2 + 2, -h / 2 + 2, w - 4, h - 4);
 
-  // Inner brown spiral core
+  // Lõi xoắn ốc màu nâu bên trong
   const inner = ctx.createRadialGradient(0, 0, 4, 0, 0, Math.max(w, h) * 0.45);
   inner.addColorStop(0, '#0a0712');
   inner.addColorStop(0.45, '#59331d');
@@ -135,7 +135,7 @@ export default function MissionPanelCanvas({ panelRef, active }) {
 
       const t = reduceMotion ? 1.2 : now * 0.001;
 
-      // Watermark magic circle + tilted Yu-Gi-Oh! card backs in the upper activity zone
+      // Vòng tròn ma thuật chìm + mặt sau lá bài Yu-Gi-Oh! nghiêng ở vùng hoạt động phía trên
       const sigilX = w * 0.52;
       const sigilY = 205;
       const sigilR = Math.min(130, w * 0.14);
@@ -160,18 +160,18 @@ export default function MissionPanelCanvas({ panelRef, active }) {
       ctx.restore();
       drawMillenniumEye(ctx, sigilX, sigilY, sigilR * 0.36, 0.14, false);
 
-      // Tilted faint card backs on upper right
+      // Mặt sau lá bài mờ đặt nghiêng ở góc trên bên phải
       drawCardBackSilhouette(ctx, w - 82, 215, 76, 110, 0.16);
       drawCardBackSilhouette(ctx, w - 58, 224, 76, 110, 0.32);
 
-      // Winged shield header framing (centered at top)
+      // Khung tiêu đề khiên có cánh (căn giữa phía trên)
       const cx = w * 0.5;
       const shieldW = Math.min(340, w * 0.42);
       const wingScale = Math.min(1, w / 920);
       drawWing(ctx, cx - shieldW * 0.46, 36, -1, wingScale);
       drawWing(ctx, cx + shieldW * 0.46, 36, 1, wingScale);
 
-      // Outer Yu-Gi-Oh! chamfered navy + gold double frame
+      // Khung đôi xanh navy + vàng vát góc phong cách Yu-Gi-Oh! bên ngoài
       const cut = 18;
       const traceFrame = (ins) => {
         ctx.beginPath();
@@ -202,7 +202,7 @@ export default function MissionPanelCanvas({ panelRef, active }) {
       ctx.lineWidth = 1.4;
       ctx.stroke();
 
-      // Corner metallic gold brackets
+      // Khung góc kim loại màu vàng
       const cornerLen = 36;
       ctx.strokeStyle = '#ffd978';
       ctx.lineWidth = 2.4;
@@ -220,7 +220,7 @@ export default function MissionPanelCanvas({ panelRef, active }) {
         ctx.stroke();
       }
 
-      // Bottom-center Millennium Eye jewel emblem
+      // Biểu tượng ngọc Con Mắt Ngàn Năm ở chính giữa cạnh dưới
       drawMillenniumEye(ctx, cx, h - 14, 13, 0.95, true);
 
       if (!reduceMotion) {

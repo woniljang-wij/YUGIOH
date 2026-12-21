@@ -53,7 +53,7 @@ function ArenaDialogCanvas({ variant = 'keypad', active = true }) {
       ctx.lineWidth = 1.5;
       ctx.strokeRect(4, topY + 4, w - 8, h - topY - 8);
 
-      // Corner metallic rivets/tabs matching reference Images 3 & 4
+      // Đinh tán/tai kim loại ở các góc khớp với ảnh tham chiếu 3 & 4
       ctx.fillStyle = '#aeb9d4';
       [
         [8, topY + 2, 16, 4],
@@ -223,9 +223,56 @@ export function RoomCodeModal({ open, onClose, onConfirm }) {
   );
 }
 
-export function BattleReportModal({ open, onClose }) {
+const CHARACTER_AVATARS = {
+  'kaiba-seto': '/assets/images/hero/kaiba-seto.png',
+  'muto-yugi': '/assets/images/hero/muto-yugi.png',
+  'jonouchi-katsuya': '/assets/images/hero/jonouchi-katsuya.png'
+};
+
+function formatBattleReportTime(value) {
+  if (!value) return '--/--/---- --:--';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return '--/--/---- --:--';
+  const dd = String(parsed.getDate()).padStart(2, '0');
+  const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+  const yyyy = parsed.getFullYear();
+  const hh = String(parsed.getHours()).padStart(2, '0');
+  const min = String(parsed.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+}
+
+export function BattleReportModal({ open, onClose, onReplay }) {
+  const [reports, setReports] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
   useEffect(() => {
     if (!open) return undefined;
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    fetch('/api/arena/battle-reports', { credentials: 'same-origin' })
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data?.error || 'Không thể tải chiến báo.');
+        }
+        return data;
+      })
+      .then((data) => {
+        if (!cancelled) {
+          setReports(Array.isArray(data?.reports) ? data.reports : []);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err?.message || 'Không thể tải chiến báo.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
@@ -233,7 +280,10 @@ export function BattleReportModal({ open, onClose }) {
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -264,7 +314,55 @@ export function BattleReportModal({ open, onClose }) {
           ✕
         </button>
         <div className="arena-report__body">
-          <p className="arena-report__empty">(Chưa có chiến báo)</p>
+          {loading ? (
+            <p className="arena-report__empty">Đang tải chiến báo...</p>
+          ) : error ? (
+            <p className="arena-report__empty">{error}</p>
+          ) : reports.length === 0 ? (
+            <p className="arena-report__empty">(Chưa có chiến báo)</p>
+          ) : (
+            <ul className="arena-report__list">
+              {reports.map((report) => {
+                const outcome = report.outcome === 'win'
+                  ? 'win'
+                  : (report.outcome === 'lose' ? 'lose' : 'draw');
+                const outcomeLabel = outcome === 'win'
+                  ? 'WIN'
+                  : (outcome === 'lose' ? 'LOSE' : 'DRAW');
+                const avatarSrc = CHARACTER_AVATARS[report.opponent_character_id]
+                  || '/assets/images/hero/muto-yugi.png';
+                return (
+                  <li key={report.id} className={`arena-report__item arena-report__item--${outcome}`}>
+                    <span className={`arena-report__outcome arena-report__outcome--${outcome}`}>
+                      {outcomeLabel}
+                    </span>
+                    <div className="arena-report__opponent">
+                      <img
+                        className="arena-report__avatar"
+                        src={avatarSrc}
+                        alt={report.opponent_name || 'Đối thủ'}
+                      />
+                      <div className="arena-report__meta">
+                        <strong className="arena-report__opponent-name">
+                          {report.opponent_name || 'Đối thủ'}
+                        </strong>
+                        <span className="arena-report__time">
+                          {formatBattleReportTime(report.ended_at)}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="arena-report__replay-btn"
+                      onClick={() => onReplay?.(report.id)}
+                    >
+                      Phát lại
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       </div>
     </div>

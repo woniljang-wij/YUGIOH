@@ -44,8 +44,8 @@ function createBokehSphereCanvas() {
 }
 
 /**
- * Draws the detailed crisp golden Graveyard Magic Circle matching the sample video
- * (outer rune ring, protruding 3-pointed equilateral triangle arms, glowing sacred core).
+ * Vẽ Vòng Tròn Ma Thuật vàng sắc nét cho khu Mộ khớp với video mẫu
+ * (vòng cổ ngữ ngoài, 3 đỉnh tam giác đều nhô ra, lõi thiêng phát sáng).
  */
 function createGraveMagicCircleCanvas() {
   const size = 512;
@@ -56,7 +56,7 @@ function createGraveMagicCircleCanvas() {
   const cx = size / 2;
   const cy = size / 2;
 
-  // Soft golden ambient halo around the seal
+  // Vầng hào quang vàng dịu xung quanh ấn chú
   const outerHalo = ctx.createRadialGradient(cx, cy, 70, cx, cy, 244);
   outerHalo.addColorStop(0, 'rgba(255, 240, 150, 0.24)');
   outerHalo.addColorStop(0.65, 'rgba(255, 212, 86, 0.14)');
@@ -78,7 +78,7 @@ function createGraveMagicCircleCanvas() {
     ctx.closePath();
   };
 
-  // Delicate outer equilateral triangle whose 3 tips extend cleanly beyond the rune circle
+  // Tam giác đều bên ngoài thanh mảnh với 3 đỉnh vươn gọn qua vòng cổ ngữ
   ctx.save();
   drawTrianglePath(228);
   ctx.strokeStyle = 'rgba(54, 40, 14, 0.44)';
@@ -96,7 +96,7 @@ function createGraveMagicCircleCanvas() {
   ctx.stroke();
   ctx.restore();
 
-  // Warm translucent antique-bronze rune band (crisp gold edges without heavy black fill)
+  // Dải cổ ngữ đồng cổ bán trong suốt ấm áp (viền vàng sắc nét, không tô đen nặng)
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, 154, 0, TAU);
@@ -123,7 +123,7 @@ function createGraveMagicCircleCanvas() {
   ctx.stroke();
   ctx.restore();
 
-  // Fine golden ancient glyphs around the rune ring
+  // Các ký tự cổ màu vàng mảnh quanh vòng cổ ngữ
   ctx.save();
   ctx.strokeStyle = '#ffef9f';
   ctx.lineWidth = 1.65;
@@ -165,7 +165,7 @@ function createGraveMagicCircleCanvas() {
   }
   ctx.restore();
 
-  // Luminous translucent golden inner circle & inscribed sacred geometry
+  // Vòng tròn trong vàng rực bán trong suốt & hình học thiêng khắc bên trong
   const innerGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, 116);
   innerGrad.addColorStop(0, 'rgba(255, 252, 214, 0.76)');
   innerGrad.addColorStop(0.48, 'rgba(232, 198, 92, 0.5)');
@@ -225,7 +225,7 @@ function createCardGoldenAuraCanvas() {
   canvas.height = 320;
   const ctx = canvas.getContext('2d');
 
-  // Outer golden ambient aura around the card perimeter
+  // Hào quang vàng bao quanh viền ngoài lá bài
   const outer = ctx.createRadialGradient(128, 160, 74, 128, 160, 154);
   outer.addColorStop(0, 'rgba(255, 240, 118, 0.72)');
   outer.addColorStop(0.55, 'rgba(255, 212, 64, 0.56)');
@@ -233,7 +233,7 @@ function createCardGoldenAuraCanvas() {
   ctx.fillStyle = outer;
   ctx.fillRect(0, 0, 256, 320);
 
-  // Carve out the interior card area so the monster art & stats stay 100% crisp
+  // Khoét phần ruột lá bài để tranh quái vật và chỉ số giữ nguyên độ sắc nét 100%
   ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = 'rgba(0, 0, 0, 0.92)';
   ctx.beginPath();
@@ -245,7 +245,7 @@ function createCardGoldenAuraCanvas() {
   ctx.fill();
   ctx.globalCompositeOperation = 'source-over';
 
-  // Crisp luminous golden card border rim matching the sample video showcase
+  // Viền khung lá bài vàng rực rỡ sắc nét khớp với video mẫu
   ctx.strokeStyle = 'rgba(255, 246, 148, 0.96)';
   ctx.lineWidth = 10;
   ctx.beginPath();
@@ -260,7 +260,7 @@ function createCardGoldenAuraCanvas() {
   ctx.lineWidth = 3.5;
   ctx.stroke();
 
-  // Subtle corner edge shimmer at top-left & bottom-center
+  // Ánh lấp lánh nhẹ ở mép góc trên trái và giữa đáy
   const edgeGlint = ctx.createRadialGradient(128, 256, 2, 128, 256, 62);
   edgeGlint.addColorStop(0, 'rgba(255, 255, 236, 0.85)');
   edgeGlint.addColorStop(0.45, 'rgba(255, 232, 110, 0.35)');
@@ -332,16 +332,17 @@ async function play2DRebornFallback({
   const canvas = document.createElement('canvas');
   canvas.className = 'duel-monster-reborn-canvas';
   canvas.setAttribute('aria-hidden', 'true');
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const z = window.__desktopZoomFactor || 1;
+  const width = (window.innerWidth || 1280) / z;
+  const height = (window.innerHeight || 720) / z;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
   Object.assign(canvas.style, {
     position: 'fixed',
     inset: '0',
-    width: '100vw',
-    height: '100vh',
+    width: 'calc(100 * var(--vw, 1vw))',
+    height: 'calc(100 * var(--vh, 1vh))',
     pointerEvents: 'none',
     zIndex: '84'
   });
@@ -360,7 +361,7 @@ async function play2DRebornFallback({
       const t = clamp01((now - startTime) / durationMs);
       ctx.clearRect(0, 0, width, height);
 
-      // 1. Crisp rotating golden Magic Circle over the Graveyard (T: 0.00 -> 0.68)
+      // 1. Vòng Tròn Ma Thuật vàng xoay sắc nét trên khu Mộ (T: 0.00 -> 0.68)
       if (graveX !== null && graveY !== null && t < 0.68) {
         const st = t / 0.68;
         const alpha = st < 0.1
@@ -380,7 +381,7 @@ async function play2DRebornFallback({
 
       ctx.globalCompositeOperation = 'lighter';
 
-      // Optional peak golden flash on Spell card
+      // Chớp sáng vàng tùy chọn ở đỉnh điểm trên lá bài Ma Pháp
       if (spellX !== null && spellY !== null && t < 0.64) {
         const flashPeak = Math.exp(-(((t - 0.44) / 0.09) ** 2));
         if (flashPeak > 0.05) {
@@ -394,7 +395,7 @@ async function play2DRebornFallback({
         }
       }
 
-      // 2. Vertical golden beam over destination Monster Zone
+      // 2. Cột sáng vàng thẳng đứng trên Ô Quái Vật đích
       if (t >= 0.16 && t <= 0.9) {
         const beamEnv = t < 0.56
           ? easeOutCubic((t - 0.16) / 0.4) * 0.48
@@ -408,7 +409,7 @@ async function play2DRebornFallback({
         ctx.fillRect(endX - cardW * 0.58, endY + cardH * 0.55 - beamH, cardW * 1.16, beamH);
       }
 
-      // 3. Swirling golden bokeh swarm gathering & imploding over Monster Zone
+      // 3. Đám mây bokeh vàng xoáy tụ lại và nổ thu vào trên Ô Quái Vật
       if (t >= 0.08 && t < 0.64) {
         const st = (t - 0.08) / 0.56;
         const implodeT = clamp01((st - 0.68) / 0.32);
@@ -436,7 +437,7 @@ async function play2DRebornFallback({
         });
       }
 
-      // 4. Materialize monster & hollow glowing golden card rim
+      // 4. Hiện hình quái vật & viền hào quang lá bài vàng rỗng phát sáng
       if (t >= 0.56) {
         if (!arrived) {
           arrived = true;
@@ -466,10 +467,10 @@ async function play2DRebornFallback({
 }
 
 /**
- * Plays the Monster Reborn revival animation matching the sample video:
- * rotating golden Magic Circle over the Graveyard -> dense golden bokeh cloud
- * converging into the target Monster Zone -> vertical golden beam materialization
- * -> hollow golden card rim aura & star sparkles around the revived monster.
+ * Phát hoạt ảnh hồi sinh Monster Reborn khớp với video mẫu:
+ * Vòng Tròn Ma Thuật vàng xoay trên khu Mộ -> đám mây bokeh vàng dày đặc
+ * hội tụ vào Ô Quái Vật đích -> cột sáng vàng thẳng đứng hiện hình
+ * -> viền hào quang vàng rỗng & tia sáng sao quanh quái vật được hồi sinh.
  */
 export async function playMonsterRebornRevival({
   spellElement = null,
@@ -519,8 +520,9 @@ export async function playMonsterRebornRevival({
     return;
   }
 
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const z = window.__desktopZoomFactor || 1;
+  const width = (window.innerWidth || 1280) / z;
+  const height = (window.innerHeight || 720) / z;
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
@@ -550,14 +552,14 @@ export async function playMonsterRebornRevival({
   Object.assign(canvas.style, {
     position: 'fixed',
     inset: '0',
-    width: '100vw',
-    height: '100vh',
+    width: 'calc(100 * var(--vw, 1vw))',
+    height: 'calc(100 * var(--vh, 1vh))',
     pointerEvents: 'none',
     zIndex: '84'
   });
   document.body.appendChild(canvas);
 
-  // Orthographic camera ensures pixel-exact 1:1 centering at all screen corners and z layers
+  // Camera trực giao đảm bảo căn giữa chính xác từng pixel 1:1 ở mọi góc màn hình và lớp z
   const camera = new THREE.OrthographicCamera(
     -width / 2,
     width / 2,
@@ -590,7 +592,7 @@ export async function playMonsterRebornRevival({
     }
   });
 
-  // 1. Prominent rotating golden Magic Circle over the Graveyard (khu Mộ)
+  // 1. Vòng Tròn Ma Thuật vàng xoay nổi bật trên khu Mộ
   let graveSealMesh = null;
   let graveSealMat = null;
   let graveHaloMesh = null;
@@ -629,7 +631,7 @@ export async function playMonsterRebornRevival({
     scene.add(graveSealMesh);
   }
 
-  // Subtle peak flash on Monster Reborn in S/T Zone when energy surges
+  // Chớp sáng nhẹ trên Monster Reborn ở Ô Ma Pháp/Bẫy khi năng lượng dâng trào
   let spellFlashMesh = null;
   let spellFlashMat = null;
   if (spellX !== null && spellY !== null) {
@@ -651,7 +653,7 @@ export async function playMonsterRebornRevival({
     scene.add(spellFlashMesh);
   }
 
-  // 2. Vertical golden light beam/column on destination Monster Zone
+  // 2. Cột/chùm sáng vàng thẳng đứng trên Ô Quái Vật đích
   const beamMat = new THREE.MeshBasicMaterial({
     map: beamTex,
     transparent: true,
@@ -666,7 +668,7 @@ export async function playMonsterRebornRevival({
   beamMesh.position.set(endWorld.x, endWorld.y + cardHWorld * 0.56, 0.52);
   scene.add(beamMesh);
 
-  // 3. Swirling golden bokeh sphere cloud over destination Monster Zone
+  // 3. Đám mây cầu bokeh vàng xoáy trên Ô Quái Vật đích
   const swarmSeeds = createSwarmSeedData(76);
   const bokehGeo = new THREE.PlaneGeometry(cardWWorld * 0.42, cardWWorld * 0.42);
   const swarmMeshes = swarmSeeds.map((seed) => {
@@ -683,7 +685,7 @@ export async function playMonsterRebornRevival({
     return { mesh, mat, seed };
   });
 
-  // 4. Blazing golden card aura & core burst after arrival
+  // 4. Hào quang lá bài vàng rực & bùng nổ lõi sáng sau khi xuất hiện
   const cardAuraMat = new THREE.MeshBasicMaterial({
     map: auraTex,
     transparent: true,
@@ -740,7 +742,7 @@ export async function playMonsterRebornRevival({
     function renderFrame(now) {
       const t = clamp01((now - startTime) / durationMs);
 
-      // 1. Graveyard Magic Circle (T: 0.00 -> 0.68)
+      // 1. Vòng Tròn Ma Thuật khu Mộ (T: 0.00 -> 0.68)
       if (graveSealMesh && graveSealMat) {
         if (t < 0.68) {
           const st = t / 0.68;
@@ -774,7 +776,7 @@ export async function playMonsterRebornRevival({
         spellFlashMesh.scale.setScalar(0.8 + flashPeak * 0.42);
       }
 
-      // 2. Vertical golden summon beam over Monster Zone (T: 0.16 -> 0.90)
+      // 2. Chùm sáng triệu hồi vàng thẳng đứng trên Ô Quái Vật (T: 0.16 -> 0.90)
       if (t >= 0.16 && t <= 0.9) {
         const beamEnv = t < 0.56
           ? easeOutCubic((t - 0.16) / 0.4) * 0.48
@@ -788,7 +790,7 @@ export async function playMonsterRebornRevival({
         beamMat.opacity = 0;
       }
 
-      // 3. Dense golden bokeh swarm gathering & imploding over Monster Zone (T: 0.08 -> 0.64)
+      // 3. Đám mây bokeh vàng dày đặc tụ lại và thu vào trên Ô Quái Vật (T: 0.08 -> 0.64)
       if (t >= 0.08 && t < 0.64) {
         const st = (t - 0.08) / 0.56;
         const implodeT = clamp01((st - 0.68) / 0.32);
@@ -819,7 +821,7 @@ export async function playMonsterRebornRevival({
         });
       }
 
-      // 4. Materialize Monster Card inside the converging beam & ignite hollow golden rim aura (T: 0.56 -> 1.00)
+      // 4. Hiện hình Lá Bài Quái Vật trong luồng sáng hội tụ & thắp sáng viền hào quang vàng rỗng (T: 0.56 -> 1.00)
       if (t >= 0.56) {
         if (!arrived) {
           arrived = true;
