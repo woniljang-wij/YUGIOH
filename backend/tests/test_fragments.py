@@ -26,7 +26,7 @@ class FragmentMergeTests(unittest.TestCase):
         ):
             with self.subTest(item_id=item_id):
                 item = INVENTORY_ITEMS[item_id]
-                self.assertEqual(item["image"], f"assets/images/items/{rarity}-fragment.png")
+                self.assertEqual(item["image"], f"assets/images/items/{rarity}-fragment.webp")
                 self.assertFalse(item["usable"])
                 self.assertTrue((Path(__file__).resolve().parents[1] / item["image"]).is_file())
 

@@ -67,12 +67,13 @@ FIELD_SELECTION_RULES = {
         "operation": "banish",
     },
     "m-ryko-lightsworn-hunter": {
-        "min_count": 1,
+        "min_count": 0,
         "max_count": 1,
-        "target_mode": "field-card-any",
-        "zones": frozenset({"monster_zone", "spell_trap_zone"}),
+        "target_mode": "field-opponent-card",
+        "target_owner": "opponent",
+        "zones": frozenset({"monster_zone", "spell_trap_zone", "field_zone"}),
         "categories": frozenset({"monster", "fusion", "spell", "trap"}),
-        "source_zones": frozenset({"monster_zone", "graveyard"}),
+        "source_zones": frozenset({"monster_zone"}),
         "operation": "destroy_and_mill",
     },
     "m-crass-clown": {
@@ -114,6 +115,16 @@ FIELD_SELECTION_RULES = {
         "face_up": True,
         "operation": "negate_effects",
         "source_zones": frozenset({"monster_zone"}),
+    },
+    "s-thousand-knives": {
+        "min_count": 1,
+        "max_count": 1,
+        "target_mode": "field-opponent-monster",
+        "zones": frozenset({"monster_zone"}),
+        "categories": frozenset({"monster", "fusion"}),
+        "target_owner": "opponent",
+        "operation": "destroy",
+        "source_zones": frozenset({"spell_trap_zone"}),
     },
     "s-magical-dimension": {
         "min_count": 0,
@@ -233,7 +244,7 @@ def _is_union_equipped_spell(card: Mapping[str, Any]) -> bool:
 def _face_up_monster(state: Mapping[str, Any], player: str, card_id: str) -> bool:
     return any(
         card
-        and card.get("card_id") == card_id
+        and (card.get("clone_dragon_copied_card_id") or card.get("card_id")) == card_id
         and not card.get("face_down", False)
         for card in _cards(state, player, "monster_zone")
     )
@@ -614,6 +625,123 @@ def _special_summon(
 
 
 MAIDEN_ID = "m-maiden-with-eyes-of-blue"
+BLUE_FLAME_SWORDSMAN_ID = "m-blue-flame-swordsman"
+
+
+def blue_flame_swordsman_targets(
+    state: Mapping[str, Any], player: str, source_instance_id: str
+) -> list[dict[str, Any]]:
+    """Return all other face-up monsters controlled by player."""
+    return [
+        card
+        for card in state["players"][player].get("monster_zone", [])
+        if card
+        and not card.get("face_down", False)
+        and card.get("instance_id") != source_instance_id
+    ]
+
+
+def can_activate_blue_flame_swordsman(
+    state: Mapping[str, Any], player: str, source_instance_id: str
+) -> bool:
+    if state.get("phase") != "battle":
+        return False
+    source = find_card(state, source_instance_id)
+    if (
+        not source
+        or source[0] != player
+        or source[1] != "monster_zone"
+        or source[3].get("card_id") != BLUE_FLAME_SWORDSMAN_ID
+        or source[3].get("face_down", False)
+        or monster_effects_are_negated(state, source_instance_id)
+    ):
+        return False
+    usage_key = f"{player}:{BLUE_FLAME_SWORDSMAN_ID}:{source_instance_id}"
+    if state.get("effect_uses", {}).get(usage_key) == state.get("turn"):
+        return False
+    if current_stats(state, source_instance_id)["atk"] < 600:
+        return False
+    return bool(blue_flame_swordsman_targets(state, player, source_instance_id))
+
+
+def queue_blue_flame_swordsman_selection(
+    state: dict[str, Any], player: str, source_instance_id: str
+) -> bool:
+    if not can_activate_blue_flame_swordsman(state, player, source_instance_id):
+        return False
+    targets = blue_flame_swordsman_targets(state, player, source_instance_id)
+    state["pending_decision"] = {
+        "type": "blue_flame_swordsman_select",
+        "player": player,
+        "source_instance_id": source_instance_id,
+        "effect_card_id": BLUE_FLAME_SWORDSMAN_ID,
+        "effect_id": "activate",
+        "min_count": 0,
+        "max_count": 1,
+        "target_mode": "own-other-face-up-monster",
+        "eligible_target_instance_ids": [card["instance_id"] for card in targets],
+        "eligible_cards": [
+            {
+                "instance_id": card["instance_id"],
+                "card_id": card["card_id"],
+                "name": card.get("name", card["card_id"]),
+                "zone": "monster_zone",
+                "atk": current_stats(state, card["instance_id"])["atk"],
+                "def": current_stats(state, card["instance_id"])["def"],
+            }
+            for card in targets
+        ],
+    }
+    return True
+
+
+def apply_blue_flame_swordsman_transfer(
+    state: dict[str, Any],
+    player: str,
+    source_instance_id: str,
+    target_instance_id: str,
+) -> None:
+    if not can_activate_blue_flame_swordsman(state, player, source_instance_id):
+        raise DuelRuleError("Tay Kiếm Lửa Xanh không đủ điều kiện kích hoạt hiệu ứng.")
+    eligible_ids = {
+        card["instance_id"]
+        for card in blue_flame_swordsman_targets(state, player, source_instance_id)
+    }
+    if target_instance_id not in eligible_ids:
+        raise DuelRuleError("Hãy chọn 1 quái thú ngửa khác trên sân của bạn.")
+    usage_key = f"{player}:{BLUE_FLAME_SWORDSMAN_ID}:{source_instance_id}"
+    state.setdefault("effect_uses", {})[usage_key] = state.get("turn")
+
+    updated = add_stat_modifier(
+        state,
+        target_instance_id=source_instance_id,
+        source_instance_id=source_instance_id,
+        source_card_id=BLUE_FLAME_SWORDSMAN_ID,
+        owner=player,
+        stat="atk",
+        operation="decrease",
+        value=600,
+        duration={"type": "turn_end"},
+    )
+    _replace_state(state, updated)
+    updated = add_stat_modifier(
+        state,
+        target_instance_id=target_instance_id,
+        source_instance_id=source_instance_id,
+        source_card_id=BLUE_FLAME_SWORDSMAN_ID,
+        owner=player,
+        stat="atk",
+        operation="increase",
+        value=600,
+        duration={"type": "turn_end"},
+    )
+    _replace_state(state, updated)
+    state["last_blue_flame_transfer"] = {
+        "source_instance_id": source_instance_id,
+        "target_instance_id": target_instance_id,
+        "amount": 600,
+        "turn": state.get("turn"),
+    }
 BLUE_EYES_WHITE_DRAGON_ID = "m-blue-eyes-white-dragon"
 MANA_ID = "m-palladium-oracle-mana"
 DARK_MAGICIAN_GIRL_ID = "m-dark-magician-girl"
@@ -1001,16 +1129,39 @@ def build_effect_registry(
         )
 
     def blue_eyes_alternative(state: dict[str, Any], context: EffectContext) -> None:
+        source = find_card(state, context.source_instance_id)
+        source_zone_index = source[2] if source and source[1] == "monster_zone" else -1
         target = find_card(state, context.target_instance_ids[0])
+        target_player = target[0] if target else opponent_of(context.player)
+        target_zone_index = target[2] if target and target[1] == "monster_zone" else -1
+        target_instance_id = target[3]["instance_id"] if target else context.target_instance_ids[0]
+        destroyed = False
         if (
             target
             and target[1] == "monster_zone"
             and not _is_protected(state, target[0], context.player)
         ):
-            destroy_card(state, target[3]["instance_id"], by_player=context.player)
+            destroyed = bool(
+                destroy_card(state, target_instance_id, by_player=context.player)
+            )
         source = find_card(state, context.source_instance_id)
         if source and source[1] == "monster_zone":
             source[3]["cannot_attack_turn"] = state["turn"]
+        triggers = state.setdefault("last_black_luster_triggers", [])
+        next_seq = (int(triggers[-1].get("seq", 0)) if triggers else 0) + 1
+        triggers.append(
+            {
+                "seq": next_seq,
+                "player": context.player,
+                "source_instance_id": context.source_instance_id,
+                "source_zone_index": source_zone_index,
+                "target_player": target_player,
+                "target_zone_index": target_zone_index,
+                "target_instance_id": target_instance_id,
+                "banished": destroyed,
+                "destination": "graveyard",
+            }
+        )
 
     def mark_blue_eyes_alternative_use(
         state: dict[str, Any], context: EffectContext
@@ -1077,9 +1228,6 @@ def build_effect_registry(
         state.setdefault("effect_uses", {})[
             f"{context.player}:{context.source_instance_id}:black-luster-choice"
         ] = state["turn"]
-        source = find_card(state, context.source_instance_id)
-        if source and source[1] == "monster_zone":
-            source[3]["cannot_attack_turn"] = state["turn"]
 
     def banish_black_luster_soldier_target(
         state: dict[str, Any], context: EffectContext
@@ -1097,6 +1245,8 @@ def build_effect_registry(
             destination_zone="banished",
         )
         source = find_card(state, context.source_instance_id)
+        if source and source[1] == "monster_zone":
+            source[3]["cannot_attack_turn"] = state["turn"]
         seq = int(state.get("black_luster_trigger_seq") or 0) + 1
         state["black_luster_trigger_seq"] = seq
         events = state.setdefault("last_black_luster_triggers", [])
@@ -1417,16 +1567,30 @@ def build_effect_registry(
         source = find_card(state, context.source_instance_id)
         chain = state.get("chain", {})
         usage_key = f"{context.player}:m-blue-eyes-solid-dragon:quick"
+        has_blue_eyes_in_deck = any(
+            card.get("card_id") == "m-blue-eyes-white-dragon"
+            and _can_be_special_summoned(card)
+            for card in _cards(state, context.player, "deck")
+        )
+        links = chain.get("links") or []
+        latest_link = links[-1] if links else None
+        # Chỉ ngắt ngang trong Chain khi đối thủ kích hoạt bài có tính chất phá hủy quái thú;
+        # bài không phải phá hủy sẽ để giải quyết & vào Mộ xong rồi mới mở hộp thoại hỏi.
+        is_destruction_threat = bool(
+            latest_link
+            and latest_link.get("player") == opponent_of(context.player)
+            and latest_link.get("card_id") in SOLID_DRAGON_DESTRUCTION_CARD_IDS
+        )
         return bool(
             source
             and source[0] == context.player
             and source[1] == "monster_zone"
             and not source[3].get("face_down", False)
             and not monster_effects_are_negated(state, context.source_instance_id)
+            and has_blue_eyes_in_deck
             and chain.get("status") == "open"
             and chain.get("priority_player") == context.player
-            and chain.get("links")
-            and chain["links"][-1].get("player") == opponent_of(context.player)
+            and is_destruction_threat
             and state.get("effect_uses", {}).get(usage_key) != state["turn"]
         )
 
@@ -1440,23 +1604,35 @@ def build_effect_registry(
         if not source or source[1] != "monster_zone":
             raise DuelRuleError("Rồng Trắng Mắt Xanh Thể Rắn không còn trên sân.")
         owner = source[3]["owner"]
+        source_zone_index = source[2]
+        card_snapshot = deepcopy(source[3])
         move_card(state, context.source_instance_id, owner, "deck")
         _shuffle(_cards(state, owner, "deck"), rng)
+        ret_seq = int(state.get("solid_dragon_return_seq") or 0) + 1
+        state["solid_dragon_return_seq"] = ret_seq
+        ret_events = state.setdefault("last_solid_dragon_return_events", [])
+        ret_events.append(
+            {
+                "seq": ret_seq,
+                "player": context.player,
+                "source_instance_id": context.source_instance_id,
+                "source_zone_index": source_zone_index,
+                "after_destruction": True,
+                "card": card_snapshot,
+            }
+        )
+        if len(ret_events) > 10:
+            del ret_events[:-10]
+        # Hoãn Triệu hồi Rồng Trắng Mắt Xanh sang ngay sau khi bài phá hủy đối thủ đã giải quyết & vào Mộ
+        state["_solid_dragon_post_chain_summon"] = {"player": context.player}
 
     def resolve_solid_dragon_response(
         state: dict[str, Any], context: EffectContext
     ) -> None:
-        target = next(
-            (
-                card
-                for card in _cards(state, context.player, "deck")
-                if card.get("card_id") == "m-blue-eyes-white-dragon"
-                and _can_be_special_summoned(card)
-            ),
-            None,
-        )
-        if target:
-            _special_summon(state, context.player, target["instance_id"])
+        # Nếu không ở chế độ hoãn sau bài phá hủy thì triệu hồi ngay (dự phòng cho các luồng gọi trực tiếp)
+        if state.get("_solid_dragon_post_chain_summon"):
+            return
+        complete_post_chain_solid_dragon_summon(state, {"player": context.player})
 
     registry.register(
         EffectDefinition(
@@ -1469,6 +1645,7 @@ def build_effect_registry(
             on_activate=mark_solid_dragon_response,
             source_zones=frozenset({"monster_zone"}),
             can_chain=True,
+            auto_chain=False,
         )
     )
 
@@ -1524,6 +1701,41 @@ def build_effect_registry(
             on_activate=tribute_kaibaman,
             source_zones=frozenset({"monster_zone"}),
             phases=MAIN_PHASES,
+        )
+    )
+
+    def blue_flame_swordsman_can_activate(
+        state: Mapping[str, Any], context: EffectContext
+    ) -> bool:
+        return can_activate_blue_flame_swordsman(
+            state, context.player, context.source_instance_id
+        )
+
+    def blue_flame_swordsman_resolve(
+        state: dict[str, Any], context: EffectContext
+    ) -> None:
+        target_ids = getattr(context, "target_ids", None) or ()
+        if target_ids:
+            apply_blue_flame_swordsman_transfer(
+                state, context.player, context.source_instance_id, target_ids[0]
+            )
+            return
+        queue_blue_flame_swordsman_selection(
+            state, context.player, context.source_instance_id
+        )
+
+    # Tay Kiếm Lửa Xanh: Mỗi lượt một lần trong Giai đoạn Chiến đấu (Hiệu ứng Nhanh),
+    # giảm 600 ATK của lá này để tăng 600 ATK cho 1 quái thú ngửa khác trên sân mình đến hết lượt.
+    registry.register(
+        EffectDefinition(
+            card_id=BLUE_FLAME_SWORDSMAN_ID,
+            effect_id="activate",
+            effect_type="quick",
+            speed=2,
+            resolve=blue_flame_swordsman_resolve,
+            can_activate=blue_flame_swordsman_can_activate,
+            source_zones=frozenset({"monster_zone"}),
+            phases=frozenset({"battle"}),
         )
     )
 
@@ -2307,7 +2519,7 @@ def build_effect_registry(
                 "def": 200,
                 "base_atk": 300,
                 "base_def": 200,
-                "image": "assets/images/artwork/Kuriboh.png",
+                "image": "assets/images/artwork/Kuriboh.webp",
                 "position": "defense",
                 "face_down": False,
                 "is_token": True,
@@ -2465,7 +2677,7 @@ def build_effect_registry(
         target_id = context.target_instance_ids[0]
         target = find_card(state, target_id)
         if not target or target[0] == context.player or target[1] != "monster_zone":
-            raise DuelRuleError("Mục tiêu Tráo Đổi Linh Hồn không hợp lệ.")
+            return
         if is_equipped_with_nibelungs_ring(state, target_id):
             return
         target[3]["soul_exchange_owner"] = context.player
@@ -2586,64 +2798,29 @@ def build_effect_registry(
 
     spell("s-sages-stone", sages_stone, condition=sages_condition)
 
-    # s-the-flute-of-summoning-dragon — Sáo Triệu Hồi Rồng: có Lord of D. thì Triệu hồi tối đa 2 Rồng từ tay.
+    # s-the-flute-of-summoning-dragon — Cây Sáo Gọi Rồng: có Thủ Lĩnh Rồng trên sân thì được Triệu hồi Đặc biệt tối đa 2 Rồng từ tay trong lượt.
     def flute_condition(state: Mapping[str, Any], context: EffectContext) -> bool:
-        return (
-            any(
-                card
-                and card.get("card_id") == "m-lord-of-d"
-                and not card.get("face_down", False)
-                and not card.get("monster_effects_negated", False)
-                for card in _cards(state, context.player, "monster_zone")
-            )
-            and _empty_monster_zone(state, context.player) is not None
-            and any(
+        has_lord = any(
+            card
+            and (card.get("clone_dragon_copied_card_id") or card.get("card_id")) == "m-lord-of-d"
+            and not card.get("face_down", False)
+            and not card.get("monster_effects_negated", False)
+            for card in _cards(state, context.player, "monster_zone")
+        )
+        if not has_lord or _empty_monster_zone(state, context.player) is None:
+            return False
+        if is_ai_controlled(state, context.player):
+            return any(
                 card and _is_dragon(card) and _can_be_special_summoned(card)
                 for card in _cards(state, context.player, "hand")
             )
-        )
+        return True
 
     def flute(state: dict[str, Any], context: EffectContext) -> None:
-        summoned = 0
-        for card in list(_cards(state, context.player, "hand")):
-            if summoned == 2 or _empty_monster_zone(state, context.player) is None:
-                break
-            if (
-                _is_dragon(card)
-                and _can_be_special_summoned(card)
-                and _special_summon(
-                    state, context.player, card["instance_id"]
-                )
-            ):
-                summoned += 1
-
-    spell("s-the-flute-of-summoning-dragon", flute, condition=flute_condition)
-
-    # s-the-melody-of-awakening-dragon — Giai Điệu Đánh Thức Rồng: trả 1000 LP và Triệu hồi 2 Rồng.
-    def melody_condition(state: Mapping[str, Any], context: EffectContext) -> bool:
-        return (
-            state["players"][context.player]["lp"] >= 1000
-            and sum(
-                1
-                for zone in ("hand", "deck")
-                for card in _cards(state, context.player, zone)
-                if _is_dragon(card) and _can_be_special_summoned(card)
-            )
-            >= 2
-            and sum(
-                card is None
-                for card in _cards(state, context.player, "monster_zone")
-            )
-            >= 2
-        )
-
-    def melody(state: dict[str, Any], context: EffectContext) -> None:
-        if state.get("over"):
-            return
-        summoned = 0
-        for zone in ("hand", "deck"):
-            for card in list(_cards(state, context.player, zone)):
-                if summoned == 2 or state.get("over"):
+        if is_ai_controlled(state, context.player):
+            summoned = 0
+            for card in list(_cards(state, context.player, "hand")):
+                if summoned == 2 or _empty_monster_zone(state, context.player) is None:
                     break
                 if (
                     _is_dragon(card)
@@ -2652,11 +2829,196 @@ def build_effect_registry(
                         state, context.player, card["instance_id"]
                     )
                 ):
+                    summoned += 1
+            return
+        flute_map = state.setdefault(
+            "flute_dragon_summons",
+            {
+                "player": {"turn": 0, "remaining": 0},
+                "ai": {"turn": 0, "remaining": 0},
+            },
+        )
+        entry = flute_map.get(context.player) or {"turn": 0, "remaining": 0}
+        prev_rem = (
+            int(entry.get("remaining", 0))
+            if entry.get("turn") == state["turn"]
+            else 0
+        )
+        flute_map[context.player] = {
+            "turn": state["turn"],
+            "remaining": prev_rem + 2,
+        }
+
+    spell("s-the-flute-of-summoning-dragon", flute, condition=flute_condition)
+
+    # s-summon-dice — Xúc Xắc Triệu Hồi: trả 500 LP (LP > 500), mỗi lượt 1 lần; tung xúc xắc 6 mặt để Triệu hồi Đặc biệt 1 quái thú (tùy chọn).
+    def summon_dice_condition(state: Mapping[str, Any], context: EffectContext) -> bool:
+        return (
+            state["players"][context.player]["lp"] > 500
+            and _empty_monster_zone(state, context.player) is not None
+            and state.get("effect_uses", {}).get(f"{context.player}:s-summon-dice")
+            != state["turn"]
+        )
+
+    def summon_dice_on_activate(state: dict[str, Any], context: EffectContext) -> None:
+        state.setdefault("effect_uses", {})[f"{context.player}:s-summon-dice"] = state["turn"]
+        change_life_points(state, context.player, -500, is_cost=True)
+
+    def summon_dice(state: dict[str, Any], context: EffectContext) -> None:
+        if state.get("over"):
+            return
+        forced_roll = state.pop("next_summon_dice_roll", None)
+        roll = (
+            int(forced_roll)
+            if isinstance(forced_roll, int) and 1 <= forced_roll <= 6
+            else int(rng() * 6) + 1
+        )
+        _record_dice_roll(state, context, roll)
+        if _empty_monster_zone(state, context.player) is None:
+            return
+        eligible_targets: list[tuple[str, dict[str, Any]]] = []
+        if roll in {1, 2}:
+            eligible_targets = [
+                ("deck", card)
+                for card in _cards(state, context.player, "deck")
+                if card.get("category") == "monster"
+                and int(card.get("level") or 0) <= 4
+                and _can_be_special_summoned(card)
+            ]
+        elif roll in {3, 4}:
+            eligible_targets = [
+                ("graveyard", card)
+                for card in _cards(state, context.player, "graveyard")
+                if card.get("category") in {"monster", "fusion"}
+                and _can_be_special_summoned(card)
+            ]
+        else:
+            eligible_targets = [
+                (zone, card)
+                for zone in ("deck", "hand")
+                for card in _cards(state, context.player, zone)
+                if card.get("category") == "monster"
+                and int(card.get("level") or 0) >= 5
+                and _can_be_special_summoned(card)
+            ]
+        if not eligible_targets:
+            return
+        if is_ai_controlled(state, context.player):
+            best_zone, best_card = max(
+                eligible_targets,
+                key=lambda item: (int(item[1].get("atk") or 0), int(item[1].get("level") or 0)),
+            )
+            if _special_summon(state, context.player, best_card["instance_id"]):
+                summoned = find_card(state, best_card["instance_id"])
+                if summoned and summoned[1] == "monster_zone":
+                    summoned[3]["allow_position_change_on_summon_turn"] = True
+                if best_zone == "deck":
+                    random.shuffle(_cards(state, context.player, "deck"))
+            return
+        state["pending_decision"] = {
+            "type": "select_deck_card",
+            "player": context.player,
+            "source_instance_id": context.source_instance_id,
+            "effect_card_id": "s-summon-dice",
+            "dice_roll": roll,
+            "min_count": 0,
+            "max_count": 1,
+            "target_mode": "summon-dice-summon",
+            "eligible_target_instance_ids": [
+                card["instance_id"] for _, card in eligible_targets
+            ],
+            "eligible_cards": [
+                {
+                    "instance_id": card["instance_id"],
+                    "card_id": card["card_id"],
+                    "name": card.get("name", card["card_id"]),
+                    "zone": zone,
+                }
+                for zone, card in eligible_targets
+            ],
+        }
+
+    spell(
+        "s-summon-dice",
+        summon_dice,
+        condition=summon_dice_condition,
+        on_activate=summon_dice_on_activate,
+    )
+
+    # s-the-melody-of-awakening-dragon — Giai Điệu Đánh Thức Rồng: trả 1000 LP (LP > 1000) và chọn tối đa 2 Rồng từ Bộ bài / tay.
+    def melody_condition(state: Mapping[str, Any], context: EffectContext) -> bool:
+        return (
+            state["players"][context.player]["lp"] > 1000
+            and sum(
+                1
+                for zone in ("hand", "deck")
+                for card in _cards(state, context.player, zone)
+                if _is_dragon(card) and _can_be_special_summoned(card)
+            )
+            >= 1
+            and sum(
+                card is None
+                for card in _cards(state, context.player, "monster_zone")
+            )
+            >= 1
+        )
+
+    def melody(state: dict[str, Any], context: EffectContext) -> None:
+        if state.get("over"):
+            return
+        empty_slots = sum(
+            card is None
+            for card in _cards(state, context.player, "monster_zone")
+        )
+        if empty_slots <= 0:
+            return
+        eligible_targets = [
+            (zone, card)
+            for zone in ("deck", "hand")
+            for card in _cards(state, context.player, zone)
+            if _is_dragon(card) and _can_be_special_summoned(card)
+        ]
+        if not eligible_targets:
+            return
+        max_summon = min(2, empty_slots, len(eligible_targets))
+        if is_ai_controlled(state, context.player):
+            summoned = 0
+            pulled_from_deck = False
+            for zone, card in eligible_targets:
+                if summoned >= max_summon or state.get("over"):
+                    break
+                if _special_summon(state, context.player, card["instance_id"]):
                     summoned_card = find_card(state, card["instance_id"])
                     if summoned_card:
                         summoned_card[3]["cannot_attack_turn"] = state["turn"]
                         summoned_card[3]["cannot_attack_reason"] = "melody-awakening"
+                    if zone == "deck":
+                        pulled_from_deck = True
                     summoned += 1
+            if pulled_from_deck:
+                random.shuffle(_cards(state, context.player, "deck"))
+            return
+        state["pending_decision"] = {
+            "type": "select_deck_card",
+            "player": context.player,
+            "source_instance_id": context.source_instance_id,
+            "effect_card_id": "s-the-melody-of-awakening-dragon",
+            "min_count": 0,
+            "max_count": max_summon,
+            "target_mode": "melody-awakening-dragon-summon",
+            "eligible_target_instance_ids": [
+                card["instance_id"] for _, card in eligible_targets
+            ],
+            "eligible_cards": [
+                {
+                    "instance_id": card["instance_id"],
+                    "card_id": card["card_id"],
+                    "name": card.get("name", card["card_id"]),
+                    "zone": zone,
+                }
+                for zone, card in eligible_targets
+            ],
+        }
 
     spell(
         "s-the-melody-of-awakening-dragon",
@@ -2694,6 +3056,7 @@ def build_effect_registry(
         settable_ids = {
             "s-thousand-knives",
             "s-dark-burning-attack",
+            "s-dark-burning-magic",
             "s-dark-magic-twin-burst",
             "s-dark-magic-attack",
         }
@@ -2779,8 +3142,9 @@ def build_effect_registry(
         lambda state, context: _destroy_backrow(
             state, opponent_of(context.player), by_player=context.player
         ),
-        condition=lambda state, context: _condition_face_up(
-            state, context, "m-dark-magician"
+        condition=lambda state, context: (
+            _condition_face_up(state, context, "m-dark-magician")
+            and any(_cards(state, opponent_of(context.player), "spell_trap_zone"))
         ),
     )
 
@@ -2790,20 +3154,153 @@ def build_effect_registry(
         lambda state, context: _destroy_monsters(
             state, opponent_of(context.player), context.player
         ),
-        condition=lambda state, context: _condition_face_up(
-            state, context, "m-dark-magician-girl"
+        condition=lambda state, context: (
+            _condition_face_up(state, context, "m-dark-magician-girl")
+            and any(_cards(state, opponent_of(context.player), "monster_zone"))
         ),
     )
 
-    # s-burst-stream-of-destruction — Luồng Hủy Diệt Bùng Nổ: cần Blue-Eyes; phá hủy quái thú đối thủ và Blue-Eyes không thể tấn công.
+    # s-dark-burning-magic — Năng Lượng Hủy Diệt: cần cả Phù Thủy Bóng Đêm và Nữ Phù Thủy Bóng Đêm ngửa; phá hủy toàn bộ bài trên sân đối thủ.
+    def dark_burning_magic_condition(
+        state: Mapping[str, Any], context: EffectContext
+    ) -> bool:
+        opponent = opponent_of(context.player)
+        if not (
+            _face_up_monster(state, context.player, "m-dark-magician")
+            and _face_up_monster(state, context.player, "m-dark-magician-girl")
+        ):
+            return False
+        return (
+            any(c is not None for c in _cards(state, opponent, "monster_zone"))
+            or any(c is not None for c in _cards(state, opponent, "spell_trap_zone"))
+            or any(c is not None for c in _cards(state, opponent, "field_zone"))
+        )
+
+    def dark_burning_magic(state: dict[str, Any], context: EffectContext) -> None:
+        opponent = opponent_of(context.player)
+        my_mon = _cards(state, context.player, "monster_zone")
+        dm_idx, dm_id = next(
+            (
+                (i, c["instance_id"])
+                for i, c in enumerate(my_mon)
+                if c and not c.get("face_down", False) and c.get("card_id") == "m-dark-magician"
+            ),
+            (-1, None),
+        )
+        dmg_idx, dmg_id = next(
+            (
+                (i, c["instance_id"])
+                for i, c in enumerate(my_mon)
+                if c and not c.get("face_down", False) and c.get("card_id") == "m-dark-magician-girl"
+            ),
+            (-1, None),
+        )
+        destroyed_mon_ids: list[str] = []
+        destroyed_st_ids: list[str] = []
+        destroyed_field_ids: list[str] = []
+
+        if not _is_protected(state, opponent, context.player):
+            for card in list(_cards(state, opponent, "monster_zone")):
+                if card and destroy_card(state, card["instance_id"], by_player=context.player):
+                    destroyed_mon_ids.append(card["instance_id"])
+        for card in list(_cards(state, opponent, "spell_trap_zone")):
+            if card and destroy_card(state, card["instance_id"], by_player=context.player):
+                destroyed_st_ids.append(card["instance_id"])
+        for card in list(_cards(state, opponent, "field_zone")):
+            if card and destroy_card(state, card["instance_id"], by_player=context.player):
+                destroyed_field_ids.append(card["instance_id"])
+
+        seq = int(state.get("dark_burning_magic_seq") or 0) + 1
+        state["dark_burning_magic_seq"] = seq
+        events = state.setdefault("last_dark_burning_magic_events", [])
+        events.append(
+            {
+                "seq": seq,
+                "player": context.player,
+                "source_instance_id": context.source_instance_id,
+                "dm_instance_id": dm_id,
+                "dm_zone_index": dm_idx,
+                "dmg_instance_id": dmg_id,
+                "dmg_zone_index": dmg_idx,
+                "target_player": opponent,
+                "destroyed_monster_ids": destroyed_mon_ids,
+                "destroyed_st_ids": destroyed_st_ids,
+                "destroyed_field_ids": destroyed_field_ids,
+            }
+        )
+        if len(events) > 8:
+            del events[:-8]
+
+    registry.register(
+        EffectDefinition(
+            card_id="s-dark-burning-magic",
+            effect_id="activate",
+            effect_type="activated",
+            speed=2,
+            can_chain=True,
+            resolve=dark_burning_magic,
+            can_activate=dark_burning_magic_condition,
+            source_zones=frozenset({"hand", "spell_trap_zone"}),
+            phases=frozenset({"draw", "standby", "main1", "battle", "main2", "end"}),
+            requires_target=False,
+            move_source_on_activation=True,
+            discard_source_after_resolution=True,
+        )
+    )
+
+    # s-burst-stream-of-destruction — Đạn Pháo Rồng Trắng: cần Blue-Eyes; phá hủy quái thú đối thủ và Blue-Eyes không thể tấn công.
     def burst_stream(state: dict[str, Any], context: EffectContext) -> None:
-        _destroy_monsters(state, opponent_of(context.player), context.player)
+        opponent = opponent_of(context.player)
+        be_id = None
+        be_idx = -1
+        for idx, monster in enumerate(_cards(state, context.player, "monster_zone")):
+            if (
+                monster
+                and not monster.get("face_down", False)
+                and (monster.get("clone_dragon_copied_card_id") or monster.get("card_id"))
+                in {"m-blue-eyes-white-dragon", "m-blue-eyes-alternative-white-dragon"}
+            ):
+                be_id = monster.get("instance_id")
+                be_idx = idx
+                break
+        pre_opp_mon_ids = [
+            m["instance_id"]
+            for m in _cards(state, opponent, "monster_zone")
+            if m and m.get("instance_id")
+        ]
+        _destroy_monsters(state, opponent, context.player)
+        post_opp_mon_ids = {
+            m["instance_id"]
+            for m in _cards(state, opponent, "monster_zone")
+            if m and m.get("instance_id")
+        }
+        destroyed_mon_ids = [
+            mid for mid in pre_opp_mon_ids if mid not in post_opp_mon_ids
+        ]
         for monster in _cards(state, context.player, "monster_zone"):
-            if monster and monster.get("card_id") in {
+            if monster and (
+                monster.get("clone_dragon_copied_card_id") or monster.get("card_id")
+            ) in {
                 "m-blue-eyes-white-dragon",
                 "m-blue-eyes-alternative-white-dragon",
             }:
                 monster["cannot_attack_turn"] = state["turn"]
+        seq = int(state.get("burst_stream_seq") or 0) + 1
+        state["burst_stream_seq"] = seq
+        bs_events = state.setdefault("last_burst_stream_events", [])
+        bs_events.append(
+            {
+                "seq": seq,
+                "player": context.player,
+                "source_instance_id": context.source_instance_id,
+                "blue_eyes_instance_id": be_id,
+                "blue_eyes_zone_index": be_idx,
+                "target_player": opponent,
+                "destroyed_monster_ids": destroyed_mon_ids,
+            }
+        )
+        if len(bs_events) > 8:
+            del bs_events[:-8]
 
     spell(
         "s-burst-stream-of-destruction",
@@ -2865,6 +3362,9 @@ def build_effect_registry(
 
     # s-rain-of-mercy — Mưa Ân Huệ: ở lại ngửa và hồi 1000 LP cho chủ bài trong Standby Phase của họ.
     plain("s-rain-of-mercy", lambda _state, _context: None, keep=True)
+
+    # s-dangerous-machine-type-6 — Cỗ Máy Nguy Hiểm Loại 6: ở lại ngửa và tung xúc xắc mỗi Standby Phase kế tiếp của chủ bài.
+    plain("s-dangerous-machine-type-6", lambda _state, _context: None, keep=True)
 
     # s-counterbalance-card — Ma Thuật Hiến Tế Công Bằng: ở lại ngửa và gửi bài trên cùng Bộ bài đối thủ xuống Mộ trong Standby Phase của họ.
     plain("s-counterbalance-card", lambda _state, _context: None, keep=True)
@@ -2963,14 +3463,16 @@ def _register_equip_spells(registry: EffectRegistry) -> None:
             state: Mapping[str, Any], target_id: str, context: EffectContext
         ) -> bool:
             found = find_card(state, target_id)
-            expected_owner = (
-                opponent_of(context.player)
-                if target_side == "opponent"
-                else context.player
-            )
             if (
                 not found
-                or found[0] != expected_owner
+                or (
+                    target_side == "self"
+                    and found[0] != context.player
+                )
+                or (
+                    target_side == "opponent"
+                    and found[0] != opponent_of(context.player)
+                )
                 or found[1] != "monster_zone"
                 or found[3].get("category") not in {"monster", "fusion"}
                 or found[3].get("face_down", False)
@@ -3029,7 +3531,7 @@ def _register_equip_spells(registry: EffectRegistry) -> None:
         )
 
     # Sừng Kỳ Lân: tăng 700 ATK và 700 DEF cho quái thú được trang bị.
-    register("s-horn-of-the-unicorn", atk=700, defense=700)
+    register("s-horn-of-the-unicorn", atk=700, defense=700, target_side="any")
 
     # Quyển Sách Ma Thuật: chỉ trang bị cho Dark Magician hoặc Dark Magician Girl, tăng 700 ATK.
     register(
@@ -3041,7 +3543,7 @@ def _register_equip_spells(registry: EffectRegistry) -> None:
     )
 
     # Kiếm Bướm Elma: tăng 300 ATK cho quái thú được trang bị.
-    register("s-butterfly-dagger-elma", atk=300)
+    register("s-butterfly-dagger-elma", atk=300, target_side="any")
 
     # Mặt Nạ Chú Hồn: quái thú được trang bị không thể tấn công.
     register("s-mask-of-the-accursed", target_side="opponent")
@@ -3281,7 +3783,11 @@ def _register_targeted_effects(registry: EffectRegistry) -> None:
     # s-change-of-heart và s-brain-control — Đổi Ý và Điều Khiển Tâm Trí: chiếm quyền điều khiển quái thú đối thủ đến hết lượt.
     def take_control(state: dict[str, Any], context: EffectContext) -> None:
         found = _target(state, context)
-        if is_equipped_with_nibelungs_ring(state, found[3].get("instance_id")):
+        if (
+            found[1] != "monster_zone"
+            or found[0] != opponent_of(context.player)
+            or is_equipped_with_nibelungs_ring(state, found[3].get("instance_id"))
+        ):
             return
         zone_index = found[2]
         card = found[3]
@@ -3334,9 +3840,10 @@ def _register_targeted_effects(registry: EffectRegistry) -> None:
         and _empty_monster_zone(state, context.player) is not None,
     )
 
-    # s-thousand-knives — Ngàn Lưỡi Dao: cần Dark Magician ngửa; phá hủy 1 quái thú đối thủ.
     def destroy_target(state: dict[str, Any], context: EffectContext) -> None:
         found = _target(state, context)
+        if found[1] not in {"monster_zone", "spell_trap_zone", "field_zone"}:
+            return
         if found[1] != "monster_zone" or not _is_protected(
             state, found[0], context.player
         ):
@@ -3344,54 +3851,220 @@ def _register_targeted_effects(registry: EffectRegistry) -> None:
                 state, found[3]["instance_id"], by_player=context.player
             )
 
-    register(
-        "s-thousand-knives",
-        destroy_target,
-        lambda state, target, context: _target_in_zone(
-            state,
-            target,
-            frozenset({"monster_zone"}),
-            owner=opponent_of(context.player),
-            category="monster",
+    # s-thousand-knives — Ngàn Lưỡi Dao Găm: cần Dark Magician ngửa; 1 quái thú đối thủ tự phá hủy luôn, >=2 quái thú mở popup chọn 1 con.
+    def _record_thousand_knives_event(
+        state: dict[str, Any],
+        player: str,
+        source_instance_id: str,
+        target_player: str,
+        target_zone_index: int,
+        target_card: dict[str, Any],
+    ) -> None:
+        seq = int(state.get("thousand_knives_seq") or 0) + 1
+        state["thousand_knives_seq"] = seq
+        events = state.setdefault("last_thousand_knives_events", [])
+        events.append(
+            {
+                "seq": seq,
+                "player": player,
+                "source_instance_id": source_instance_id,
+                "target_player": target_player,
+                "target_zone_index": target_zone_index,
+                "target_instance_id": target_card.get("instance_id"),
+                "destroyed_card": deepcopy(target_card),
+            }
         )
-        and not _is_protected(
-            state, opponent_of(context.player), context.player
-        ),
-        condition=lambda state, context: _face_up_monster(
-            state, context.player, "m-dark-magician"
-        ),
+        if len(events) > 8:
+            del events[:-8]
+
+    def thousand_knives_condition(
+        state: Mapping[str, Any], context: EffectContext
+    ) -> bool:
+        opponent = opponent_of(context.player)
+        if not _face_up_monster(state, context.player, "m-dark-magician"):
+            return False
+        if _is_protected(state, opponent, context.player):
+            return False
+        return any(
+            card is not None for card in _cards(state, opponent, "monster_zone")
+        )
+
+    def thousand_knives(state: dict[str, Any], context: EffectContext) -> None:
+        opponent = opponent_of(context.player)
+        if _is_protected(state, opponent, context.player):
+            _move_to_grave(state, context.source_instance_id)
+            return
+        candidates = [
+            (idx, card)
+            for idx, card in enumerate(_cards(state, opponent, "monster_zone"))
+            if card is not None
+        ]
+        if not candidates:
+            _move_to_grave(state, context.source_instance_id)
+            return
+        chosen = None
+        if context.target_instance_ids:
+            tid = context.target_instance_ids[0]
+            chosen = next(
+                ((idx, card) for idx, card in candidates if card["instance_id"] == tid),
+                None,
+            )
+        if chosen is None and (
+            len(candidates) == 1 or is_ai_controlled(state, context.player)
+        ):
+            chosen = max(
+                candidates,
+                key=lambda item: current_stats(state, item[1]["instance_id"])["atk"],
+            )
+        if chosen is not None:
+            t_idx, t_card = chosen
+            _record_thousand_knives_event(
+                state,
+                context.player,
+                context.source_instance_id,
+                opponent,
+                t_idx,
+                t_card,
+            )
+            destroy_card(state, t_card["instance_id"], by_player=context.player)
+            _move_to_grave(state, context.source_instance_id)
+            return
+        state["pending_decision"] = {
+            "type": "select_field_cards",
+            "player": context.player,
+            "source_instance_id": context.source_instance_id,
+            "effect_card_id": "s-thousand-knives",
+            "min_count": 1,
+            "max_count": 1,
+            "target_mode": "field-opponent-monster",
+            "target_player": opponent,
+            "eligible_target_instance_ids": [
+                card["instance_id"] for _, card in candidates
+            ],
+        }
+
+    registry.register(
+        EffectDefinition(
+            card_id="s-thousand-knives",
+            effect_id="activate",
+            effect_type="activated",
+            speed=1,
+            resolve=thousand_knives,
+            can_activate=thousand_knives_condition,
+            source_zones=frozenset({"hand", "spell_trap_zone"}),
+            phases=MAIN_PHASES,
+            requires_target=False,
+            move_source_on_activation=True,
+            discard_source_after_resolution=False,
+        )
     )
 
-    # s-soul-release — Giải Phóng Linh Hồn: loại bỏ tối đa 5 lá trong Mộ và đổi LP theo chủ sở hữu từng lá.
-    def soul_release(state: dict[str, Any], context: EffectContext) -> None:
+    # s-soul-release — Giải Thoát Linh Hồn: chọn tối đa 5 lá trong Mộ 2 bên, loại bỏ và đổi LP theo chủ sở hữu từng lá.
+    def _apply_soul_release_targets(
+        state: dict[str, Any],
+        player: str,
+        source_instance_id: str | None,
+        target_ids: list[str] | tuple[str, ...],
+    ) -> None:
         own_count = 0
         opponent_count = 0
-        for target_id in context.target_instance_ids:
+        for target_id in target_ids:
             target = find_card(state, target_id)
             if not target or target[1] != "graveyard":
                 continue
             owner = target[0]
             move_card(state, target_id, owner, "banished")
-            if owner == context.player:
+            if owner == player:
                 own_count += 1
             else:
                 opponent_count += 1
         if own_count:
-            change_life_points(state, context.player, own_count * 500)
+            change_life_points(state, player, own_count * 500)
         if opponent_count and not state.get("over"):
             change_life_points(
-                state, opponent_of(context.player), -(opponent_count * 500)
+                state, opponent_of(player), -(opponent_count * 500)
             )
+        if source_instance_id:
+            _move_to_grave(state, source_instance_id)
 
-    register(
-        "s-soul-release",
-        soul_release,
-        lambda state, target, _context: _target_in_zone(
-            state, target, frozenset({"graveyard"})
-        ),
-        condition=lambda _state, context: (
-            1 <= len(context.target_instance_ids) <= 5
-        ),
+    def soul_release_condition(
+        state: dict[str, Any], context: EffectContext
+    ) -> bool:
+        all_grave_ids = {
+            card["instance_id"]
+            for side in ("player", "ai")
+            for card in state["players"][side]["graveyard"]
+            if card and card.get("instance_id")
+        }
+        if not all_grave_ids:
+            return False
+        if context.target_instance_ids:
+            return (
+                1 <= len(context.target_instance_ids) <= 5
+                and len(set(context.target_instance_ids))
+                == len(context.target_instance_ids)
+                and all(tid in all_grave_ids for tid in context.target_instance_ids)
+            )
+        return True
+
+    def soul_release(state: dict[str, Any], context: EffectContext) -> None:
+        opponent = opponent_of(context.player)
+        opp_grave_ids = [
+            card["instance_id"]
+            for card in state["players"][opponent]["graveyard"]
+            if card and card.get("instance_id")
+        ]
+        own_grave_ids = [
+            card["instance_id"]
+            for card in state["players"][context.player]["graveyard"]
+            if card and card.get("instance_id")
+        ]
+        all_grave_ids = opp_grave_ids + own_grave_ids
+        if not all_grave_ids:
+            _move_to_grave(state, context.source_instance_id)
+            return
+        if context.target_instance_ids:
+            _apply_soul_release_targets(
+                state,
+                context.player,
+                context.source_instance_id,
+                context.target_instance_ids,
+            )
+            return
+        if is_ai_controlled(state, context.player):
+            chosen_ids = (opp_grave_ids + own_grave_ids)[:5]
+            _apply_soul_release_targets(
+                state,
+                context.player,
+                context.source_instance_id,
+                chosen_ids,
+            )
+            return
+        state["pending_decision"] = {
+            "type": "select_graveyard_card",
+            "player": context.player,
+            "source_instance_id": context.source_instance_id,
+            "effect_card_id": "s-soul-release",
+            "min_count": 1,
+            "max_count": min(5, len(all_grave_ids)),
+            "target_mode": "grave-any",
+            "eligible_target_instance_ids": all_grave_ids,
+        }
+
+    registry.register(
+        EffectDefinition(
+            card_id="s-soul-release",
+            effect_id="activate",
+            effect_type="activated",
+            speed=1,
+            resolve=soul_release,
+            can_activate=soul_release_condition,
+            source_zones=frozenset({"hand", "spell_trap_zone"}),
+            phases=MAIN_PHASES,
+            requires_target=False,
+            move_source_on_activation=True,
+            discard_source_after_resolution=False,
+        )
     )
 
     # s-mystical-space-typhoon — Lốc Xoáy Không Gian Huyền Bí: phá hủy 1 Lá Phép/Bẫy trên sân (trừ bài miễn nhiễm).
@@ -3413,6 +4086,8 @@ def _register_targeted_effects(registry: EffectRegistry) -> None:
     # s-soul-taker — Thợ Săn Linh Hồn: phá hủy quái thú ngửa của đối thủ và cho chủ của nó 1000 LP.
     def soul_taker(state: dict[str, Any], context: EffectContext) -> None:
         target = _target(state, context)
+        if target[1] != "monster_zone" or target[3].get("face_down", False):
+            return
         owner, card = target[0], target[3]
         if _is_protected(state, owner, context.player):
             return
@@ -3503,7 +4178,9 @@ def _register_targeted_effects(registry: EffectRegistry) -> None:
         state: dict[str, Any], context: EffectContext
     ) -> None:
         target = _target(state, context)
-        if not is_equipped_with_nibelungs_ring(state, target[3].get("instance_id")):
+        if target[1] == "monster_zone" and not is_equipped_with_nibelungs_ring(
+            state, target[3].get("instance_id")
+        ):
             _return_monster_to_controller_hand(state, target[0], target[3])
         _move_to_grave(state, context.source_instance_id)
 
@@ -3538,6 +4215,287 @@ def _opponent_attack_pending_can_activate(
         and pending_battle.get("attacker_player") == opponent_of(context.player)
         and isinstance(pending_battle.get("attacker_instance_id"), str)
     )
+
+
+SOLID_DRAGON_DESTRUCTION_CARD_IDS = frozenset(
+    {
+        "s-raigeki",
+        "s-dark-hole",
+        "s-lightning-storm",
+        "s-fissure",
+        "s-smashing-ground",
+        "s-tribute-to-the-doomed",
+        "s-soul-taker",
+        "s-thousand-knives",
+        "s-burst-stream-of-destruction",
+        "s-dark-burning-attack",
+        "s-dark-burning-magic",
+        "s-diffusion-wave-motion",
+        "s-magical-dimension",
+        "s-dicephoon",
+        "s-soul-exchange",
+        "s-brain-control",
+        "s-change-of-heart",
+        "t-mirror-force",
+        "t-ring-of-destruction",
+        "t-trap-hole",
+        "t-sakuretsu-armor",
+        "t-torrential-tribute",
+        "t-compulsory-evacuation-device",
+        "t-crush-card-virus",
+        "t-ordeal-of-a-traveler",
+        "m-man-eater-bug",
+        "m-night-assailant",
+        "m-blue-eyes-alternative-white-dragon",
+        "m-obelisk-the-tormentor",
+        "m-the-winged-dragon-of-ra",
+        "m-chaos-dragon-levianeer",
+        "m-ryko-lightsworn-hunter",
+        "m-black-luster-soldier-envoy-of-the-beginning",
+        "m-gandora-the-dragon-of-destruction",
+        "m-chaos-emperor-dragon-envoy-of-the-end",
+        "m-time-wizard",
+    }
+)
+
+
+def complete_post_chain_solid_dragon_summon(
+    state: dict[str, Any], payload: Mapping[str, Any]
+) -> None:
+    """Triệu hồi Đặc biệt Rồng Trắng Mắt Xanh sau khi bài phá hủy đối thủ đã giải quyết và vào Mộ."""
+    player = payload.get("player")
+    if player not in {"player", "ai"} or state.get("over"):
+        return
+    target = next(
+        (
+            card
+            for card in _cards(state, player, "deck")
+            if card.get("card_id") == "m-blue-eyes-white-dragon"
+            and _can_be_special_summoned(card)
+        ),
+        None,
+    )
+    if target and _special_summon(state, player, target["instance_id"]):
+        summoned = find_card(state, target["instance_id"])
+        if summoned and summoned[1] == "monster_zone":
+            summoned[3]["allow_position_change_on_summon_turn"] = True
+
+
+def queue_post_chain_solid_dragon_prompt(
+    state: dict[str, Any], resolved_links: list[Mapping[str, Any]]
+) -> None:
+    """Sau khi bài/hiệu ứng KHÔNG phải phá hủy của đối thủ giải quyết xong & vào Mộ, mở hộp thoại hỏi Rồng Trắng Mắt Xanh Thể Rắn."""
+    if state.get("over") or not resolved_links:
+        return
+    if state.get("pending_decision"):
+        # Lá bài 2 giai đoạn (Món Quà Của Thiên Thần, Xúc Xắc Triệu Hồi...) đang chờ bước chọn bài -> hoãn hỏi Thể Rắn đến khi hoàn tất & vào Mộ
+        non_destruction_links = [
+            {"player": link.get("player"), "card_id": link.get("card_id")}
+            for link in resolved_links
+            if link.get("card_id") not in SOLID_DRAGON_DESTRUCTION_CARD_IDS
+        ]
+        if non_destruction_links:
+            deferred = state.setdefault("_deferred_solid_dragon_quick_links", [])
+            deferred.extend(non_destruction_links)
+        return
+    for side in ("player", "ai"):
+        opponent = opponent_of(side)
+        had_non_destruction_opp_link = any(
+            link.get("player") == opponent
+            and link.get("card_id") not in SOLID_DRAGON_DESTRUCTION_CARD_IDS
+            for link in resolved_links
+        )
+        if not had_non_destruction_opp_link:
+            continue
+        usage_key = f"{side}:m-blue-eyes-solid-dragon:quick"
+        if state.get("effect_uses", {}).get(usage_key) == state["turn"]:
+            continue
+        solid = next(
+            (
+                card
+                for card in _cards(state, side, "monster_zone")
+                if card
+                and card.get("card_id") == "m-blue-eyes-solid-dragon"
+                and not card.get("face_down", False)
+                and not monster_effects_are_negated(state, card["instance_id"])
+            ),
+            None,
+        )
+        if not solid:
+            continue
+        has_blue_eyes_in_deck = any(
+            card.get("card_id") == "m-blue-eyes-white-dragon"
+            and _can_be_special_summoned(card)
+            for card in _cards(state, side, "deck")
+        )
+        if not has_blue_eyes_in_deck:
+            continue
+        if is_ai_controlled(state, side):
+            state.setdefault("effect_uses", {})[usage_key] = state["turn"]
+            owner = solid["owner"]
+            found_solid = find_card(state, solid["instance_id"])
+            source_zone_index = found_solid[2] if found_solid else 0
+            card_snapshot = deepcopy(solid)
+            move_card(state, solid["instance_id"], owner, "deck")
+            random.shuffle(_cards(state, owner, "deck"))
+            ret_seq = int(state.get("solid_dragon_return_seq") or 0) + 1
+            state["solid_dragon_return_seq"] = ret_seq
+            ret_events = state.setdefault("last_solid_dragon_return_events", [])
+            ret_events.append(
+                {
+                    "seq": ret_seq,
+                    "player": side,
+                    "source_instance_id": solid["instance_id"],
+                    "source_zone_index": source_zone_index,
+                    "after_destruction": False,
+                    "card": card_snapshot,
+                }
+            )
+            if len(ret_events) > 10:
+                del ret_events[:-10]
+            complete_post_chain_solid_dragon_summon(state, {"player": side})
+            continue
+        state["pending_decision"] = {
+            "type": "solid_dragon_quick_prompt",
+            "player": side,
+            "source_instance_id": solid["instance_id"],
+            "effect_card_id": "m-blue-eyes-solid-dragon",
+        }
+        return
+
+
+def complete_solid_dragon_quick_prompt(
+    state: dict[str, Any], player: str, *, accept: bool
+) -> None:
+    """Xử lý lựa chọn Hủy / Xác nhận cho Hiệu ứng Nhanh của Rồng Trắng Mắt Xanh Thể Rắn sau khi bài đối thủ giải quyết."""
+    pending = state.get("pending_decision")
+    if (
+        not isinstance(pending, Mapping)
+        or pending.get("type") != "solid_dragon_quick_prompt"
+        or pending.get("player") != player
+    ):
+        raise DuelRuleError("Không có hộp thoại Rồng Trắng Mắt Xanh Thể Rắn đang chờ.")
+    source_id = pending.get("source_instance_id")
+    state["pending_decision"] = None
+    if not accept:
+        return
+    source = find_card(state, source_id)
+    if (
+        not source
+        or source[0] != player
+        or source[1] != "monster_zone"
+        or source[3].get("face_down", False)
+        or source[3].get("card_id") != "m-blue-eyes-solid-dragon"
+        or monster_effects_are_negated(state, source_id)
+    ):
+        raise DuelRuleError("Rồng Trắng Mắt Xanh Thể Rắn không còn ngửa mặt trên sân.")
+    usage_key = f"{player}:m-blue-eyes-solid-dragon:quick"
+    if state.get("effect_uses", {}).get(usage_key) == state["turn"]:
+        raise DuelRuleError("Hiệu ứng này chỉ được sử dụng 1 lần mỗi lượt.")
+    state.setdefault("effect_uses", {})[usage_key] = state["turn"]
+    owner = source[3]["owner"]
+    source_zone_index = source[2]
+    card_snapshot = deepcopy(source[3])
+    move_card(state, source_id, owner, "deck")
+    random.shuffle(_cards(state, owner, "deck"))
+    ret_seq = int(state.get("solid_dragon_return_seq") or 0) + 1
+    state["solid_dragon_return_seq"] = ret_seq
+    ret_events = state.setdefault("last_solid_dragon_return_events", [])
+    ret_events.append(
+        {
+            "seq": ret_seq,
+            "player": player,
+            "source_instance_id": source_id,
+            "source_zone_index": source_zone_index,
+            "after_destruction": False,
+            "card": card_snapshot,
+        }
+    )
+    if len(ret_events) > 10:
+        del ret_events[:-10]
+    complete_post_chain_solid_dragon_summon(state, {"player": player})
+
+
+def complete_kings_knight_prompt(
+    state: dict[str, Any], player: str, *, accept: bool
+) -> None:
+    """Xử lý lựa chọn Hủy / Xác nhận cho hiệu ứng Triệu hồi Kỵ Sĩ Jack của Nhà Vua Hiệp Sĩ."""
+    pending = state.get("pending_decision")
+    if (
+        not isinstance(pending, Mapping)
+        or pending.get("type") != "kings_knight_prompt"
+        or pending.get("player") != player
+    ):
+        raise DuelRuleError("Không có hộp thoại Nhà Vua Hiệp Sĩ đang chờ.")
+    source_id = pending.get("source_instance_id")
+    state["pending_decision"] = None
+    if not accept:
+        return
+    if _empty_monster_zone(state, player) is None:
+        return
+    if not _face_up_monster(state, player, "m-queens-knight"):
+        return
+    if source_id and monster_effects_are_negated(state, source_id):
+        return
+    target = next(
+        (
+            ("deck", deck_card)
+            for deck_card in reversed(_cards(state, player, "deck"))
+            if deck_card.get("card_id") == "m-jacks-knight"
+            and _can_be_special_summoned(deck_card)
+        ),
+        None,
+    )
+    if target is None:
+        target = next(
+            (
+                ("hand", hand_card)
+                for hand_card in _cards(state, player, "hand")
+                if hand_card.get("card_id") == "m-jacks-knight"
+                and _can_be_special_summoned(hand_card)
+            ),
+            None,
+        )
+    if target is None:
+        return
+    source_zone, jack_card = target
+    if _special_summon(state, player, jack_card["instance_id"]):
+        if source_zone == "deck":
+            random.shuffle(_cards(state, player, "deck"))
+        summoned = find_card(state, jack_card["instance_id"])
+        if summoned and summoned[1] == "monster_zone":
+            summoned[3]["allow_position_change_on_summon_turn"] = True
+
+
+def complete_berfomet_prompt(
+    state: dict[str, Any], player: str, *, accept: bool
+) -> None:
+    """Xử lý lựa chọn Hủy / Xác nhận cho hiệu ứng thêm Vua Sư Tử 1 Sừng của Berfomet."""
+    pending = state.get("pending_decision")
+    if (
+        not isinstance(pending, Mapping)
+        or pending.get("type") != "berfomet_prompt"
+        or pending.get("player") != player
+    ):
+        raise DuelRuleError("Không có hộp thoại Berfomet đang chờ.")
+    source_id = pending.get("source_instance_id")
+    state["pending_decision"] = None
+    if not accept:
+        return
+    if source_id and monster_effects_are_negated(state, source_id):
+        return
+    target = next(
+        (
+            deck_card
+            for deck_card in reversed(_cards(state, player, "deck"))
+            if deck_card.get("card_id") == "m-gazelle-king-of-mythical-beasts"
+        ),
+        None,
+    )
+    if target is None:
+        return
+    move_card(state, target["instance_id"], player, "hand")
+    random.shuffle(_cards(state, player, "deck"))
 
 
 def _register_normal_traps(registry: EffectRegistry) -> None:
@@ -3893,6 +4851,8 @@ def _register_normal_traps(registry: EffectRegistry) -> None:
                     for slot in state["players"][context.player]["spell_trap_zone"]
                 )
             )
+        if zone == "spell_trap_zone":
+            return _can_activate_set_trap(state, context)
         return False
 
     def dragon_capture_jar(state: dict[str, Any], context: EffectContext) -> None:
@@ -3917,8 +4877,8 @@ def _register_normal_traps(registry: EffectRegistry) -> None:
             speed=1,
             resolve=dragon_capture_jar,
             can_activate=_can_activate_dragon_capture_jar,
-            source_zones=frozenset({"hand"}),
-            phases=frozenset({"main1", "main2"}),
+            source_zones=frozenset({"hand", "spell_trap_zone"}),
+            phases=frozenset({"draw", "standby", "main1", "battle", "main2", "end"}),
             can_chain=False,
             move_source_on_activation=True,
             destination_zone="spell_trap_zone",
@@ -5041,25 +6001,198 @@ def resolve_standby_effects(state: dict[str, Any], phase_player: str) -> None:
     )
     standby_key = (state["turn"], phase_player)
     # Người Đá Dung Nham gây 1000 sát thương cho người đang điều khiển nó.
-    for monster in _cards(state, phase_player, "monster_zone"):
+    for mon_idx, monster in enumerate(_cards(state, phase_player, "monster_zone")):
         if (
             monster
-            and monster.get("card_id") == "m-lava-golem"
+            and (monster.get("clone_dragon_copied_card_id") or monster.get("card_id")) == "m-lava-golem"
             and not monster.get("monster_effects_negated", False)
             and monster.get("last_standby_key") != standby_key
         ):
             monster["last_standby_key"] = standby_key
+            lp_before = int(state["players"][phase_player].get("lp", 0))
             change_life_points(state, phase_player, -1000)
+            lp_after = int(state["players"][phase_player].get("lp", 0))
+            seq = int(state.get("standby_lp_seq") or 0) + 1
+            state["standby_lp_seq"] = seq
+            lp_events = state.setdefault("last_standby_lp_events", [])
+            lp_events.append(
+                {
+                    "seq": seq,
+                    "player": phase_player,
+                    "card_id": "m-lava-golem",
+                    "source_instance_id": monster.get("instance_id"),
+                    "zone_kind": "mon",
+                    "zone_index": mon_idx,
+                    "lp_delta": -1000,
+                    "lp_before": lp_before,
+                    "lp_after": lp_after,
+                }
+            )
+            if len(lp_events) > 10:
+                del lp_events[:-10]
             if state.get("over"):
                 return
 
     for owner in ("player", "ai"):
-        for card in _cards(state, owner, "spell_trap_zone"):
+        for st_idx, card in enumerate(_cards(state, owner, "spell_trap_zone")):
             if not card or card.get("face_down", False) or card.get("last_standby_key") == standby_key:
                 continue
             if card.get("card_id") == "s-rain-of-mercy" and owner == phase_player:
+                lp_before = int(state["players"][owner].get("lp", 0))
                 change_life_points(state, owner, 1000)
+                lp_after = int(state["players"][owner].get("lp", 0))
                 card["last_standby_key"] = standby_key
+                seq = int(state.get("standby_lp_seq") or 0) + 1
+                state["standby_lp_seq"] = seq
+                lp_events = state.setdefault("last_standby_lp_events", [])
+                lp_events.append(
+                    {
+                        "seq": seq,
+                        "player": owner,
+                        "card_id": "s-rain-of-mercy",
+                        "source_instance_id": card.get("instance_id"),
+                        "zone_kind": "st",
+                        "zone_index": st_idx,
+                        "lp_delta": 1000,
+                        "lp_before": lp_before,
+                        "lp_after": lp_after,
+                    }
+                )
+                if len(lp_events) > 10:
+                    del lp_events[:-10]
+            elif card.get("card_id") == "s-dangerous-machine-type-6" and owner == phase_player:
+                card["last_standby_key"] = standby_key
+                opponent = opponent_of(owner)
+                forced_roll = state.pop("next_dangerous_machine_roll", None)
+                roll = int(forced_roll) if isinstance(forced_roll, int) and 1 <= forced_roll <= 6 else random.randint(1, 6)
+                zone_index = next(
+                    (
+                        idx
+                        for idx, slot in enumerate(_cards(state, owner, "spell_trap_zone"))
+                        if slot and slot.get("instance_id") == card.get("instance_id")
+                    ),
+                    0,
+                )
+                outcome = "noop"
+                affected_ids: list[str] = []
+                affected_zone_kind: str | None = None
+                affected_zone_index: int | None = None
+
+                if roll == 1:
+                    opp_deck = _cards(state, opponent, "deck")
+                    if opp_deck:
+                        top_card = opp_deck[-1]
+                        move_card(state, top_card["instance_id"], opponent, "graveyard")
+                        outcome = "mill"
+                        affected_ids = [top_card["instance_id"]]
+                elif roll == 2:
+                    opp_hand = _cards(state, opponent, "hand")
+                    if opp_hand:
+                        chosen = random.choice(opp_hand)
+                        move_card(state, chosen["instance_id"], opponent, "graveyard")
+                        outcome = "discard"
+                        affected_ids = [chosen["instance_id"]]
+                elif roll == 3:
+                    next_drawn_state, drawn_cards = draw_cards(state, owner, 2)
+                    _replace_state(state, next_drawn_state)
+                    outcome = "draw_self"
+                    affected_ids = [c["instance_id"] for c in drawn_cards if c.get("instance_id")]
+                elif roll == 4:
+                    next_drawn_state, drawn_cards = draw_cards(state, opponent, 1)
+                    _replace_state(state, next_drawn_state)
+                    outcome = "draw_opp"
+                    affected_ids = [c["instance_id"] for c in drawn_cards if c.get("instance_id")]
+                elif roll == 5:
+                    opp_monsters = [
+                        (idx, m)
+                        for idx, m in enumerate(_cards(state, opponent, "monster_zone"))
+                        if m is not None
+                    ]
+                    if opp_monsters and not _is_protected(state, opponent, owner):
+                        if len(opp_monsters) == 1 or is_ai_controlled(state, owner):
+                            if len(opp_monsters) == 1:
+                                target_idx, target_mon = opp_monsters[0]
+                            else:
+                                # AI ưu tiên phá hủy quái thú ngửa có ATK cao nhất
+                                target_idx, target_mon = max(
+                                    opp_monsters,
+                                    key=lambda item: (
+                                        0 if item[1].get("face_down", False) else 1,
+                                        int(item[1].get("atk") or 0),
+                                    ),
+                                )
+                            if destroy_card(state, target_mon["instance_id"], by_player=owner):
+                                outcome = "destroy_monster"
+                                affected_ids = [target_mon["instance_id"]]
+                                affected_zone_kind = "mon"
+                                affected_zone_index = target_idx
+                        else:
+                            outcome = "choose_monster"
+                            state["pending_decision"] = {
+                                "type": "select_field_cards",
+                                "player": owner,
+                                "source_instance_id": card["instance_id"],
+                                "effect_card_id": "s-dangerous-machine-type-6",
+                                "min_count": 1,
+                                "max_count": 1,
+                                "target_mode": "field-opponent-monster",
+                                "target_player": opponent,
+                            }
+                elif roll == 6:
+                    opp_st_targets = [
+                        (idx, "st", st_card)
+                        for idx, st_card in enumerate(_cards(state, opponent, "spell_trap_zone"))
+                        if st_card is not None
+                    ] + [
+                        (0, "fieldZone", f_card)
+                        for f_card in state["players"][opponent].get("field_zone", [])
+                        if f_card is not None and f_card.get("card_id") != "s-the-seal-of-orichalcos"
+                    ]
+                    if opp_st_targets and not _is_protected(state, opponent, owner):
+                        if len(opp_st_targets) == 1 or is_ai_controlled(state, owner):
+                            target_idx, target_kind, target_st = (
+                                opp_st_targets[0]
+                                if len(opp_st_targets) == 1
+                                else random.choice(opp_st_targets)
+                            )
+                            if destroy_card(state, target_st["instance_id"], by_player=owner):
+                                outcome = "destroy_spell_trap"
+                                affected_ids = [target_st["instance_id"]]
+                                affected_zone_kind = target_kind
+                                affected_zone_index = target_idx
+                        else:
+                            outcome = "choose_spell_trap"
+                            state["pending_decision"] = {
+                                "type": "select_field_cards",
+                                "player": owner,
+                                "source_instance_id": card["instance_id"],
+                                "effect_card_id": "s-dangerous-machine-type-6",
+                                "min_count": 1,
+                                "max_count": 1,
+                                "target_mode": "field-opponent-spell-trap",
+                                "target_player": opponent,
+                            }
+
+                seq = int(state.get("dangerous_machine_seq") or 0) + 1
+                state["dangerous_machine_seq"] = seq
+                events = state.setdefault("last_dangerous_machine_events", [])
+                events.append(
+                    {
+                        "seq": seq,
+                        "player": owner,
+                        "source_instance_id": card.get("instance_id"),
+                        "zone_index": zone_index,
+                        "roll": roll,
+                        "outcome": outcome,
+                        "affected_instance_ids": affected_ids,
+                        "affected_zone_kind": affected_zone_kind,
+                        "affected_zone_index": affected_zone_index,
+                    }
+                )
+                if len(events) > 10:
+                    del events[:-10]
+                if state.get("over"):
+                    return
             elif card.get("card_id") == "s-counterbalance-card" and owner != phase_player:
                 opponent = opponent_of(owner)
                 deck = _cards(state, opponent, "deck")
@@ -5316,6 +6449,8 @@ def _queue_clone_dragon_triggers(
     monster_instance_id: str,
     summon_method: str,
 ) -> None:
+    if not is_ai_controlled(state, summoned_player):
+        return
     if summon_method not in {"normal", "tribute", "special"}:
         return
     summoned = find_card(state, monster_instance_id)
@@ -5362,8 +6497,11 @@ def resolve_monster_summon_effects(
     summoned = find_card(state, monster_instance_id)
     if not summoned or summoned[1] != "monster_zone":
         return
+    if summon_method in {"normal", "tribute", "special"}:
+        state.setdefault("summoned_monster_turn", {"player": 0, "ai": 0})[
+            player
+        ] = state["turn"]
     _queue_trap_hole_triggers(state, player, monster_instance_id, summon_method)
-    _queue_cloning_triggers(state, player, monster_instance_id, summon_method)
     _queue_clone_dragon_triggers(state, player, monster_instance_id, summon_method)
     card_id = summoned[3].get("card_id")
     if summon_method != "set" and not summoned[3].get("face_down", False):
@@ -5371,6 +6509,7 @@ def resolve_monster_summon_effects(
     if monster_effects_are_negated(state, monster_instance_id):
         if card_id == CHAOS_LEVIANEER_ID:
             summoned[3].pop("levianeer_summon_attributes", None)
+        _queue_cloning_triggers(state, player, monster_instance_id, summon_method)
         return
     if (
         card_id == KURIBOH_ID
@@ -5453,6 +6592,7 @@ def resolve_monster_summon_effects(
                     damage_basis += atk
             if damage_basis:
                 change_life_points(state, player, -(damage_basis // 2))
+        _queue_cloning_triggers(state, player, monster_instance_id, summon_method)
         return
 
     # Rồng Hỏa Diệm — sau khi Triệu hồi: có thể bỏ 1 Lá Phép để phá hủy hàng sau đối thủ.
@@ -5490,21 +6630,141 @@ def resolve_monster_summon_effects(
                     "discard_category": "spell",
                 }
 
-    # Berfomet — Triệu hồi Thường hoặc Lật: thêm Gazelle, Vua Thú Huyền Bí từ Bộ bài.
-    if card_id == "m-berfomet" and summon_method in {"normal", "flip"}:
-        for deck_card in reversed(_cards(state, player, "deck")):
-            if deck_card.get("card_id") == "m-gazelle-king-of-mythical-beasts":
-                move_card(state, deck_card["instance_id"], player, "hand")
-                break
+    # Berfomet — Triệu hồi Thường hoặc Đặc biệt: có thể thêm 1 Vua Sư Tử 1 Sừng từ Bộ bài lên tay.
+    if (
+        card_id == "m-berfomet"
+        and summon_method in {"normal", "tribute", "special"}
+        and not monster_effects_are_negated(state, monster_instance_id)
+    ):
+        gazelle = next(
+            (
+                deck_card
+                for deck_card in reversed(_cards(state, player, "deck"))
+                if deck_card.get("card_id") == "m-gazelle-king-of-mythical-beasts"
+            ),
+            None,
+        )
+        if gazelle is not None:
+            if is_ai_controlled(state, player):
+                move_card(state, gazelle["instance_id"], player, "hand")
+                random.shuffle(_cards(state, player, "deck"))
+            else:
+                state["pending_decision"] = {
+                    "type": "berfomet_prompt",
+                    "player": player,
+                    "source_instance_id": monster_instance_id,
+                    "effect_card_id": "m-berfomet",
+                }
 
-    # Nhà Vua Hiệp Sĩ — khi Triệu hồi Thường trong lúc điều khiển Nữ Hoàng Hiệp Sĩ.
-    if card_id == "m-kings-knight" and summon_method == "normal":
+    # Ryko, Thợ Săn Lightsworn — Triệu hồi Thường hoặc Đặc biệt: có thể phá hủy 1 lá bài trên sân đối thủ, sau đó gửi 3 lá trên cùng Bộ bài đối thủ vào Mộ.
+    if (
+        card_id == "m-ryko-lightsworn-hunter"
+        and summon_method in {"normal", "tribute", "special"}
+        and not monster_effects_are_negated(state, monster_instance_id)
+    ):
+        opponent = opponent_of(player)
+        ryko_candidates = [
+            (zone_name, idx, c)
+            for zone_name in ("monster_zone", "spell_trap_zone", "field_zone")
+            for idx, c in enumerate(state["players"][opponent].get(zone_name) or ())
+            if c and c.get("category") in {"monster", "fusion", "spell", "trap"}
+        ]
+        if len(ryko_candidates) == 1 or (is_ai_controlled(state, player) and ryko_candidates):
+            target_zone_name, target_zone_idx, target_card = ryko_candidates[0]
+            target_id = target_card["instance_id"]
+            source_found = find_card(state, monster_instance_id)
+            source_zone_idx = source_found[2] if source_found and source_found[1] == "monster_zone" else 0
+
+            def apply_ryko_auto(target_state: dict[str, Any]) -> None:
+                destroyed = destroy_card(target_state, target_id, by_player=player)
+                if destroyed:
+                    _mill_top_cards(target_state, opponent, 3)
+                    r_seq = int(target_state.get("ryko_auto_seq") or 0) + 1
+                    target_state["ryko_auto_seq"] = r_seq
+                    r_events = target_state.setdefault("last_ryko_auto_events", [])
+                    r_events.append(
+                        {
+                            "seq": r_seq,
+                            "player": player,
+                            "source_instance_id": monster_instance_id,
+                            "source_zone_index": source_zone_idx,
+                            "target_player": opponent,
+                            "target_instance_id": target_id,
+                            "target_zone_kind": (
+                                "mon"
+                                if target_zone_name == "monster_zone"
+                                else ("field" if target_zone_name == "field_zone" else "st")
+                            ),
+                            "target_zone_index": target_zone_idx,
+                        }
+                    )
+                    if len(r_events) > 10:
+                        del r_events[:-10]
+
+            try_negate_opponent_effect_with_lacooda(
+                state,
+                player,
+                apply_ryko_auto,
+                target_instance_ids=(target_id,),
+                source_card_id=card_id,
+                source_instance_id=monster_instance_id,
+            )
+        elif len(ryko_candidates) >= 2:
+            state["pending_decision"] = {
+                "type": "select_field_cards",
+                "player": player,
+                "source_instance_id": monster_instance_id,
+                "effect_card_id": card_id,
+                "min_count": 0,
+                "max_count": 1,
+                "target_mode": "field-opponent-card",
+                "target_player": opponent,
+            }
+
+    # Nhà Vua Hiệp Sĩ — khi Triệu hồi Thường hoặc Đặc biệt trong lúc điều khiển Nữ Hoàng Hiệp Sĩ.
+    if (
+        card_id == "m-kings-knight"
+        and summon_method in {"normal", "special"}
+        and not monster_effects_are_negated(state, monster_instance_id)
+    ):
         queen_on_field = _face_up_monster(state, player, "m-queens-knight")
-        if queen_on_field:
-            for deck_card in reversed(_cards(state, player, "deck")):
-                if deck_card.get("card_id") == "m-jacks-knight":
-                    _special_summon(state, player, deck_card["instance_id"])
-                    break
+        has_jack = any(
+            c.get("card_id") == "m-jacks-knight" and _can_be_special_summoned(c)
+            for zone_name in ("deck", "hand")
+            for c in _cards(state, player, zone_name)
+        )
+        if queen_on_field and has_jack and _empty_monster_zone(state, player) is not None:
+            if is_ai_controlled(state, player):
+                jack_entry = next(
+                    (
+                        ("deck", deck_card)
+                        for deck_card in reversed(_cards(state, player, "deck"))
+                        if deck_card.get("card_id") == "m-jacks-knight"
+                        and _can_be_special_summoned(deck_card)
+                    ),
+                    None,
+                ) or next(
+                    (
+                        ("hand", hand_card)
+                        for hand_card in _cards(state, player, "hand")
+                        if hand_card.get("card_id") == "m-jacks-knight"
+                        and _can_be_special_summoned(hand_card)
+                    ),
+                    None,
+                )
+                if jack_entry and _special_summon(state, player, jack_entry[1]["instance_id"]):
+                    if jack_entry[0] == "deck":
+                        random.shuffle(_cards(state, player, "deck"))
+                    summoned = find_card(state, jack_entry[1]["instance_id"])
+                    if summoned and summoned[1] == "monster_zone":
+                        summoned[3]["allow_position_change_on_summon_turn"] = True
+            else:
+                state["pending_decision"] = {
+                    "type": "kings_knight_prompt",
+                    "player": player,
+                    "source_instance_id": monster_instance_id,
+                    "effect_card_id": "m-kings-knight",
+                }
 
     # Rồng Mắt Lẻ Tiến Công — Hiến tế triệu hồi phá hủy quái thú đối thủ và gây sát thương.
     if card_id == "m-odd-eyes-advance-dragon" and summon_method in {"tribute", "normal"}:
@@ -5593,7 +6853,9 @@ def resolve_monster_summon_effects(
             targets
             and state.get("effect_uses", {}).get(effect_use_key) != state["turn"]
         ):
-            if is_ai_controlled(state, player):
+            source_found = find_card(state, monster_instance_id)
+            source_zone_index = source_found[2] if source_found and source_found[1] == "monster_zone" else 0
+            if len(targets) == 1 or is_ai_controlled(state, player):
                 state.setdefault("effect_uses", {})[effect_use_key] = state["turn"]
                 target_id = targets[0]["instance_id"]
 
@@ -5601,6 +6863,28 @@ def resolve_monster_summon_effects(
                     found_target = find_card(target_state, target_id)
                     if found_target:
                         found_target[3]["monster_effects_negated"] = True
+                        if (
+                            found_target[3].get("card_id")
+                            == "m-blue-eyes-alternative-white-dragon"
+                        ):
+                            found_target[3].pop("name_alias", None)
+                        neg_seq = int(target_state.get("solid_dragon_negate_seq") or 0) + 1
+                        target_state["solid_dragon_negate_seq"] = neg_seq
+                        neg_events = target_state.setdefault("last_solid_dragon_negate_events", [])
+                        neg_events.append(
+                            {
+                                "seq": neg_seq,
+                                "player": player,
+                                "source_instance_id": monster_instance_id,
+                                "source_zone_index": source_zone_index,
+                                "auto_triggered": True,
+                                "target_player": found_target[0],
+                                "target_instance_id": target_id,
+                                "target_zone_index": found_target[2],
+                            }
+                        )
+                        if len(neg_events) > 10:
+                            del neg_events[:-10]
 
                 try_negate_opponent_effect_with_lacooda(
                     state,
@@ -5621,17 +6905,6 @@ def resolve_monster_summon_effects(
                     "target_mode": "field-opponent-monster",
                     "target_player": opponent_of(player),
                 }
-    if card_id == "m-berfomet" and summon_method in {"normal", "tribute", "flip"}:
-        target = next(
-            (
-                card
-                for card in _cards(state, player, "deck")
-                if card.get("card_id") == "m-gazelle-king-of-mythical-beasts"
-            ),
-            None,
-        )
-        if target:
-            move_card(state, target["instance_id"], player, "hand")
     if card_id == "m-mobius-the-frost-monarch" and summon_method in {
         "normal",
         "tribute",
@@ -5803,6 +7076,7 @@ def resolve_monster_summon_effects(
                 "max_count": 1,
                 "target_mode": "field-opponent-monster",
             }
+    _queue_cloning_triggers(state, player, monster_instance_id, summon_method)
 
 
 def resolve_cyber_jar_destruction_effect(
@@ -5922,51 +7196,6 @@ def resolve_flip_effects(
             _draw(state, owner, 5)
             if state.get("over"):
                 return
-    # Ryko: phá hủy một lá trên sân, sau đó gửi 3 lá đầu Bộ bài đối thủ xuống Mộ.
-    elif card_id == "m-ryko-lightsworn-hunter":
-        candidates = [
-            card
-            for owner in ("player", "ai")
-            for zone in ("monster_zone", "spell_trap_zone")
-            for card in _cards(state, owner, zone)
-            if card and card.get("category") in {"monster", "fusion", "spell", "trap"}
-        ]
-        opponent = opponent_of(player)
-        if is_ai_controlled(state, player):
-            opposing_candidates = [
-                card
-                for zone in ("monster_zone", "spell_trap_zone")
-                for card in _cards(state, opponent, zone)
-                if card and card.get("category") in {"monster", "fusion", "spell", "trap"}
-            ]
-            target = next(iter(opposing_candidates), next(iter(candidates), None))
-            target_id = target["instance_id"] if target else None
-
-            def apply_ryko_effect(target_state: dict[str, Any]) -> None:
-                if target_id:
-                    destroy_card(target_state, target_id, by_player=player)
-                _mill_top_cards(target_state, opponent, 3)
-
-            try_negate_opponent_effect_with_lacooda(
-                state,
-                player,
-                apply_ryko_effect,
-                target_instance_ids=(target_id,) if target_id else (),
-                source_card_id=card_id,
-                source_instance_id=monster_instance_id,
-            )
-        elif candidates:
-            state["pending_decision"] = {
-                "type": "select_field_cards",
-                "player": player,
-                "source_instance_id": monster_instance_id,
-                "effect_card_id": card_id,
-                "min_count": 1,
-                "max_count": 1,
-                "target_mode": "field-card-any",
-            }
-        else:
-            _mill_top_cards(state, opponent, 3)
 
 
 def resolve_attack_trap(
@@ -6427,7 +7656,7 @@ def _is_persistent_spell_card(card: Mapping[str, Any], effect: EffectDefinition)
         or "trang bị" in spell_type
         or "continuous" in spell_type
         or "equip" in spell_type
-        or card.get("card_id") in {"s-swords-of-revealing-light", "s-rain-of-mercy"}
+        or card.get("card_id") in {"s-swords-of-revealing-light", "s-rain-of-mercy", "s-dangerous-machine-type-6"}
     )
 
 
@@ -6749,6 +7978,26 @@ def complete_pending_card_selection(
     pending = state.get("pending_decision")
     if (
         pending
+        and pending.get("type") == "blue_flame_swordsman_select"
+        and pending.get("player") == player
+    ):
+        eligible = list(pending.get("eligible_target_instance_ids") or [])
+        if not isinstance(instance_ids, list) or len(instance_ids) > 1:
+            raise DuelRuleError("Hãy chọn tối đa 1 quái thú ngửa khác trên sân của bạn.")
+        state["pending_decision"] = None
+        if not instance_ids:
+            return
+        if instance_ids[0] not in eligible:
+            raise DuelRuleError("Quái thú được chọn không hợp lệ cho hiệu ứng Tay Kiếm Lửa Xanh.")
+        apply_blue_flame_swordsman_transfer(
+            state,
+            player,
+            pending["source_instance_id"],
+            instance_ids[0],
+        )
+        return
+    if (
+        pending
         and pending.get("type") == "kunai_equip_select"
         and pending.get("player") == player
     ):
@@ -6775,6 +8024,114 @@ def complete_pending_card_selection(
     ):
         complete_dimension_fusion_decision(state, player, instance_ids=instance_ids)
         return
+    if (
+        pending
+        and pending.get("type") == "select_deck_card"
+        and pending.get("player") == player
+        and pending.get("effect_card_id") == "s-summon-dice"
+    ):
+        source_id = pending.get("source_instance_id")
+        eligible_target_ids = pending.get("eligible_target_instance_ids")
+        if (
+            pending.get("target_mode") != "summon-dice-summon"
+            or not isinstance(eligible_target_ids, list)
+            or not isinstance(instance_ids, list)
+            or len(instance_ids) > 1
+            or any(not isinstance(target_id, str) or not target_id for target_id in instance_ids)
+        ):
+            raise DuelRuleError("Lựa chọn quái thú cho Xúc Xắc Triệu Hồi không hợp lệ.")
+        if not instance_ids:
+            state["pending_decision"] = None
+            source = find_card(state, source_id)
+            if source and source[1] == "spell_trap_zone":
+                move_card(state, source[3]["instance_id"], source[3]["owner"], "graveyard")
+            return
+        target_id = instance_ids[0]
+        target = find_card(state, target_id)
+        if (
+            target_id not in eligible_target_ids
+            or not target
+            or target[0] != player
+            or target[1] not in {"deck", "hand", "graveyard"}
+            or not _can_be_special_summoned(target[3])
+        ):
+            raise DuelRuleError("Mục tiêu không hợp lệ cho Xúc Xắc Triệu Hồi.")
+        if _empty_monster_zone(state, player) is None:
+            raise DuelRuleError("Không còn ô Quái thú trống để Triệu hồi Đặc biệt.")
+        state["pending_decision"] = None
+        target_zone = target[1]
+        if not _special_summon(state, player, target_id):
+            raise DuelRuleError("Không thể Triệu hồi Đặc biệt quái thú đã chọn.")
+        summoned = find_card(state, target_id)
+        if summoned and summoned[1] == "monster_zone":
+            summoned[3]["allow_position_change_on_summon_turn"] = True
+        if target_zone == "deck":
+            random.shuffle(_cards(state, player, "deck"))
+        source = find_card(state, source_id)
+        if source and source[1] == "spell_trap_zone":
+            move_card(state, source[3]["instance_id"], source[3]["owner"], "graveyard")
+        return
+
+    if (
+        pending
+        and pending.get("type") == "select_deck_card"
+        and pending.get("player") == player
+        and pending.get("effect_card_id") == "s-the-melody-of-awakening-dragon"
+    ):
+        source_id = pending.get("source_instance_id")
+        eligible_target_ids = pending.get("eligible_target_instance_ids")
+        max_count = pending.get("max_count", 2)
+        if (
+            pending.get("target_mode") != "melody-awakening-dragon-summon"
+            or not isinstance(eligible_target_ids, list)
+            or not isinstance(instance_ids, list)
+            or len(instance_ids) > max_count
+            or any(not isinstance(target_id, str) or not target_id for target_id in instance_ids)
+            or len(set(instance_ids)) != len(instance_ids)
+        ):
+            raise DuelRuleError("Lựa chọn quái thú Rồng cho Giai Điệu Đánh Thức Rồng không hợp lệ.")
+        if not instance_ids:
+            state["pending_decision"] = None
+            source = find_card(state, source_id)
+            if source and source[1] == "spell_trap_zone":
+                move_card(state, source[3]["instance_id"], source[3]["owner"], "graveyard")
+            return
+        resolved_targets = []
+        for target_id in instance_ids:
+            target = find_card(state, target_id)
+            if (
+                target_id not in eligible_target_ids
+                or not target
+                or target[0] != player
+                or target[1] not in {"hand", "deck"}
+                or not _is_dragon(target[3])
+                or not _can_be_special_summoned(target[3])
+            ):
+                raise DuelRuleError("Giai Điệu Đánh Thức Rồng chỉ có thể Triệu hồi quái thú Rồng từ tay hoặc Bộ bài.")
+            resolved_targets.append((target[1], target[3]["instance_id"]))
+        empty_slots = sum(
+            card is None for card in _cards(state, player, "monster_zone")
+        )
+        if empty_slots < len(resolved_targets):
+            raise DuelRuleError("Không đủ ô Quái thú trống để Triệu hồi các lá Rồng đã chọn.")
+        state["pending_decision"] = None
+        pulled_from_deck = False
+        for target_zone, target_id in resolved_targets:
+            if not _special_summon(state, player, target_id):
+                raise DuelRuleError("Không thể Triệu hồi quái thú Rồng đã chọn.")
+            summoned = find_card(state, target_id)
+            if summoned:
+                summoned[3]["cannot_attack_turn"] = state["turn"]
+                summoned[3]["cannot_attack_reason"] = "melody-awakening"
+            if target_zone == "deck":
+                pulled_from_deck = True
+        if pulled_from_deck:
+            random.shuffle(_cards(state, player, "deck"))
+        source = find_card(state, source_id)
+        if source and source[1] == "spell_trap_zone":
+            move_card(state, source[3]["instance_id"], source[3]["owner"], "graveyard")
+        return
+
     if (
         pending
         and pending.get("type") == "select_deck_card"
@@ -7131,6 +8488,57 @@ def complete_pending_card_selection(
         pending
         and pending.get("type") == "select_graveyard_card"
         and pending.get("player") == player
+        and pending.get("effect_card_id") == "s-soul-release"
+    ):
+        eligible_target_ids = pending.get("eligible_target_instance_ids")
+        max_count = int(pending.get("max_count") or 5)
+        source = find_card(state, pending.get("source_instance_id"))
+        if (
+            pending.get("target_mode") != "grave-any"
+            or not isinstance(eligible_target_ids, list)
+            or not eligible_target_ids
+            or not isinstance(instance_ids, list)
+            or not (1 <= len(instance_ids) <= min(5, max_count))
+            or any(not isinstance(tid, str) or not tid for tid in instance_ids)
+            or len(set(instance_ids)) != len(instance_ids)
+            or any(tid not in eligible_target_ids for tid in instance_ids)
+            or not source
+            or source[0] != player
+            or source[1] != "spell_trap_zone"
+            or source[3].get("card_id") != "s-soul-release"
+            or source[3].get("face_down", False)
+        ):
+            raise DuelRuleError("Lựa chọn lá bài trong Mộ cho Giải Thoát Linh Hồn không hợp lệ.")
+        own_count = 0
+        opponent_count = 0
+        for tid in instance_ids:
+            target = find_card(state, tid)
+            if not target or target[1] != "graveyard":
+                raise DuelRuleError("Giải Thoát Linh Hồn chỉ có thể loại bỏ lá bài trong Mộ.")
+        state["pending_decision"] = None
+        for tid in instance_ids:
+            target = find_card(state, tid)
+            if not target or target[1] != "graveyard":
+                continue
+            owner = target[0]
+            move_card(state, tid, owner, "banished")
+            if owner == player:
+                own_count += 1
+            else:
+                opponent_count += 1
+        if own_count:
+            change_life_points(state, player, own_count * 500)
+        if opponent_count and not state.get("over"):
+            change_life_points(
+                state, opponent_of(player), -(opponent_count * 500)
+            )
+        _move_to_grave(state, source[3]["instance_id"])
+        return
+
+    if (
+        pending
+        and pending.get("type") == "select_graveyard_card"
+        and pending.get("player") == player
     ):
         effect_card_id = pending.get("effect_card_id")
         rule = SPELL_RECOVERY_RULES.get(effect_card_id)
@@ -7301,6 +8709,27 @@ def complete_pending_card_selection(
 
         def apply_levianeer_selection(target_state: dict[str, Any]) -> None:
             for instance_id in instance_ids:
+                if effect_card_id == "s-thousand-knives":
+                    tk_target = find_card(target_state, instance_id)
+                    if tk_target and tk_target[1] == "monster_zone":
+                        tk_seq = int(target_state.get("thousand_knives_seq") or 0) + 1
+                        target_state["thousand_knives_seq"] = tk_seq
+                        tk_events = target_state.setdefault(
+                            "last_thousand_knives_events", []
+                        )
+                        tk_events.append(
+                            {
+                                "seq": tk_seq,
+                                "player": player,
+                                "source_instance_id": pending.get("source_instance_id"),
+                                "target_player": tk_target[0],
+                                "target_zone_index": tk_target[2],
+                                "target_instance_id": instance_id,
+                                "destroyed_card": deepcopy(tk_target[3]),
+                            }
+                        )
+                        if len(tk_events) > 8:
+                            del tk_events[:-8]
                 destroy_card(target_state, instance_id, by_player=player)
 
         try_negate_opponent_effect_with_lacooda(
@@ -7334,6 +8763,27 @@ def complete_pending_card_selection(
                 "operation": "destroy",
                 "source_zones": frozenset({"spell_trap_zone"}),
             }
+    if effect_card_id == "s-dangerous-machine-type-6":
+        if pending.get("target_mode") == "field-opponent-monster":
+            rule = {
+                "min_count": 1,
+                "max_count": 1,
+                "zones": frozenset({"monster_zone"}),
+                "categories": frozenset({"monster", "fusion"}),
+                "target_owner": "opponent",
+                "operation": "destroy",
+                "source_zones": frozenset({"spell_trap_zone"}),
+            }
+        else:
+            rule = {
+                "min_count": 1,
+                "max_count": 1,
+                "zones": frozenset({"spell_trap_zone", "field_zone"}),
+                "categories": frozenset({"spell", "trap"}),
+                "target_owner": "opponent",
+                "operation": "destroy",
+                "source_zones": frozenset({"spell_trap_zone"}),
+            }
     if not rule:
         raise DuelRuleError("Hiệu ứng lựa chọn trên sân không được hỗ trợ.")
     if (
@@ -7347,10 +8797,6 @@ def complete_pending_card_selection(
         raise DuelRuleError("Số lượng mục tiêu trên sân không hợp lệ.")
     source = find_card(state, pending.get("source_instance_id"))
     allowed_source_zones = set(rule.get("source_zones", frozenset({"monster_zone"})))
-    if effect_card_id in {
-        "m-ryko-lightsworn-hunter",
-    }:
-        allowed_source_zones.add("graveyard")
     if (
         not source
         or source[0] != player
@@ -7423,6 +8869,27 @@ def complete_pending_card_selection(
                     )
                 else:
                     damage = 0
+                if effect_card_id == "s-thousand-knives":
+                    tk_target = find_card(target_state, instance_id)
+                    if tk_target and tk_target[1] == "monster_zone":
+                        tk_seq = int(target_state.get("thousand_knives_seq") or 0) + 1
+                        target_state["thousand_knives_seq"] = tk_seq
+                        tk_events = target_state.setdefault(
+                            "last_thousand_knives_events", []
+                        )
+                        tk_events.append(
+                            {
+                                "seq": tk_seq,
+                                "player": player,
+                                "source_instance_id": pending.get("source_instance_id"),
+                                "target_player": tk_target[0],
+                                "target_zone_index": tk_target[2],
+                                "target_instance_id": instance_id,
+                                "destroyed_card": deepcopy(tk_target[3]),
+                            }
+                        )
+                        if len(tk_events) > 8:
+                            del tk_events[:-8]
                 destroy_card(target_state, instance_id, by_player=player)
                 if damage:
                     change_life_points(target_state, opponent_of(player), -damage)
@@ -7432,8 +8899,9 @@ def complete_pending_card_selection(
                     target_card[3]["face_down"] = False
                     _move_to_grave(target_state, instance_id)
             elif rule["operation"] == "destroy_and_mill":
-                destroy_card(target_state, instance_id, by_player=player)
-                _mill_top_cards(target_state, opponent_of(player), 3)
+                destroyed = destroy_card(target_state, instance_id, by_player=player)
+                if destroyed:
+                    _mill_top_cards(target_state, opponent_of(player), 3)
             elif rule["operation"] == "banish":
                 _resolve_caius_target(target_state, player, instance_id)
             elif rule["operation"] == "return_to_hand":
@@ -7450,6 +8918,21 @@ def complete_pending_card_selection(
                     target_state.setdefault("effect_uses", {})[
                         f"{player}:m-blue-eyes-solid-dragon:summon-negate"
                     ] = target_state["turn"]
+                    neg_seq = int(target_state.get("solid_dragon_negate_seq") or 0) + 1
+                    target_state["solid_dragon_negate_seq"] = neg_seq
+                    neg_events = target_state.setdefault("last_solid_dragon_negate_events", [])
+                    neg_events.append(
+                        {
+                            "seq": neg_seq,
+                            "player": player,
+                            "source_instance_id": pending.get("source_instance_id"),
+                            "target_player": target[0],
+                            "target_instance_id": instance_id,
+                            "target_zone_index": target[2],
+                        }
+                    )
+                    if len(neg_events) > 10:
+                        del neg_events[:-10]
         if rule["operation"] == "send_to_grave_and_heal" and targets:
             change_life_points(target_state, player, len(targets) * 1000)
 
@@ -7466,6 +8949,7 @@ def complete_pending_card_selection(
         "s-twin-twisters",
         "s-dicephoon",
         "s-emergency-provisions",
+        "s-thousand-knives",
     }:
         _move_to_grave(state, source[3]["instance_id"])
 

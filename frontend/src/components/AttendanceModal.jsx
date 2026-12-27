@@ -120,7 +120,9 @@ function AttendanceModal({ open, onClose, wallet, onWalletChange, onMissionsChan
     ? Math.max(0, Math.floor((clientNow - Date.parse(currentPresenceBase.server_now)) / 1000))
     : 0;
   const onlineSeconds = (currentPresenceBase?.online_seconds || 0) + onlineElapsed;
-  const nextMilestone = snapshot?.online_milestones.find((milestone) => !milestone.claimed);
+  const nextMilestone = snapshot?.online_milestones.find(
+    (milestone) => !milestone.claimed && onlineSeconds < milestone.required_seconds
+  );
   const nextMilestoneSeconds = nextMilestone?.required_seconds || 3600;
   const onlineProgress = Math.min(100, onlineSeconds * 100 / nextMilestoneSeconds);
 

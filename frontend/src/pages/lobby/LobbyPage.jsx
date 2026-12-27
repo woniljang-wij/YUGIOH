@@ -34,20 +34,47 @@ import { useOnlinePresence } from '../../useOnlinePresence.js';
 import { getMaskedSearch, maskAddressBarToRoot, navigateMasked } from '../../utils/doubleTapFullscreen.js';
 import { AVATAR_BY_ID, resolvePlayerAvatarImage } from '../../utils/avatarCatalog.js';
 
+const ARENA_PRELOAD_IMAGES = [
+  '/assets/images/backgrounds/backgroundlobbyduel.webp',
+  '/assets/images/sidebar/quyet-dau.webp',
+  '/assets/images/sidebar/dau-may.webp',
+  '/assets/images/sidebar/dau-tu-chon.webp'
+];
+const _arenaPreloadedRefs = [];
+let _arenaPreloadStarted = false;
+
+function preloadArenaImages() {
+  if (_arenaPreloadStarted || typeof Image !== 'function') return;
+  _arenaPreloadStarted = true;
+  ARENA_PRELOAD_IMAGES.forEach((src) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = src;
+    if (typeof img.decode === 'function') {
+      img.decode().catch(() => {});
+    }
+    _arenaPreloadedRefs.push(img);
+  });
+}
+
+if (typeof window !== 'undefined') {
+  preloadArenaImages();
+}
+
 const characters = {
-  'kaiba-seto': { name: 'Kaiba Seto', image: 'assets/images/hero/kaiba-seto.png' },
-  'muto-yugi': { name: 'Muto Yugi', image: 'assets/images/hero/muto-yugi.png' },
+  'kaiba-seto': { name: 'Kaiba Seto', image: 'assets/images/hero/kaiba-seto.webp' },
+  'muto-yugi': { name: 'Muto Yugi', image: 'assets/images/hero/muto-yugi.webp' },
   'jonouchi-katsuya': {
     name: 'Jonouchi Katsuya',
-    image: 'assets/images/hero/jonouchi-katsuya.png'
+    image: 'assets/images/hero/jonouchi-katsuya.webp'
   }
 };
 
 const packArtwork = {
-  kaiba: '/assets/images/packs/pack-dragon.png',
-  yugi: '/assets/images/packs/pack-magician.png',
-  jonouchi: '/assets/images/packs/pack-knight.png',
-  god: '/assets/images/packs/pack-divine.png'
+  kaiba: '/assets/images/packs/pack-dragon.webp',
+  yugi: '/assets/images/packs/pack-magician.webp',
+  jonouchi: '/assets/images/packs/pack-knight.webp',
+  god: '/assets/images/packs/pack-divine.webp'
 };
 const imageOnlyPackIds = new Set(['kaiba', 'yugi', 'jonouchi']);
 const asideImageOnlyPackIds = new Set([...imageOnlyPackIds, 'god']);
@@ -55,8 +82,8 @@ const voidPacks = [
   { id: 'god', name: 'Gói bài Thần', symbol: '✦' }
 ];
 const godPackMaterials = [
-  { id: 'ur_fragment', name: 'Mảnh UR', image: '/assets/images/items/ur-fragment.png' },
-  { id: 'gr_fragment', name: 'Mảnh GR', image: '/assets/images/items/gr-fragment.png' }
+  { id: 'ur_fragment', name: 'Mảnh UR', image: '/assets/images/items/ur-fragment.webp' },
+  { id: 'gr_fragment', name: 'Mảnh GR', image: '/assets/images/items/gr-fragment.webp' }
 ];
 
 const formatCurrency = (value) => new Intl.NumberFormat('vi-VN').format(value ?? 0);
@@ -240,10 +267,19 @@ function LobbyPage() {
   const [walletLoaded, setWalletLoaded] = useState(false);
   const [walletLoadError, setWalletLoadError] = useState('');
   const [onlinePresence, setOnlinePresence] = useState(null);
+  const initialNeedsChar = useMemo(() => {
+    try {
+      return window.sessionStorage.getItem('yugioh_needs_character_selection') === 'true';
+    } catch {
+      return false;
+    }
+  }, []);
   const [activeCharacter, setActiveCharacter] = useState('');
-  const [pendingCharacter, setPendingCharacter] = useState('');
+  const [pendingCharacter, setPendingCharacter] = useState(initialNeedsChar ? 'jonouchi-katsuya' : '');
   const [savingCharacter, setSavingCharacter] = useState(false);
-  const [needsCharacterSelection, setNeedsCharacterSelection] = useState(false);
+  const [needsCharacterSelection, setNeedsCharacterSelection] = useState(initialNeedsChar);
+  const [sessionLoaded, setSessionLoaded] = useState(false);
+  const [npcWelcomeOpen, setNpcWelcomeOpen] = useState(false);
   const [progress, setProgress] = useState(null);
   const [unlockedCharacters, setUnlockedCharacters] = useState([]);
   const [characterUnlockLevels, setCharacterUnlockLevels] = useState({});
@@ -259,7 +295,7 @@ function LobbyPage() {
   const [useQuantity, setUseQuantity] = useState(1);
   const [usingItem, setUsingItem] = useState(false);
   const [duelistEmpty, setDuelistEmpty] = useState(false);
-  const [panel, setPanel] = useState('');
+  const [panel, setPanel] = useState(initialNeedsChar ? 'characters' : '');
   const [attendanceOpen, setAttendanceOpen] = useState(false);
   const [fragmentFusionOpen, setFragmentFusionOpen] = useState(false);
   const [fragmentMergePending, setFragmentMergePending] = useState(false);
@@ -496,14 +532,23 @@ function LobbyPage() {
         setCharacterUnlockLevels(result.user.character_unlock_levels || {});
         const characterId = result.user.selected_character_id;
         setNeedsCharacterSelection(Boolean(result.user.needs_character_selection));
+        try {
+          window.sessionStorage.setItem(
+            'yugioh_needs_character_selection',
+            result.user.needs_character_selection ? 'true' : 'false'
+          );
+        } catch {}
         if (result.user.needs_character_selection) {
-          setPendingCharacter('');
+          setPendingCharacter((prev) => prev || 'jonouchi-katsuya');
           setPanel('characters');
+        } else if (initialNeedsChar) {
+          setPanel('');
         }
         if (characters[characterId]) {
           setActiveCharacter(characterId);
           setPendingCharacter(characterId);
         }
+        setSessionLoaded(true);
       })
       .catch((error) => {
         if (!cancelled) {
@@ -1497,8 +1542,24 @@ function LobbyPage() {
         setUnlockedCharacters(result.unlocked_characters || []);
         setCharacterUnlockLevels(result.character_unlock_levels || {});
         setNeedsCharacterSelection(false);
+        try {
+          window.sessionStorage.setItem('yugioh_needs_character_selection', 'false');
+        } catch {}
         closePanel();
-        notify(`Đã chọn ${characters[pendingCharacter].name}`);
+        if (result.welcome_gift_sent) {
+          setMailboxSnapshot((prev) => ({
+            ...(prev || {}),
+            badge_count: Math.max(1, Number(prev?.badge_count || 0) + 1),
+          }));
+          requestJson('/api/mailbox')
+            .then((mailData) => {
+              if (mailData) setMailboxSnapshot(mailData);
+            })
+            .catch(() => {});
+          setNpcWelcomeOpen(true);
+        } else {
+          notify(`Đã chọn ${characters[pendingCharacter].name}`);
+        }
       } catch (error) { notify(error.message || 'Không thể lưu nhân vật đã chọn.'); }
       finally { setSavingCharacter(false); }
       return;
@@ -2217,7 +2278,7 @@ function LobbyPage() {
     onLoadedData={() => document.body.classList.add('has-bg')}
     onPlaying={() => document.body.classList.add('has-bg')}
     onError={(event) => console.error('Lobby background video failed to load:', event.currentTarget.error)}
-    poster="/assets/images/backgrounds/background.png" aria-hidden="true">
+    poster="/assets/images/backgrounds/background.webp" aria-hidden="true">
   <source src="/assets/videos/Background.mp4" type="video/mp4" />
 </video>
 <div className="bg-image bg-image--lobby" aria-hidden="true"></div>
@@ -2395,7 +2456,7 @@ function LobbyPage() {
     <span>✉️</span>
     <span className="rbtn__label">Hộp Thư</span>
     {mailboxSnapshot?.badge_count > 0 && (
-      <i className="rbtn__dot" aria-label={`${mailboxSnapshot.badge_count} thư chưa xem hoặc chưa nhận`}>
+      <i className="rbtn__dot" aria-label={`${mailboxSnapshot.badge_count} thư chưa xem`}>
         {mailboxSnapshot.badge_count > 99 ? '99+' : mailboxSnapshot.badge_count}
       </i>
     )}
@@ -2473,7 +2534,7 @@ function LobbyPage() {
   <div className="gem-exchange__panel" role="dialog" aria-modal="true" aria-labelledby="gemExchangeTitle" tabIndex="-1">
     <header className="gem-exchange__header">
       <div className="gem-exchange__emblem" aria-hidden="true">
-        <img src="assets/images/currency/gold.png" alt="" />
+        <img src="assets/images/currency/gold.webp" alt="" />
       </div>
       <div>
         <span className="gem-exchange__eyebrow">KHO BÁU DUELIST</span>
@@ -2484,21 +2545,21 @@ function LobbyPage() {
     <p className="gem-exchange__balance">
       <span>Gem hiện có</span>
       <span className="gem-exchange__balance-value">
-        <img src="assets/images/currency/gem.png" alt="" aria-hidden="true" />
+        <img src="assets/images/currency/gem.webp" alt="" aria-hidden="true" />
         <strong data-exchange-balance>{exchangeOpen ? formatCurrency(wallet.gems) : '—'}</strong>
       </span>
     </p>
     <div className="gem-exchange__options" aria-label="Chọn mức đổi">
       <div className="gem-exchange__row">
-        <span className="gem-exchange__rate"><img className="gem-exchange__gem" src="assets/images/currency/gem.png" alt="Gem" /><strong>100</strong><i>➜</i><img className="gem-exchange__gold" src="assets/images/currency/gold.png" alt="Vàng" /><strong>1.000</strong></span>
+        <span className="gem-exchange__rate"><img className="gem-exchange__gem" src="assets/images/currency/gem.webp" alt="Gem" /><strong>100</strong><i>➜</i><img className="gem-exchange__gold" src="assets/images/currency/gold.webp" alt="Vàng" /><strong>1.000</strong></span>
         <button className="gem-exchange__button" type="button" data-exchange-gems="100" disabled={exchanging || wallet.gems < 100}>Đổi</button>
       </div>
       <div className="gem-exchange__row">
-        <span className="gem-exchange__rate"><img className="gem-exchange__gem" src="assets/images/currency/gem.png" alt="Gem" /><strong>1.000</strong><i>➜</i><img className="gem-exchange__gold" src="assets/images/currency/gold.png" alt="Vàng" /><strong>10.000</strong></span>
+        <span className="gem-exchange__rate"><img className="gem-exchange__gem" src="assets/images/currency/gem.webp" alt="Gem" /><strong>1.000</strong><i>➜</i><img className="gem-exchange__gold" src="assets/images/currency/gold.webp" alt="Vàng" /><strong>10.000</strong></span>
         <button className="gem-exchange__button" type="button" data-exchange-gems="1000" disabled={exchanging || wallet.gems < 1000}>Đổi</button>
       </div>
       <div className="gem-exchange__row">
-        <span className="gem-exchange__rate"><img className="gem-exchange__gem" src="assets/images/currency/gem.png" alt="Gem" /><strong>6.000</strong><i>➜</i><img className="gem-exchange__gold" src="assets/images/currency/gold.png" alt="Vàng" /><strong>60.000</strong></span>
+        <span className="gem-exchange__rate"><img className="gem-exchange__gem" src="assets/images/currency/gem.webp" alt="Gem" /><strong>6.000</strong><i>➜</i><img className="gem-exchange__gold" src="assets/images/currency/gold.webp" alt="Vàng" /><strong>60.000</strong></span>
         <button className="gem-exchange__button" type="button" data-exchange-gems="6000" disabled={exchanging || wallet.gems < 6000}>Đổi</button>
       </div>
     </div>
@@ -2922,12 +2983,11 @@ function LobbyPage() {
         setPanel(detailReturnPanel.current);
       }
     }}
-    showInventoryDetails
+    showInventoryDetails={detailReturnPanel.current !== 'library'}
     quantity={detailCard?.quantity || detailCard?.ownedQuantity || 0}
     availableQuantity={detailCard?.availableQuantity || 0}
     showDismantle={detailReturnPanel.current === 'deck'}
     onDismantle={() => setDismantleConfirmCard(detailCard)}
-    showCollectionAction
   />
   {dismantleConfirmCard && createPortal(
     <CardDismantleDialog
@@ -3123,7 +3183,7 @@ function LobbyPage() {
               disabled={!isPackUnlocked('kaiba')}
               aria-label={isPackUnlocked('kaiba') ? 'Xem các lá bài trong gói Kaiba' : 'Gói bài Kaiba chưa mở khóa'}
             >
-              <img src="/assets/images/packs/pack-dragon.png" alt="" aria-hidden="true" />
+              <img src="/assets/images/packs/pack-dragon.webp" alt="" aria-hidden="true" />
             </button>
           </article>
           <article className="shop-pack shop-pack--yugi shop-pack--image-only">
@@ -3134,7 +3194,7 @@ function LobbyPage() {
               disabled={!isPackUnlocked('yugi')}
               aria-label={isPackUnlocked('yugi') ? 'Xem các lá bài trong gói Yugi' : 'Gói bài Yugi chưa mở khóa'}
             >
-              <img src="/assets/images/packs/pack-magician.png" alt="" aria-hidden="true" />
+              <img src="/assets/images/packs/pack-magician.webp" alt="" aria-hidden="true" />
             </button>
           </article>
           <article className="shop-pack shop-pack--jonouchi shop-pack--image-only">
@@ -3145,7 +3205,7 @@ function LobbyPage() {
               disabled={!isPackUnlocked('jonouchi')}
               aria-label={isPackUnlocked('jonouchi') ? 'Xem các lá bài trong gói Jonouchi' : 'Gói bài Jonouchi chưa mở khóa'}
             >
-              <img src="/assets/images/packs/pack-knight.png" alt="" aria-hidden="true" />
+              <img src="/assets/images/packs/pack-knight.webp" alt="" aria-hidden="true" />
             </button>
           </article>
         </>
@@ -3217,8 +3277,7 @@ function LobbyPage() {
       {activePack?.id !== 'god' && (
         <footer className="shop-detail__purchase">
           <span data-shop-collection-count>
-            {activePack ? `Đã sở hữu ${ownedShopKinds}/${activePack.cards.length} loại · ${ownedShopCopies} bản` : ''}
-            {!shopPricingReady && ' · Đang đồng bộ bảng giá từ máy chủ...'}
+            {!shopPricingReady ? 'Đang đồng bộ bảng giá từ máy chủ...' : ''}
           </span>
           <div className="shop-detail__buy-buttons" aria-label="Mua gói bài">
             {packCounts.map((packCount) => {
@@ -3234,14 +3293,14 @@ function LobbyPage() {
                   <b>
                     {payment.tokensUsed > 0 && (
                       <span className="shop-detail__payment-part">
-                        <img src="assets/images/items/character-card.png" alt="" aria-hidden="true" />
+                        <img src="assets/images/items/character-card.webp" alt="" aria-hidden="true" />
                         {formatCurrency(payment.tokensUsed)}
                       </span>
                     )}
                     {payment.tokensUsed > 0 && payment.currency && <i aria-hidden="true">+</i>}
                     {payment.currency && (
                       <span className="shop-detail__payment-part">
-                        <img src={`assets/images/currency/${payment.currency === 'gold' ? 'gold' : 'gem'}.png`} alt="" aria-hidden="true" />
+                        <img src={`assets/images/currency/${payment.currency === 'gold' ? 'gold' : 'gem'}.webp`} alt="" aria-hidden="true" />
                         {formatCurrency(payment.cost)}
                       </span>
                     )}
@@ -3354,7 +3413,13 @@ function LobbyPage() {
   <button type="button" className="shop-reveal__return" data-reveal-next hidden={!['front', 'bulk', '3d'].includes(revealStage)}>{revealStage === 'bulk' || revealIndex + 1 >= revealRewards.length ? 'Trở về' : 'Tiếp theo'}</button>
 </section>
 
-<section className="character-select" id="characterSelect" aria-label="Đổi nhân vật" hidden={panel !== 'characters'}>
+<section
+  className="character-select"
+  id="characterSelect"
+  aria-label="Đổi nhân vật"
+  hidden={panel !== 'characters'}
+  style={needsCharacterSelection ? { animation: 'none', opacity: 1 } : undefined}
+>
   <GameTopBar
     title={needsCharacterSelection ? 'Chọn Nhân Vật Khởi Đầu' : 'Đổi Nhân Vật'}
     showBack={!needsCharacterSelection}
@@ -3469,8 +3534,10 @@ function LobbyPage() {
         >
           <img
             className="arena-sidebar__img"
-            src="assets/images/sidebar/quyet-dau.png"
+            src="/assets/images/sidebar/quyet-dau.webp"
             alt=""
+            loading="eager"
+            decoding="sync"
             draggable="false"
           />
           <span className="arena-sidebar__ribbon">
@@ -3486,8 +3553,10 @@ function LobbyPage() {
         >
           <img
             className="arena-sidebar__img"
-            src="assets/images/sidebar/dau-may.png"
+            src="/assets/images/sidebar/dau-may.webp"
             alt=""
+            loading="eager"
+            decoding="sync"
             draggable="false"
           />
           <span className="arena-sidebar__ribbon">
@@ -3503,8 +3572,10 @@ function LobbyPage() {
         >
           <img
             className="arena-sidebar__img"
-            src="assets/images/sidebar/dau-tu-chon.png"
+            src="/assets/images/sidebar/dau-tu-chon.webp"
             alt=""
+            loading="eager"
+            decoding="sync"
             draggable="false"
           />
           <span className="arena-sidebar__ribbon">
@@ -3777,6 +3848,10 @@ function LobbyPage() {
     previousFocus.current = document.querySelector('[data-js="btn-missions"]');
     setPanel('shop');
   }}
+  onOpenAiDuel={() => {
+    previousFocus.current = document.querySelector('[data-js="btn-missions"]');
+    openArenaTab('pve');
+  }}
 />
 <ItemShop
   open={panel === 'item-shop'}
@@ -3841,6 +3916,111 @@ function LobbyPage() {
     }
   }}
 />
+{!sessionLoaded && !initialNeedsChar && createPortal(
+  <div
+    aria-label="Đang tải dữ liệu sảnh chờ"
+    style={{
+      position: 'fixed',
+      inset: 0,
+      zIndex: 13000,
+      background: '#060a14',
+    }}
+  />,
+  document.body
+)}
+{npcWelcomeOpen && createPortal(
+  <div
+    role="dialog"
+    aria-modal="true"
+    aria-label="Chào mừng người chơi mới"
+    onClick={() => setNpcWelcomeOpen(false)}
+    style={{
+      position: 'fixed',
+      inset: 0,
+      zIndex: 12000,
+      background: 'rgba(6, 10, 20, 0.78)',
+      backdropFilter: 'blur(3px)',
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      justifyContent: 'flex-end',
+      padding: '32px 20px 28px',
+      cursor: 'pointer',
+      userSelect: 'none',
+    }}
+  >
+    <div
+      style={{
+        position: 'relative',
+        maxWidth: '520px',
+        width: '100%',
+        background: 'linear-gradient(180deg, #fffdf7 0%, #f5ebd1 100%)',
+        color: '#1f2430',
+        border: '2.5px solid #d4a442',
+        borderRadius: '18px',
+        padding: '20px 26px',
+        marginBottom: '18px',
+        boxShadow: '0 14px 36px rgba(0, 0, 0, 0.55)',
+        fontSize: '18px',
+        lineHeight: 1.55,
+        fontWeight: 600,
+        textAlign: 'center',
+      }}
+    >
+      Chào mừng bạn đến với thế giới đấu bài ma thuật. Tôi có gửi một phần quà đến bạn. Hãy mở hộp thư để kiểm tra nhé!
+      <div
+        style={{
+          position: 'absolute',
+          left: '50%',
+          bottom: '-14px',
+          transform: 'translateX(-50%)',
+          width: 0,
+          height: 0,
+          borderLeft: '14px solid transparent',
+          borderRight: '14px solid transparent',
+          borderTop: '14px solid #d4a442',
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          left: '50%',
+          bottom: '-10px',
+          transform: 'translateX(-50%)',
+          width: 0,
+          height: 0,
+          borderLeft: '11px solid transparent',
+          borderRight: '11px solid transparent',
+          borderTop: '11px solid #f5ebd1',
+        }}
+      />
+    </div>
+    <img
+      src="/assets/images/hero/npc.webp"
+      alt="NPC hướng dẫn"
+      style={{
+        maxHeight: '58vh',
+        maxWidth: '88vw',
+        objectFit: 'contain',
+        filter: 'drop-shadow(0 12px 28px rgba(0, 0, 0, 0.7))',
+        pointerEvents: 'none',
+      }}
+    />
+    <div
+      style={{
+        marginTop: '12px',
+        color: 'rgba(255, 245, 214, 0.92)',
+        fontSize: '15px',
+        fontWeight: 500,
+        letterSpacing: '0.4px',
+        textShadow: '0 2px 8px rgba(0, 0, 0, 0.85)',
+      }}
+    >
+      Ấn vào vùng trống để tiếp tục
+    </div>
+  </div>,
+  document.body
+)}
 
     </>
   );

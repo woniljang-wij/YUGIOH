@@ -199,11 +199,11 @@ class DuelApiTests(unittest.TestCase):
                     ai_deck = _build_duel_ai_deck(self.catalog)
 
                 card_ids = [card["id"] for card in ai_deck]
-                self.assertEqual(len(ai_deck), 40)
-                self.assertEqual(len(set(card_ids)), 40)
+                self.assertEqual(len(ai_deck), 60)
+                self.assertEqual(len(set(card_ids)), 60)
                 self.assertEqual(
                     Counter(card["category"] for card in ai_deck),
-                    {"monster": 22, "spell": 11, "trap": 7},
+                    {"monster": 32, "spell": 17, "trap": 11},
                 )
                 self.assertIn("m-the-tricky", card_ids)
                 self.assertTrue(profile_cards.issubset(set(card_ids)))
@@ -368,7 +368,7 @@ class DuelApiTests(unittest.TestCase):
         self.assertEqual(match["players"]["ai"]["hand_count"], 5)
         self.assertEqual(match["players"]["ai"]["hand"], [])
         self.assertNotIn("deck", match["players"]["ai"])
-        self.assertEqual(match["players"]["ai"]["deck_count"], 35)
+        self.assertEqual(match["players"]["ai"]["deck_count"], 55)
         self.assertFalse(match["drawn_this_turn"])
         self.assertEqual(
             match["normal_summon_used"],
@@ -1706,11 +1706,13 @@ class DuelApiTests(unittest.TestCase):
             state = _duel_sessions[self.user["id"]]["state"]
             state["phase"] = "main1"
             state["players"]["ai"]["hand"] = []
-            state["players"]["ai"]["deck"] = [
-                card
-                for card in state["players"]["ai"]["deck"]
-                if card.get("category") != "monster"
-            ][:5] or state["players"]["ai"]["deck"][:1]
+            state["players"]["ai"]["deck"] = [None, None]
+            self._add_catalog_card_to_zone(
+                state, "ai", "t-trap-hole", "deck", 0
+            )
+            self._add_catalog_card_to_zone(
+                state, "ai", "t-trap-hole", "deck", 1
+            )
             blocker = self._add_catalog_card_to_zone(
                 state, "player", self.high_level_monster["id"], "monster_zone", 0
             )

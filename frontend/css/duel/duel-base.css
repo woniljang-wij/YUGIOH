@@ -159,7 +159,7 @@
   content:"";position:absolute;inset:0;z-index:0;pointer-events:none;
   background:
     linear-gradient(180deg,rgba(2,8,24,.54),rgba(3,10,30,.3) 45%,rgba(2,7,22,.58)),
-    url("/assets/images/backgrounds/bg-duel.jpg") center 48%/cover no-repeat;
+    url("/assets/images/backgrounds/backgroundduel.webp") center 48%/cover no-repeat;
   opacity:.4;
 }
 .board #Cocos2dGameContainer{
@@ -790,7 +790,6 @@
 }
 
 /* Bố cục tham chiếu: sân không gian phía trên, tay bài sát cạnh dưới. */
-.duel .bg-image--duel{display:none;background-image:none}
 .duel .bg-layer{
   z-index:-3;
   background:
@@ -885,7 +884,7 @@
   width:86px;
   height:120px;
   margin:-60px 0 0 -43px;
-  z-index:5000;
+  z-index:1210;
   pointer-events:none;
   border:0;
   border-radius:5px;

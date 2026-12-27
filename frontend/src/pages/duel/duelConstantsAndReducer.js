@@ -52,12 +52,12 @@ const HAND_TARGET_DRAG_SPELL_IDS = new Set([
   's-remove-trap'
 ]);
 
-const DUEL_AI_AVATAR = '/assets/images/hero/npc.png';
+const DUEL_AI_AVATAR = '/assets/images/hero/npc.webp';
 
 const DUEL_CHARACTER_AVATARS = {
-  'kaiba-seto': '/assets/images/hero/kaiba-seto.png',
-  'muto-yugi': '/assets/images/hero/muto-yugi.png',
-  'jonouchi-katsuya': '/assets/images/hero/jonouchi-katsuya.png',
+  'kaiba-seto': '/assets/images/hero/kaiba-seto.webp',
+  'muto-yugi': '/assets/images/hero/muto-yugi.webp',
+  'jonouchi-katsuya': '/assets/images/hero/jonouchi-katsuya.webp',
   npc: DUEL_AI_AVATAR
 };
 
@@ -273,9 +273,10 @@ function canEquipUnionMonster(game, card) {
 function canDetachUnionMonster(game, card) {
   if (!game?.field) return false;
   return Boolean(getUnionRule(card))
-    && card.union_equipped
+    && Boolean(card.union_equipped || card.unionEquipped)
     && !card.faceDown
     && Boolean(card.target_instance_id)
+    && Number(card.union_equipped_turn ?? -1) !== Number(game.turnCount ?? game.turn_count ?? -2)
     && game.field.me.mon.some((fieldCard) => !fieldCard);
 }
 
@@ -459,8 +460,12 @@ function getArenaReturnUrl(mode) {
 }
 
 function getFieldMonsterActionType(card) {
+  if (Array.isArray(card?.copy_effect_options) && card.copy_effect_options.length > 0) {
+    return 'cloneDragonCopiedEffect';
+  }
   if (card.id === 'm-the-winged-dragon-of-ra') return 'raBoost';
   if (card.id === 'm-kaibaman') return 'kaibamanEffect';
+  if (card.id === 'm-blue-flame-swordsman') return 'blueFlameSwordsmanEffect';
   if (card.id === VALKYRION_ID) return 'valkyrionSplitEffect';
   if (card.id === 'm-catapult-turtle') return 'catapultTurtleEffect';
   if (card.id === 'm-gandora-the-dragon-of-destruction') return 'gandoraEffect';
@@ -475,8 +480,38 @@ function canActivateFieldMonsterAction(game, card, actionType) {
   if (!card || card.id === 'm-time-wizard' || actionType === 'changePosition') {
     return false;
   }
+  if (actionType === 'cloneDragonCopiedEffect') {
+    return Boolean(
+      !card.faceDown
+      && !card.monster_effects_negated
+      && Array.isArray(card.copy_effect_options)
+      && card.copy_effect_options.length > 0
+    );
+  }
   if (actionType === 'valkyrionSplitEffect') {
     return Boolean(!card.monster_effects_negated && canSplitValkyrion(game, card));
+  }
+  if (actionType === 'blueFlameSwordsmanEffect') {
+    return Boolean(
+      !card.faceDown
+      && !card.monster_effects_negated
+      && (card.atk ?? 0) >= 600
+      && (game?.field?.me?.mon || []).some(
+        (m) => m && !m.faceDown && m.instance_id !== card.instance_id
+      )
+      && Array.isArray(card.effect_options)
+      && card.effect_options.some((opt) => opt.effect_id === 'activate')
+    );
+  }
+  if (actionType === 'blueEyesAlternativeEffect') {
+    return Boolean(
+      !card.faceDown
+      && !card.monster_effects_negated
+      && !game?.attacked?.me?.includes(card.instance_id)
+      && game?.field?.opp?.mon?.some(Boolean)
+      && Array.isArray(card.effect_options)
+      && card.effect_options.some((opt) => opt.effect_id === 'activate')
+    );
   }
   if (actionType === 'blackLusterEffect') {
     return Boolean(

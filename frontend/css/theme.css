@@ -32,8 +32,8 @@
   --glow-cyan:0 0 18px rgba(79,227,255,.4);
 
   /* Ảnh nền nằm trong backend/assets/images/backgrounds/. */
-  --bg-lobby:url("/assets/images/backgrounds/bg-lobby.jpg");
-  --bg-duel:url("/assets/images/backgrounds/backgroundduel.png");
+  --bg-lobby:url("/assets/images/backgrounds/bg-lobby.webp");
+  --bg-duel:url("/assets/images/backgrounds/backgroundduel.webp");
 
   --f-title:"Chakra Petch","Be Vietnam Pro","Segoe UI",system-ui,sans-serif;
   --f-ui:"Be Vietnam Pro","Chakra Petch","Segoe UI",system-ui,sans-serif;

@@ -125,12 +125,13 @@ function FilterChoices({
   onToggle,
   format = (value) => value,
   allSelected,
-  onSelectAll
+  onSelectAll,
+  variant = ''
 }) {
   return (
     <fieldset className="deck-filter__group">
       <legend>{title}</legend>
-      <div className="deck-filter__choices">
+      <div className={`deck-filter__choices${variant ? ` deck-filter__choices--${variant}` : ''}`}>
         {onSelectAll && (
           <label>
             <input type="checkbox" checked={allSelected} onChange={onSelectAll} />
@@ -378,20 +379,24 @@ function DeckBuilder({
     [cards, snapshot]
   );
   const levelOptions = useMemo(
-    () => snapshot?.filter_options?.levels || [...new Set(cards.map(cardLevelFilterValue))]
-      .sort((left, right) => left === 'LINK' || left === 'Chưa phân loại'
-        ? 1
-        : right === 'LINK' || right === 'Chưa phân loại'
-          ? -1
-          : Number(left) - Number(right)),
+    () => [...new Set([
+      ...(snapshot?.filter_options?.levels || cards.map(cardLevelFilterValue)),
+      '11'
+    ])]
+      .filter((level) => level !== 'LINK' && level !== 'Chưa phân loại')
+      .sort((left, right) => Number(left) - Number(right)),
     [cards, snapshot]
   );
   const attributeOptions = useMemo(
-    () => snapshot?.filter_options?.attributes || [...new Set(cards.map((card) => card.attribute || 'Chưa phân loại'))].sort(),
+    () => (snapshot?.filter_options?.attributes || [...new Set(cards.map((card) => card.attribute || 'Chưa phân loại'))])
+      .filter((attribute) => attribute !== 'Chưa phân loại')
+      .sort(),
     [cards, snapshot]
   );
   const raceOptions = useMemo(
-    () => snapshot?.filter_options?.races || [...new Set(cards.map((card) => card.race || 'Chưa phân loại'))].sort((left, right) => left.localeCompare(right, 'vi')),
+    () => (snapshot?.filter_options?.races || [...new Set(cards.map((card) => card.race || 'Chưa phân loại'))])
+      .filter((race) => race !== 'Chưa phân loại')
+      .sort((left, right) => left.localeCompare(right, 'vi')),
     [cards, snapshot]
   );
 
@@ -1664,11 +1669,12 @@ function DeckBuilder({
                 selected={draftFilters.rarity}
                 onToggle={(value) => toggleFilterChoice('rarity', value)}
                 allSelected={!draftFilters.rarity.length}
+                variant="rarity"
                 onSelectAll={() => setDraftFilters((current) => ({ ...current, rarity: [] }))}
               />
-              <FilterChoices title="Sao / Cấp" values={levelOptions} selected={draftFilters.level} onToggle={(value) => toggleFilterChoice('level', value)} />
-              <FilterChoices title="Thuộc tính" values={attributeOptions} selected={draftFilters.attribute} onToggle={(value) => toggleFilterChoice('attribute', value)} format={(value) => ATTRIBUTE_LABELS[value] || value} />
-              <FilterChoices title="Tộc" values={raceOptions} selected={draftFilters.race} onToggle={(value) => toggleFilterChoice('race', value)} />
+              <FilterChoices title="Sao / Cấp" variant="level" values={levelOptions} selected={draftFilters.level} onToggle={(value) => toggleFilterChoice('level', value)} />
+              <FilterChoices title="Thuộc tính" variant="attribute" values={attributeOptions} selected={draftFilters.attribute} onToggle={(value) => toggleFilterChoice('attribute', value)} format={(value) => ATTRIBUTE_LABELS[value] || value} />
+              <FilterChoices title="Tộc" variant="race" values={raceOptions} selected={draftFilters.race} onToggle={(value) => toggleFilterChoice('race', value)} />
             </div>
             <footer>
               <button type="button" onClick={() => setDraftFilters(emptyFilters())}>XÓA LỌC</button>

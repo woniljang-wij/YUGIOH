@@ -1,3 +1,5 @@
+import { playCardShatter3dMotion } from '../../renderers/cardShatter3dRenderer.js';
+
   const activeAnimations = new WeakMap();
   const STEPS = 24;
   const DUEL_DRAW_DURATION_MS = 480;
@@ -86,43 +88,6 @@ const FULL_VH_CSS = 'calc(100 * var(--vh, 1vh))';
       // bỏ qua lỗi phát âm thanh
     }
   }
-  function buildShatterShards(cols = 4, rows = 5) {
-    const vertices = [];
-    for (let r = 0; r <= rows; r += 1) {
-      const row = [];
-      for (let c = 0; c <= cols; c += 1) {
-        let x = (c / cols) * 100;
-        let y = (r / rows) * 100;
-        if (c > 0 && c < cols) {
-          x += Math.sin(r * 7.3 + c * 3.1) * (100 / cols) * 0.34;
-        }
-        if (r > 0 && r < rows) {
-          y += Math.cos(c * 5.7 + r * 4.3) * (100 / rows) * 0.34;
-        }
-        row.push([Number(x.toFixed(2)), Number(y.toFixed(2))]);
-      }
-      vertices.push(row);
-    }
-    const shards = [];
-    for (let r = 0; r < rows; r += 1) {
-      for (let c = 0; c < cols; c += 1) {
-        const tl = vertices[r][c];
-        const tr = vertices[r][c + 1];
-        const bl = vertices[r + 1][c];
-        const br = vertices[r + 1][c + 1];
-        const tris = (r + c) % 2 === 0
-          ? [[tl, tr, br], [tl, br, bl]]
-          : [[tl, tr, bl], [tr, br, bl]];
-        tris.forEach(([p1, p2, p3]) => {
-          const cx = (p1[0] + p2[0] + p3[0]) / 3;
-          const cy = (p1[1] + p2[1] + p3[1]) / 3;
-          shards.push({ points: [p1, p2, p3], cx, cy });
-        });
-      }
-    }
-    return shards;
-  }
-  const SHATTER_SHARDS = buildShatterShards(4, 5);
 
   const easing = {
     sineInOut(time) {
@@ -505,7 +470,7 @@ const FULL_VH_CSS = 'calc(100 * var(--vh, 1vh))';
         || findBattleCardElement(zoneElement)
         || zoneElement
       );
-    if (!cardElement) return;
+    if (!cardElement || cardElement.classList.contains('card--back')) return;
     const reduceMotion = window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduceMotion) return;
@@ -768,223 +733,6 @@ const FULL_VH_CSS = 'calc(100 * var(--vh, 1vh))';
     return impact;
   }
 
-  function makeDestructionFragments(target, duration = DUEL_DESTRUCTION_DURATION_MS) {
-    const visual = target?.querySelector(
-      '.duel-field-monster, .card'
-    ) || target;
-    if (!visual) return null;
-    const bounds = visual.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return null;
-    const originalVisibility = visual.style.visibility;
-    const originalOpacity = visual.style.opacity;
-    visual.style.visibility = 'hidden';
-
-    const canvas = document.createElement('canvas');
-    canvas.className = 'duel-destruction-canvas';
-    canvas.setAttribute('aria-hidden', 'true');
-    Object.assign(canvas.style, {
-      position: 'fixed',
-      inset: '0',
-      width: FULL_VW_CSS,
-      height: FULL_VH_CSS,
-      zIndex: '1105',
-      pointerEvents: 'none'
-    });
-    document.body.appendChild(canvas);
-
-    const ctx = typeof canvas.getContext === 'function'
-      ? canvas.getContext('2d')
-      : null;
-    if (!ctx || typeof window.requestAnimationFrame !== 'function') {
-      const fallbackAnim = typeof canvas.animate === 'function'
-        ? canvas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 16 })
-        : null;
-      return (fallbackAnim ? fallbackAnim.finished : Promise.resolve()).then(() => {
-        visual.style.visibility = 'hidden';
-      }, (error) => {
-        visual.style.visibility = originalVisibility;
-        throw error;
-      }).finally(() => {
-        canvas.remove();
-        visual.style.opacity = originalOpacity;
-      });
-    }
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const viewW = getLayoutViewportW();
-    const viewH = getLayoutViewportH();
-    canvas.width = Math.round(viewW * dpr);
-    canvas.height = Math.round(viewH * dpr);
-
-    const centerX = bounds.left + bounds.width / 2;
-    const centerY = bounds.top + bounds.height / 2;
-
-    // Tạo 4x6 = 48 mảnh tam giác vàng sắc nét phủ khắp vùng lá bài
-    const shards = SHATTER_SHARDS.map((shard, index) => {
-      const localPts = shard.points.map(([px, py]) => [
-        ((px - shard.cx) / 100) * bounds.width,
-        ((py - shard.cy) / 100) * bounds.height
-      ]);
-      const startX = bounds.left + (shard.cx / 100) * bounds.width;
-      const startY = bounds.top + (shard.cy / 100) * bounds.height;
-      const dx = startX - centerX;
-      const dy = startY - centerY;
-      const baseAngle = Math.atan2(dy, dx) + Math.sin(index * 5.3) * 0.28;
-      const distNorm = Math.hypot(dx, dy) / Math.max(1, Math.hypot(bounds.width * 0.5, bounds.height * 0.5));
-      const speed = (155 + distNorm * 145 + (index % 5) * 28);
-      return {
-        localPts,
-        startX,
-        startY,
-        vx: Math.cos(baseAngle) * speed,
-        vy: Math.sin(baseAngle) * speed - 18,
-        rot: 0,
-        rotSpeed: (index % 2 ? 1 : -1) * (4.5 + (index % 6) * 1.4),
-        tiltPhase: index * 0.9,
-        tiltSpeed: 6 + (index % 4) * 2.2,
-        tone: index % 3
-      };
-    });
-
-    const sparks = Array.from({ length: 28 }, (_, index) => {
-      const angle = (index / 28) * Math.PI * 2 + Math.sin(index * 3.7) * 0.18;
-      const speed = 210 + (index % 6) * 52;
-      return {
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        size: 2.2 + (index % 4) * 1.1,
-        delay: (index % 3) * 0.03
-      };
-    });
-
-    const startTime = performance.now();
-    let frameId = 0;
-
-    return new Promise((resolve) => {
-      const renderFrame = (now) => {
-        const rawT = Math.min(1, (now - startTime) / duration);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, viewW, viewH);
-
-        // 1. Vụ nổ ánh sáng vàng-trắng rực rỡ + vòng sóng xung kích lan rộng (0 -> 0.44)
-        if (rawT < 0.45) {
-          const burstT = rawT / 0.45;
-          const flashAlpha = rawT < 0.08
-            ? 1
-            : Math.max(0, 1 - (rawT - 0.08) / 0.34);
-          const radius = bounds.width * (0.55 + burstT * 1.25);
-
-          ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-          const grad = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, radius);
-          grad.addColorStop(0, `rgba(255, 255, 255, ${0.98 * flashAlpha})`);
-          grad.addColorStop(0.28, `rgba(255, 244, 168, ${0.92 * flashAlpha})`);
-          grad.addColorStop(0.62, `rgba(255, 194, 62, ${0.48 * flashAlpha})`);
-          grad.addColorStop(1, 'rgba(255, 148, 24, 0)');
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Vòng sóng xung kích sắc nét
-          const ringRadius = bounds.width * (0.35 + burstT * 1.55);
-          ctx.strokeStyle = `rgba(255, 245, 185, ${0.82 * (1 - burstT)})`;
-          ctx.lineWidth = Math.max(1, 4.5 * (1 - burstT));
-          ctx.beginPath();
-          ctx.arc(centerX, centerY, ringRadius, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // 2. Các mảnh đa giác vàng văng ra ngoài và xoay lật
-        const easeOut = 1 - Math.pow(1 - rawT, 2.35);
-        const shardAlpha = rawT > 0.65
-          ? Math.max(0, 1 - (rawT - 0.65) / 0.35)
-          : 1;
-
-        if (shardAlpha > 0) {
-          ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.shadowColor = 'rgba(255, 196, 56, 0.95)';
-          ctx.shadowBlur = 10;
-
-          for (const shard of shards) {
-            const x = shard.startX + shard.vx * easeOut * (duration / 1000);
-            const y = shard.startY + shard.vy * easeOut * (duration / 1000) + 22 * rawT * rawT;
-            const rot = shard.rotSpeed * rawT * 1.3;
-            const flipX = Math.cos(shard.tiltPhase + rawT * shard.tiltSpeed);
-            const scale = (1 - rawT * 0.58);
-
-            ctx.save();
-            ctx.translate(x, y);
-            ctx.rotate(rot);
-            ctx.scale(Math.max(0.22, Math.abs(flipX)) * scale, scale);
-            ctx.globalAlpha = shardAlpha;
-
-            ctx.beginPath();
-            ctx.moveTo(shard.localPts[0][0], shard.localPts[0][1]);
-            ctx.lineTo(shard.localPts[1][0], shard.localPts[1][1]);
-            ctx.lineTo(shard.localPts[2][0], shard.localPts[2][1]);
-            ctx.closePath();
-
-            if (rawT < 0.14) {
-              ctx.fillStyle = '#fffce0';
-            } else if (shard.tone === 0) {
-              ctx.fillStyle = '#ffe56b';
-            } else if (shard.tone === 1) {
-              ctx.fillStyle = '#ffbf38';
-            } else {
-              ctx.fillStyle = '#fff3ad';
-            }
-            ctx.fill();
-
-            ctx.lineWidth = 1.1;
-            ctx.strokeStyle = 'rgba(255, 252, 224, 0.95)';
-            ctx.stroke();
-            ctx.restore();
-          }
-          ctx.restore();
-        }
-
-        // 3. Các tàn lửa sáng màu vàng-trắng
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        for (const spark of sparks) {
-          const st = Math.max(0, Math.min(1, (rawT - spark.delay) / (1 - spark.delay)));
-          if (st <= 0 || st >= 1) continue;
-          const sparkEase = 1 - Math.pow(1 - st, 2.2);
-          const sx = centerX + spark.vx * sparkEase * (duration / 1000);
-          const sy = centerY + spark.vy * sparkEase * (duration / 1000);
-          const alpha = st < 0.15 ? st / 0.15 : Math.max(0, 1 - (st - 0.15) / 0.85);
-          ctx.fillStyle = `rgba(255, 246, 178, ${alpha})`;
-          ctx.shadowColor = 'rgba(255, 205, 72, 0.95)';
-          ctx.shadowBlur = 8;
-          ctx.beginPath();
-          ctx.arc(sx, sy, spark.size * (1 - st * 0.5), 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-
-        if (rawT < 1) {
-          frameId = window.requestAnimationFrame(renderFrame);
-        } else {
-          resolve();
-        }
-      };
-
-      renderFrame(startTime);
-    }).then(() => {
-      visual.style.visibility = 'hidden';
-    }, (error) => {
-      visual.style.visibility = originalVisibility;
-      throw error;
-    }).finally(() => {
-      if (frameId) window.cancelAnimationFrame(frameId);
-      canvas.remove();
-      visual.style.opacity = originalOpacity;
-    });
-  }
-
   async function playDuelBattleMotion({
     attackerZone,
     targetZone,
@@ -1090,7 +838,8 @@ const FULL_VH_CSS = 'calc(100 * var(--vh, 1vh))';
     destroyedZones = [],
     board,
     duration = DUEL_DESTRUCTION_DURATION_MS,
-    onTargetStart = null
+    onTargetStart = null,
+    simultaneous = false
   }) {
     const reduceMotion = window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1101,36 +850,35 @@ const FULL_VH_CSS = 'calc(100 * var(--vh, 1vh))';
       .filter(Boolean))];
     if (!destroyed.length) return;
 
-    await playSequentialDestructionTargets(destroyed, async (target) => {
-      onTargetStart?.(target);
-      playDuelSfx('monster_destroyed.mp3', 1.0);
-      const impact = makeImpact(target);
-      const impactAnimation = impact?.animate([
-        { transform: 'translate(-50%, -50%) scale(.72)', opacity: 1 },
-        { transform: 'translate(-50%, -50%) scale(1.18)', opacity: 1, offset: 0.12 },
-        { transform: 'translate(-50%, -50%) scale(1.55)', opacity: .76, offset: 0.44 },
-        { transform: 'translate(-50%, -50%) scale(1.8)', opacity: 0, offset: 1 }
-      ], {
-        duration,
-        easing: 'ease-out'
-      });
-      const screenShake = board?.animate([
-        { transform: 'translate3d(0, 0, 0)' },
-        { transform: 'translate3d(-2px, 1px, 0)' },
-        { transform: 'translate3d(2px, -1px, 0)' },
-        { transform: 'translate3d(0, 0, 0)' }
-      ], {
-        duration: 180,
-        easing: 'ease-out'
-      });
+    const triggerShake = (intensity = 2.5, ms = 200) => board?.animate?.([
+      { transform: 'translate3d(0, 0, 0)' },
+      { transform: `translate3d(-${intensity}px, ${Math.round(intensity * 0.6)}px, 0)` },
+      { transform: `translate3d(${intensity}px, -${Math.round(intensity * 0.6)}px, 0)` },
+      { transform: 'translate3d(0, 0, 0)' }
+    ], {
+      duration: ms,
+      easing: 'ease-out'
+    });
 
+    if (simultaneous) {
+      destroyed.forEach((target) => onTargetStart?.(target));
+      playDuelSfx('monster_destroyed.mp3', 1.0);
+      const screenShake = triggerShake(3.5, 220);
       await Promise.all([
-        makeDestructionFragments(target, duration),
-        ...(impactAnimation ? [impactAnimation.finished] : []),
+        playCardShatter3dMotion(destroyed, duration),
         ...(screenShake ? [screenShake.finished] : [])
       ]);
-      impact?.remove();
-    });
+    } else {
+      await playSequentialDestructionTargets(destroyed, async (target) => {
+        onTargetStart?.(target);
+        playDuelSfx('monster_destroyed.mp3', 1.0);
+        const screenShake = triggerShake(2.5, 190);
+        await Promise.all([
+          playCardShatter3dMotion([target], duration),
+          ...(screenShake ? [screenShake.finished] : [])
+        ]);
+      });
+    }
   }
 
   async function playSequentialDestructionTargets(targets, playTarget) {
@@ -3568,6 +3316,244 @@ const FULL_VH_CSS = 'calc(100 * var(--vh, 1vh))';
     canvas2d.remove();
   }
 
+async function playDuelFieldCardReturnToDeckMotion(
+  sourceZoneEl,
+  side = 'me',
+  { duration = 620, onLift = null } = {}
+) {
+  if (typeof window === 'undefined' || !sourceZoneEl) {
+    onLift?.();
+    return;
+  }
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    onLift?.();
+    return;
+  }
+  const deckEl = document.querySelector(`[data-js="deck-${side}"]`);
+  if (!deckEl) {
+    onLift?.();
+    return;
+  }
+  const motionEl = sourceZoneEl.querySelector('.duel-field-monster-motion');
+  const cardEl = sourceZoneEl.querySelector('.duel-field-monster')
+    || sourceZoneEl.querySelector('.card')
+    || motionEl;
+  if (!cardEl) {
+    onLift?.();
+    return;
+  }
+
+  const deckTargetEl = deckEl.querySelector('.slot__deck-art') || deckEl;
+  const liveRect = cardEl.getBoundingClientRect();
+  const dstRect = deckTargetEl.getBoundingClientRect();
+  if (!liveRect.width || !liveRect.height || !dstRect.width || !dstRect.height) {
+    onLift?.();
+    return;
+  }
+
+  const isDefense = cardEl.classList.contains('duel-field-monster--defense')
+    || cardEl.classList.contains('card--defense');
+  const isFaceDown = cardEl.classList.contains('card--back');
+  const baseWidth = isDefense
+    ? Math.max(1, liveRect.height / 0.8)
+    : Math.max(1, liveRect.width);
+  const baseHeight = isDefense
+    ? Math.max(1, liveRect.width / 0.8)
+    : Math.max(1, liveRect.height);
+  const srcCenterX = liveRect.left + liveRect.width / 2;
+  const srcCenterY = liveRect.top + liveRect.height / 2;
+  const dstCenterX = dstRect.left + dstRect.width / 2;
+  const dstCenterY = dstRect.top + dstRect.height / 2;
+  const dx = dstCenterX - srcCenterX;
+  const dy = dstCenterY - srcCenterY;
+
+  const startScale = isDefense ? 0.8 : 1;
+  const startRotateZ = isDefense ? -90 : 0;
+  const endScale = Math.max(
+    0.18,
+    Math.min(0.68, Math.min(dstRect.width / baseWidth, dstRect.height / baseHeight))
+  );
+  const midScale = (1.06 + endScale) * 0.5;
+
+  // Khung bay giữ đúng tỷ lệ 1:1 của lá bài thật trên sân (không lấy nhầm ô zone nên không bị méo vuông)
+  const flyer = document.createElement('div');
+  flyer.className = 'duel-return-to-deck-flyer';
+  flyer.setAttribute('aria-hidden', 'true');
+  const cardWidthVar = getComputedStyle(sourceZoneEl).getPropertyValue('--duel-monster-card-width');
+  if (cardWidthVar) {
+    flyer.style.setProperty('--duel-monster-card-width', cardWidthVar);
+  }
+  Object.assign(flyer.style, {
+    position: 'fixed',
+    left: `${srcCenterX - baseWidth / 2}px`,
+    top: `${srcCenterY - baseHeight / 2}px`,
+    width: `${baseWidth}px`,
+    height: `${baseHeight}px`,
+    margin: '0',
+    zIndex: '1260',
+    pointerEvents: 'none',
+    transformOrigin: 'center center',
+    perspective: '900px',
+    willChange: 'transform, opacity'
+  });
+
+  const card3d = document.createElement('div');
+  Object.assign(card3d.style, {
+    position: 'relative',
+    width: '100%',
+    height: '100%',
+    transformStyle: 'preserve-3d',
+    transformOrigin: 'center center',
+    willChange: 'transform'
+  });
+
+  // Mặt trước: bản sao chính xác lá bài trên sân
+  const frontWrap = document.createElement('div');
+  Object.assign(frontWrap.style, {
+    position: 'absolute',
+    inset: '0',
+    borderRadius: '6px',
+    overflow: 'hidden',
+    backfaceVisibility: 'hidden',
+    WebkitBackfaceVisibility: 'hidden',
+    boxShadow: '0 8px 22px rgba(0, 0, 0, 0.55), 0 0 18px rgba(102, 214, 255, 0.72)'
+  });
+  const frontClone = cloneElementWithCanvases(cardEl);
+  frontClone.setAttribute('aria-hidden', 'true');
+  frontClone.classList.remove(
+    'duel-field-monster--defense',
+    'card--defense',
+    'is-selected',
+    'is-attack-draggable'
+  );
+  frontClone
+    .querySelectorAll('.duel-field-monster__position, .duel-field-monster__inspect, .duel-card-face-down__inspect')
+    .forEach((btn) => btn.remove());
+  frontClone.querySelectorAll('.duel-field-monster__art img').forEach((img) => {
+    img.style.animation = 'none';
+  });
+  frontClone.querySelectorAll('*').forEach((child) => {
+    child.setAttribute('aria-hidden', 'true');
+    child.style.pointerEvents = 'none';
+  });
+  Object.assign(frontClone.style, {
+    position: 'relative',
+    top: '0',
+    left: '0',
+    right: 'auto',
+    bottom: 'auto',
+    width: '100%',
+    height: '100%',
+    maxWidth: 'none',
+    maxHeight: 'none',
+    margin: '0',
+    transform: 'none',
+    transition: 'none',
+    visibility: 'visible',
+    opacity: '1',
+    pointerEvents: 'none',
+    boxSizing: 'border-box'
+  });
+  frontWrap.appendChild(frontClone);
+  card3d.appendChild(frontWrap);
+
+  // Mặt sau: mặt lưng bài chuẩn để xoay 3D lật úp mượt trước khi chui vào Bộ bài
+  if (!isFaceDown) {
+    const backWrap = document.createElement('div');
+    Object.assign(backWrap.style, {
+      position: 'absolute',
+      inset: '0',
+      borderRadius: '6px',
+      overflow: 'hidden',
+      backfaceVisibility: 'hidden',
+      WebkitBackfaceVisibility: 'hidden',
+      transform: 'rotateY(180deg)',
+      boxShadow: '0 8px 20px rgba(0, 0, 0, 0.58), 0 0 14px rgba(102, 214, 255, 0.55)'
+    });
+    backWrap.appendChild(createStandardCardBackCanvas(baseWidth, baseHeight));
+    card3d.appendChild(backWrap);
+  }
+
+  flyer.appendChild(card3d);
+  document.body.appendChild(flyer);
+
+  // Ẩn ngay lá bài gốc trên sân (chỉ ẩn phần lá bài, giữ nguyên khung ô quái thú trống bên dưới) và xóa state ngay
+  const hideTarget = motionEl || cardEl;
+  const prevVisibility = hideTarget.style.visibility;
+  const prevOpacity = hideTarget.style.opacity;
+  hideTarget.style.visibility = 'hidden';
+  hideTarget.style.opacity = '0';
+  onLift?.();
+
+  const arcLiftY = side === 'me' ? -28 : 24;
+  const midTilt = side === 'me' ? 7 : -7;
+
+  try {
+    const moveAnim = flyer.animate(
+      [
+        {
+          transform: `translate3d(0, 0, 0) scale(${startScale}) rotateZ(${startRotateZ}deg)`,
+          opacity: 1
+        },
+        {
+          transform: `translate3d(${dx * 0.08}px, ${dy * 0.08 + arcLiftY}px, 0) scale(1.06) rotateZ(0deg)`,
+          opacity: 1,
+          offset: 0.22
+        },
+        {
+          transform: `translate3d(${dx * 0.68}px, ${dy * 0.68 + arcLiftY * 0.45}px, 0) scale(${midScale}) rotateZ(${midTilt}deg)`,
+          opacity: 1,
+          offset: 0.66
+        },
+        {
+          transform: `translate3d(${dx}px, ${dy}px, 0) scale(${endScale}) rotateZ(0deg)`,
+          opacity: 1,
+          offset: 0.9
+        },
+        {
+          transform: `translate3d(${dx}px, ${dy}px, 0) scale(${endScale * 0.9}) rotateZ(0deg)`,
+          opacity: 0,
+          offset: 1
+        }
+      ],
+      {
+        duration,
+        easing: 'cubic-bezier(0.22, 0.68, 0.24, 1)',
+        fill: 'forwards'
+      }
+    );
+
+    const flipAnim = !isFaceDown && typeof card3d.animate === 'function'
+      ? card3d.animate(
+          [
+            { transform: 'rotateY(0deg)', offset: 0 },
+            { transform: 'rotateY(0deg)', offset: 0.18 },
+            { transform: 'rotateY(180deg)', offset: 0.62 },
+            { transform: 'rotateY(180deg)', offset: 1 }
+          ],
+          {
+            duration,
+            easing: 'ease-in-out',
+            fill: 'forwards'
+          }
+        )
+      : null;
+
+    await Promise.all([
+      moveAnim.finished,
+      ...(flipAnim ? [flipAnim.finished] : [])
+    ]);
+  } catch {
+    // bỏ qua lỗi WAAPI
+  } finally {
+    flyer.remove();
+    if (!onLift && hideTarget.isConnected) {
+      hideTarget.style.visibility = prevVisibility;
+      hideTarget.style.opacity = prevOpacity;
+    }
+  }
+}
+
 export {
   DUEL_DRAW_STAGGER_MS,
   DUEL_SUMMON_DURATION_MS,
@@ -3599,6 +3585,7 @@ export {
   createDuelHandDiscardMotion,
   createDuelHandReturnMotion,
   playDuelFieldToHandReturnMotion,
+  playDuelFieldCardReturnToDeckMotion,
   playDuelGraveToHandMotion,
   playDuelDeckShuffleMotion,
   playDuelSfx,

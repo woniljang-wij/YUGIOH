@@ -245,6 +245,35 @@ export function createDuelActionHandlers(deps) {
         return;
       }
       const setMonster = game.selectedPosition === 'defense';
+      if (
+        card.id === 'm-burning-dragon'
+        && (game.field?.opp?.mon || []).filter(Boolean).length >= 2
+        && !game.field?.me?.mon?.[index]
+      ) {
+        sendServerAction({
+          type: 'special_summon_burning_dragon',
+          source_instance_id: card.instance_id,
+          zone_index: index,
+          position: setMonster ? 'defense' : 'attack',
+          face_down: setMonster
+        });
+        return;
+      }
+      const cardRaceLower = String(card.race || '').toLowerCase();
+      if (
+        (game.fluteDragonSummonsRemaining?.me || 0) > 0
+        && (cardRaceLower.includes('rồng') || cardRaceLower.includes('dragon'))
+        && !game.field?.me?.mon?.[index]
+      ) {
+        sendServerAction({
+          type: 'special_summon_flute_dragon',
+          source_instance_id: card.instance_id,
+          zone_index: index,
+          position: setMonster ? 'defense' : 'attack',
+          face_down: setMonster
+        });
+        return;
+      }
       sendServerAction({
         type: setMonster ? 'set_card' : 'summon',
         instance_id: card.instance_id,
@@ -678,6 +707,21 @@ export function createDuelActionHandlers(deps) {
       }
       return;
     }
+    if (action.type === 'blueFlameSwordsmanEffect') {
+      const card = game.field.me.mon[action.index];
+      if (
+        card?.id === 'm-blue-flame-swordsman'
+        && !card.faceDown
+        && !game.busy
+        && !game.over
+        && game.turn === 'me'
+        && game.phaseIndex === 3
+        && canActivateFieldMonsterAction(game, card, 'blueFlameSwordsmanEffect')
+      ) {
+        activateEffect(card.instance_id);
+      }
+      return;
+    }
     if (action.type === 'blackLusterEffect') {
       const card = game.field.me.mon[action.index];
       if (
@@ -773,6 +817,7 @@ export function createDuelActionHandlers(deps) {
       if (
         card?.id === 'm-blue-eyes-alternative-white-dragon'
         && !card.faceDown
+        && !card.monster_effects_negated
         && game.field.opp.mon.some(Boolean)
         && !game.busy
         && !game.over
@@ -781,7 +826,17 @@ export function createDuelActionHandlers(deps) {
         && game.chain?.status === 'closed'
         && !game.pendingEffect
       ) {
-        activateEffect(card.instance_id);
+        dispatch({
+          type: 'uiBeginTarget',
+          pendingEffect: {
+            sourceInstanceId: card.instance_id,
+            effectId: 'activate',
+            card,
+            targetMode: 'field-blue-eyes-alt-opponent-monster',
+            minTargets: 1,
+            maxTargets: 1
+          }
+        });
       }
       return;
     }
@@ -815,6 +870,28 @@ export function createDuelActionHandlers(deps) {
     }
     if (action.type === 'skipMaidenAttackEffect') {
       sendServerAction({ type: 'skip_maiden_attack_effect' });
+      return;
+    }
+    if (action.type === 'blueFlameSwordsmanAttackAccept') {
+      sendServerAction({ type: 'blue_flame_swordsman_attack_accept' });
+      return;
+    }
+    if (action.type === 'blueFlameSwordsmanAttackDecline') {
+      sendServerAction({ type: 'blue_flame_swordsman_attack_decline' });
+      return;
+    }
+    if (action.type === 'blueFlameSwordsmanSelectConfirm') {
+      sendServerAction({
+        type: 'complete_card_selection',
+        instance_ids: action.targetInstanceId ? [action.targetInstanceId] : []
+      });
+      return;
+    }
+    if (action.type === 'blueFlameSwordsmanSelectCancel') {
+      sendServerAction({
+        type: 'complete_card_selection',
+        instance_ids: []
+      });
       return;
     }
     if (action.type === 'activateCloning') {

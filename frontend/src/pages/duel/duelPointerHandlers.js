@@ -23,8 +23,10 @@ import {
   HORAKHTY_ID,
   NON_NORMAL_SUMMON_MONSTER_IDS,
   VALKYRION_ID,
+  canEquipUnionMonster,
   canSummonChaosMonsterFromHand,
   canSummonValkyrionFromHand,
+  getUnionRule,
   selectAutoValkyrionMaterials,
   isMainPhase
 } from './duelConstantsAndReducer.js';
@@ -171,6 +173,29 @@ export function createDuelPointerHandlers(deps) {
       message: getBlockedAttackMessage(card),
       fading: false
     });
+  }
+
+  function getUnionEquipDropTarget(clientX, clientY, card) {
+    if (!canEquipUnionMonster(game, card)) return null;
+    const rule = getUnionRule(card);
+    if (!rule) return null;
+    const hovered = document.elementFromPoint(clientX, clientY);
+    const targetZone = hovered?.closest('[data-zone]');
+    const targetMatch = targetZone?.dataset?.zone?.match(/^me-mon-(\d+)$/);
+    if (!targetMatch) return null;
+    const targetIndex = Number(targetMatch[1]);
+    const targetCard = game?.field?.me?.mon?.[targetIndex];
+    if (
+      !targetCard
+      || targetCard.faceDown
+      || !rule.targetIds.includes(targetCard.id)
+      || targetCard.instance_id === card.instance_id
+    ) return null;
+    return {
+      zoneKey: `me-mon-${targetIndex}`,
+      index: targetIndex,
+      instanceId: targetCard.instance_id
+    };
   }
 
   function getEffectDropTarget(clientX, clientY, pendingEffect = game.pendingEffect) {
@@ -443,6 +468,23 @@ export function createDuelPointerHandlers(deps) {
     return oppMonsters.filter(Boolean).length >= 2 && myMonsters.some((fieldCard) => !fieldCard);
   }
 
+  function canSpecialSummonFluteDragon(card) {
+    if ((game?.fluteDragonSummonsRemaining?.me || 0) <= 0) return false;
+    if (!card || card.type !== 'monster') return false;
+    if (NON_NORMAL_SUMMON_MONSTER_IDS.has(card.id)) return false;
+    const race = String(card.race || '').toLowerCase();
+    if (!race.includes('rồng') && !race.includes('dragon')) return false;
+    const myMonsters = game?.field?.me?.mon || [];
+    return myMonsters.some((fieldCard) => !fieldCard);
+  }
+
+  function canSpecialSummonCloneDragon(card) {
+    if (card?.id !== 'm-clone-dragon') return false;
+    if (!game?.summonedMonsterThisTurn?.me) return false;
+    const myMonsters = game?.field?.me?.mon || [];
+    return myMonsters.some((fieldCard) => !fieldCard);
+  }
+
   function canDragMonsterCard(card) {
     if (
       !card
@@ -476,6 +518,12 @@ export function createDuelPointerHandlers(deps) {
     if (canSpecialSummonBurningDragon(card)) {
       return true;
     }
+    if (canSpecialSummonFluteDragon(card)) {
+      return true;
+    }
+    if (canSpecialSummonCloneDragon(card)) {
+      return true;
+    }
     if (game.normalSummonUsed?.me && card.id !== HORAKHTY_ID) return false;
 
     const required = getRequiredTributes(card);
@@ -499,6 +547,12 @@ export function createDuelPointerHandlers(deps) {
       return !monsters[index];
     }
     if (canSpecialSummonBurningDragon(card)) {
+      return !monsters[index];
+    }
+    if (canSpecialSummonFluteDragon(card)) {
+      return !monsters[index];
+    }
+    if (canSpecialSummonCloneDragon(card)) {
       return !monsters[index];
     }
     const required = getRequiredTributes(card);
@@ -806,6 +860,35 @@ export function createDuelPointerHandlers(deps) {
     if (
       who === 'me'
       && kind === 'mon'
+      && canEquipUnionMonster(game, card)
+      && game?.turn === 'me'
+      && isMainPhase(game.phaseIndex)
+      && !game.busy
+      && !game.over
+      && game.chain?.status === 'closed'
+      && !game.pendingEffect
+      && !event.target.closest('.duel-field-monster__inspect, .duel-field-monster__position')
+    ) {
+      const source = event.currentTarget.querySelector('.duel-field-monster, .card');
+      if (source) {
+        attackPointerRef.current = {
+          kind: 'union-equip',
+          pointerId: event.pointerId,
+          sourceInstanceId: card.instance_id,
+          card,
+          zoneIndex: index,
+          sourceRect: source.getBoundingClientRect(),
+          startX: event.clientX,
+          startY: event.clientY,
+          active: false
+        };
+        return;
+      }
+    }
+
+    if (
+      who === 'me'
+      && kind === 'mon'
       && canMonsterChangeBattlePosition(card)
       && !event.target.closest(
         '.duel-field-monster__inspect, .duel-field-monster__position'
@@ -937,8 +1020,24 @@ export function createDuelPointerHandlers(deps) {
     const dragX = event.clientX / z;
     const dragY = event.clientY / z;
 
+    if (pointer.kind === 'union-equip') {
+      const unionTarget = getUnionEquipDropTarget(event.clientX, event.clientY, pointer.card);
+      setAttackDrag({
+        ...pointer,
+        clientX: dragX,
+        clientY: dragY,
+        targetZoneKey: unionTarget?.zoneKey || null,
+        directTarget: false
+      });
+      event.preventDefault();
+      return;
+    }
+
     if (pointer.kind === 'spell-trap-place' || pointer.kind === 'monster-place') {
-      const target = pointer.kind === 'monster-place'
+      const unionTarget = pointer.kind === 'monster-place'
+        ? getUnionEquipDropTarget(event.clientX, event.clientY, pointer.card)
+        : null;
+      const target = unionTarget || (pointer.kind === 'monster-place'
         ? getMonsterZoneDropTarget(
           event.clientX,
           event.clientY,
@@ -948,12 +1047,15 @@ export function createDuelPointerHandlers(deps) {
           event.clientX,
           event.clientY,
           pointer.card
-        );
+        ));
+      const showUnionArrow = pointer.kind === 'monster-place'
+        && canEquipUnionMonster(game, pointer.card);
       setAttackDrag({
         ...pointer,
         clientX: dragX,
         clientY: dragY,
         targetZoneKey: target?.zoneKey || null,
+        showArrow: showUnionArrow,
         directTarget: false
       });
       event.preventDefault();
@@ -1110,7 +1212,47 @@ export function createDuelPointerHandlers(deps) {
     const pointer = attackPointerRef.current;
     if (!pointer || pointer.pointerId !== event.pointerId) return;
     const activeDrag = pointer.active;
+    if (pointer.kind === 'union-equip') {
+      const unionTarget = activeDrag
+        ? getUnionEquipDropTarget(event.clientX, event.clientY, pointer.card)
+        : null;
+      clearAttackPointer(event.pointerId);
+      if (!activeDrag) return;
+      suppressAttackClickRef.current = true;
+      window.setTimeout(() => {
+        suppressAttackClickRef.current = false;
+      }, 0);
+      if (unionTarget) {
+        dispatch({ type: 'uiClearSelection' });
+        sendServerAction({
+          type: 'union_effect',
+          mode: 'equip',
+          source_instance_id: pointer.sourceInstanceId,
+          target_instance_id: unionTarget.instanceId
+        });
+      }
+      return;
+    }
+
     if (pointer.kind === 'monster-place') {
+      const unionTarget = activeDrag
+        ? getUnionEquipDropTarget(event.clientX, event.clientY, pointer.card)
+        : null;
+      if (unionTarget) {
+        clearAttackPointer(event.pointerId);
+        suppressAttackClickRef.current = true;
+        window.setTimeout(() => {
+          suppressAttackClickRef.current = false;
+        }, 0);
+        dispatch({ type: 'uiClearSelection' });
+        sendServerAction({
+          type: 'union_effect',
+          mode: 'equip',
+          source_instance_id: pointer.sourceInstanceId,
+          target_instance_id: unionTarget.instanceId
+        });
+        return;
+      }
       const target = activeDrag
         ? getMonsterZoneDropTarget(
           event.clientX,
@@ -1172,7 +1314,11 @@ export function createDuelPointerHandlers(deps) {
       const monsters = game?.field?.me?.mon || [];
       const isKaiserVorseSpecial = pointer.card?.id === 'm-kaiser-vorse-raider' && !monsters.some(Boolean);
       const isBurningDragonSpecial = canSpecialSummonBurningDragon(pointer.card);
-      const required = (isKaiserVorseSpecial || isBurningDragonSpecial) ? 0 : getRequiredTributes(pointer.card);
+      const isCloneDragonSpecial = canSpecialSummonCloneDragon(pointer.card);
+      const isFluteDragonSpecial = !isBurningDragonSpecial && !isCloneDragonSpecial && canSpecialSummonFluteDragon(pointer.card);
+      const required = (isKaiserVorseSpecial || isBurningDragonSpecial || isCloneDragonSpecial || isFluteDragonSpecial)
+        ? 0
+        : getRequiredTributes(pointer.card);
 
       dispatch({ type: 'uiClearSelection' });
       setMonsterDropChoice({
@@ -1185,7 +1331,11 @@ export function createDuelPointerHandlers(deps) {
           ? { specialSummon: 'kaiser-vorse' }
           : isBurningDragonSpecial
             ? { specialSummon: 'burning-dragon' }
-            : {})
+            : isCloneDragonSpecial
+              ? { specialSummon: 'clone-dragon' }
+              : isFluteDragonSpecial
+                ? { specialSummon: 'flute-dragon' }
+                : {})
       });
       return;
     }
@@ -1258,6 +1408,32 @@ export function createDuelPointerHandlers(deps) {
             zoneIndex: target.index
           });
         } else {
+          if (pointer.card.id === 's-summon-dice') {
+            const hasEnoughLp = (game?.lp?.me ?? 0) > 500;
+            const hasEmptyMonsterZone = (game?.field?.me?.mon || []).some((slot) => !slot);
+            if (!hasEnoughLp || !hasEmptyMonsterZone) {
+              setAttackWarningBubble({
+                id: `${pointer.sourceInstanceId}-${Date.now()}`,
+                sourceInstanceId: pointer.sourceInstanceId,
+                message: 'Không thỏa điều kiện',
+                fading: false
+              });
+              return;
+            }
+          }
+          if (pointer.card.id === 's-the-melody-of-awakening-dragon') {
+            const hasEnoughLp = (game?.lp?.me ?? 0) > 1000;
+            const hasEmptyMonsterZone = (game?.field?.me?.mon || []).some((slot) => !slot);
+            if (!hasEnoughLp || !hasEmptyMonsterZone) {
+              setAttackWarningBubble({
+                id: `${pointer.sourceInstanceId}-${Date.now()}`,
+                sourceInstanceId: pointer.sourceInstanceId,
+                message: 'Không thỏa điều kiện',
+                fading: false
+              });
+              return;
+            }
+          }
           if (pointer.card.id === 's-dimension-fusion') {
             const hasEnoughLp = (game?.lp?.me ?? 0) >= 2000;
             const hasEmptyMonsterZone = (game?.field?.me?.mon || []).some((slot) => !slot);

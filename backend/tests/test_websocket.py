@@ -31,6 +31,9 @@ class _FakeConn:
     def cursor(self):
         return _FakeCursor(self.users_by_id)
 
+    def commit(self):
+        return None
+
 
 class _FakeCursor:
     def __init__(self, users_by_id):
@@ -53,6 +56,7 @@ class _FakeCursor:
                     Wins=0,
                     Losses=0,
                     SelectedCharacterId=user["selected_character_id"],
+                    SelectedAvatarId=user.get("selected_avatar_id"),
                 )
             else:
                 self._row = None

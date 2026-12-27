@@ -87,6 +87,12 @@ function StartPage() {
           return;
         }
         setUsername(result.user.player_name || result.user.username);
+        try {
+          window.sessionStorage.setItem(
+            'yugioh_needs_character_selection',
+            result.user.needs_character_selection ? 'true' : 'false'
+          );
+        } catch {}
         setServerStatus('online');
       })
       .catch((error) => {

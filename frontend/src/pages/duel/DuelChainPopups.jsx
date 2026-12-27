@@ -374,6 +374,60 @@ export default function DuelChainPopups({
                   />
                 );
               }
+              const solidDragonOption = hasAiLink && latestLinkPlayer === 'ai'
+                ? visibleChainOptions.find((option) => {
+                  const sourceCard = allKnownCards.find(
+                    (card) => card?.instance_id === option.source_instance_id
+                  );
+                  return (sourceCard?.id || option.card_id) === 'm-blue-eyes-solid-dragon';
+                })
+                : null;
+              if (solidDragonOption) {
+                return createPortal(
+                  <div className="duel-night-assailant-overlay">
+                    <section
+                      role="dialog"
+                      aria-modal="true"
+                      aria-labelledby="solid-dragon-chain-title"
+                      className="duel-night-assailant-popup"
+                    >
+                      <span className="duel-night-assailant-popup__eyebrow">
+                        RỒNG TRẮNG MẮT XANH THỂ RẮN
+                      </span>
+                      <h2
+                        id="solid-dragon-chain-title"
+                        className="duel-night-assailant-popup__title"
+                      >
+                        Bạn có muốn kích hoạt hiệu ứng của lá bài này không?
+                      </h2>
+                      <div className="duel-card-picker__actions">
+                        <button
+                          type="button"
+                          className="btn btn--sm duel-card-picker__secondary"
+                          disabled={game.busy || game.chain.priority_player !== 'player'}
+                          onClick={() => handleAction({ type: 'passChain' })}
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--sm btn--gold duel-night-assailant-popup__confirm"
+                          disabled={game.busy}
+                          onClick={() => activateEffect(
+                            solidDragonOption.source_instance_id,
+                            solidDragonOption.effect_id,
+                            solidDragonOption.target_instance_ids || [],
+                            { autoPassChain: true }
+                          )}
+                        >
+                          Xác nhận
+                        </button>
+                      </div>
+                    </section>
+                  </div>,
+                  document.body
+                );
+              }
               const sevenToolsOption = hasAiLink && latestLinkPlayer === 'ai'
                 ? visibleChainOptions.find((option) => {
                   const sourceCard = allKnownCards.find(

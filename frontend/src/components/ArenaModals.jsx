@@ -224,9 +224,9 @@ export function RoomCodeModal({ open, onClose, onConfirm }) {
 }
 
 const CHARACTER_AVATARS = {
-  'kaiba-seto': '/assets/images/hero/kaiba-seto.png',
-  'muto-yugi': '/assets/images/hero/muto-yugi.png',
-  'jonouchi-katsuya': '/assets/images/hero/jonouchi-katsuya.png'
+  'kaiba-seto': '/assets/images/hero/kaiba-seto.webp',
+  'muto-yugi': '/assets/images/hero/muto-yugi.webp',
+  'jonouchi-katsuya': '/assets/images/hero/jonouchi-katsuya.webp'
 };
 
 function formatBattleReportTime(value) {
@@ -330,7 +330,7 @@ export function BattleReportModal({ open, onClose, onReplay }) {
                   ? 'WIN'
                   : (outcome === 'lose' ? 'LOSE' : 'DRAW');
                 const avatarSrc = CHARACTER_AVATARS[report.opponent_character_id]
-                  || '/assets/images/hero/muto-yugi.png';
+                  || '/assets/images/hero/muto-yugi.webp';
                 return (
                   <li key={report.id} className={`arena-report__item arena-report__item--${outcome}`}>
                     <span className={`arena-report__outcome arena-report__outcome--${outcome}`}>

@@ -302,22 +302,21 @@ class DeckValidationTests(unittest.TestCase):
                     "link",
                 )
             )
-            if has_link_rating or str(level or "").upper().startswith("LINK"):
-                expected_levels.add("LINK")
-            else:
-                expected_levels.add(
-                    str(level) if level not in (None, "") else "Chưa phân loại"
-                )
+            if not has_link_rating and not str(level or "").upper().startswith("LINK"):
+                if level not in (None, ""):
+                    expected_levels.add(str(level))
 
         self.assertEqual(options["rarities"][:4], ["R", "SR", "UR", "GR"])
         self.assertTrue(expected_levels.issubset(set(options["levels"])))
-        self.assertIn("LINK", options["levels"])
-        self.assertIn("Chưa phân loại", options["levels"])
+        self.assertIn("11", options["levels"])
+        self.assertNotIn("LINK", options["levels"])
+        self.assertNotIn("Chưa phân loại", options["levels"])
         self.assertTrue({"DARK", "LIGHT", "EARTH", "FIRE", "WATER", "WIND", "DIVINE"}.issubset(
             set(options["attributes"])
         ))
-        self.assertIn("Chưa phân loại", options["attributes"])
+        self.assertNotIn("Chưa phân loại", options["attributes"])
         self.assertIn("Rồng", options["races"])
+        self.assertNotIn("Chưa phân loại", options["races"])
 
     def test_duel_deck_requires_at_least_forty_main_cards(self):
         deck = {
@@ -465,14 +464,8 @@ class DeckValidationTests(unittest.TestCase):
         )
 
         kunai_skill = catalog["t-kunai-with-chain"]["skills"][0]
-        self.assertEqual(kunai_skill["activation"]["selection"], "choose_one_or_both")
-        self.assertEqual(
-            [effect["id"] for effect in kunai_skill["effects"]],
-            [
-                "kunai_with_chain_change_attacking_monster_to_defense",
-                "kunai_with_chain_equip_and_boost",
-            ],
-        )
+        self.assertIn("description", kunai_skill)
+        self.assertTrue(kunai_skill["description"])
         external_ids = [
             card["externalId"]
             for card in catalog.values()

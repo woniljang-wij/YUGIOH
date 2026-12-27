@@ -1,11 +1,6 @@
 /* ------------------------------------------------------------
    Giao diện bàn đấu tham chiếu - nền full-screen và bố cục tĩnh
    ------------------------------------------------------------ */
-/* Tạm gỡ ảnh nền bàn đấu theo yêu cầu */
-.duel .bg-image--duel{
-  display:none;
-  background-image:none;
-}
 .duel .bg-layer{
   z-index:-2;
   background:
@@ -521,7 +516,7 @@
 .duel-night-assailant-overlay{
   position:fixed;
   inset:0;
-  z-index:1150;
+  z-index:2000;
   display:grid;
   place-items:center;
   padding:16px;

@@ -41,7 +41,7 @@ class RenameCardTests(unittest.TestCase):
         self.assertEqual(INVENTORY_ITEMS["rename_card"]["name"], "Thẻ Đổi Tên")
         self.assertEqual(
             INVENTORY_ITEMS["rename_card"]["image"],
-            "assets/images/items/rename-card.png",
+            "assets/images/items/rename-card.webp",
         )
         self.assertFalse(INVENTORY_ITEMS["rename_card"]["usable"])
 

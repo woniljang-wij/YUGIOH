@@ -47,7 +47,11 @@ class MissionPeriodTests(unittest.TestCase):
     def test_mission_and_chest_rewards_match_the_feature_specification(self):
         self.assertEqual(
             [MISSION_REWARDS[key]["target"] for key in MISSION_REWARDS],
-            [1, 1, 1, 10, 5],
+            [1, 1, 1, 1, 5],
+        )
+        self.assertEqual(
+            [(kind, amount) for kind, amount in MISSION_REWARDS["daily_ai_duel"]["rewards"]],
+            [("gold", 3000), ("activity_points", 50)],
         )
         self.assertEqual(
             [chest["threshold"] for chest in ACTIVITY_CHESTS],
@@ -76,7 +80,7 @@ class MissionPeriodTests(unittest.TestCase):
         )
         self.assertEqual(
             rewards[1]["image"],
-            "assets/images/progression/activity-points.png",
+            "assets/images/progression/activity-points.webp",
         )
 
 
@@ -133,13 +137,21 @@ class MissionEventTests(unittest.TestCase):
             1,
         )
 
-    def test_bulk_pack_purchase_advances_both_pack_missions(self):
+    def test_pack_purchase_and_ai_duel_completion_advance_daily_missions(self):
         cursor = self.Cursor()
         day = date(2026, 11, 6)
 
         _record_mission_event(cursor, 7, "purchase:request-1", "pack_purchase", 10, day)
         self.assertEqual(cursor.progress[(7, "daily_pack", day)], 1)
-        self.assertEqual(cursor.progress[(7, "daily_packs_10", day)], 10)
+        self.assertNotIn((7, "daily_ai_duel", day), cursor.progress)
+
+        self.assertTrue(
+            _record_mission_event(cursor, 7, "ai_duel:match-1", "ai_duel_complete", 1, day)
+        )
+        self.assertFalse(
+            _record_mission_event(cursor, 7, "ai_duel:match-1", "ai_duel_complete", 1, day)
+        )
+        self.assertEqual(cursor.progress[(7, "daily_ai_duel", day)], 1)
 
 
 if __name__ == "__main__":

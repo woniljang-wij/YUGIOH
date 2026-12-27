@@ -70,91 +70,91 @@ INVENTORY_ITEMS = {
     "character_card": {
         "name": "Thẻ bài nhân vật",
         "description": "Dùng để mua bài trong tiệm bài.",
-        "image": "assets/images/items/character-card.png",
+        "image": "assets/images/items/character-card.webp",
         "usable": False,
     },
     "rename_card": {
         "name": "Thẻ Đổi Tên",
         "description": "Dùng để thay đổi tên tài khoản người chơi.",
-        "image": "assets/images/items/rename-card.png",
+        "image": "assets/images/items/rename-card.webp",
         "usable": False,
     },
     "r_fragment": {
         "name": "Mảnh R",
         "description": "Dùng để ghép thành Mảnh SR.",
-        "image": "assets/images/items/r-fragment.png",
+        "image": "assets/images/items/r-fragment.webp",
         "usable": False,
     },
     "sr_fragment": {
         "name": "Mảnh SR",
         "description": "Dùng để ghép thành Mảnh UR.",
-        "image": "assets/images/items/sr-fragment.png",
+        "image": "assets/images/items/sr-fragment.webp",
         "usable": False,
     },
     "ur_fragment": {
         "name": "Mảnh UR",
         "description": "Dùng để ghép thành Mảnh GR.",
-        "image": "assets/images/items/ur-fragment.png",
+        "image": "assets/images/items/ur-fragment.webp",
         "usable": False,
     },
     "gr_fragment": {
         "name": "Mảnh GR",
         "description": "Mảnh cấp cao nhất, không thể ghép tiếp.",
-        "image": "assets/images/items/gr-fragment.png",
+        "image": "assets/images/items/gr-fragment.webp",
         "usable": False,
     },
     "exp": {
         "name": "EXP",
         "description": "Dùng để tăng kinh nghiệm cho tài khoản người chơi.",
-        "image": "assets/images/items/exp.png",
+        "image": "assets/images/items/exp.webp",
         "usable": True,
     },
     "avatar_chibi_yugi_1": {
         "name": "Vua Trò Chơi Tí Hon",
         "description": "Ảnh đại diện Muto Yugi phiên bản Chibi Tinh Nghịch.",
-        "image": "assets/images/avatar/chibiyugi1.png",
+        "image": "assets/images/avatar/chibiyugi1.webp",
         "usable": False,
         "avatar_price": 5000,
     },
     "avatar_chibi_kaiba_1": {
         "name": "Bá Chủ Rồng Trắng",
         "description": "Ảnh đại diện Kaiba Seto phiên bản Chibi Kiêu Hãnh.",
-        "image": "assets/images/avatar/chibikaiba1.png",
+        "image": "assets/images/avatar/chibikaiba1.webp",
         "usable": False,
         "avatar_price": 5000,
     },
     "avatar_chibi_jonouchi_1": {
         "name": "Chiến Binh Rực Lửa",
         "description": "Ảnh đại diện Jonouchi Katsuya phiên bản Chibi Nhiệt Huyết.",
-        "image": "assets/images/avatar/chibijonouchi.png",
+        "image": "assets/images/avatar/chibijonouchi.webp",
         "usable": False,
         "avatar_price": 5000,
     },
     "avatar_chibi_yugi_2": {
         "name": "Pharaoh Ngàn Năm",
         "description": "Ảnh đại diện Muto Yugi phiên bản Chibi Huyền Thoại.",
-        "image": "assets/images/avatar/chibiyugi2.png",
+        "image": "assets/images/avatar/chibiyugi2.webp",
         "usable": False,
         "avatar_price": 8000,
     },
     "avatar_chibi_kaiba_2": {
         "name": "Đế Vương Bạch Long",
         "description": "Ảnh đại diện Kaiba Seto phiên bản Chibi Bá Đạo.",
-        "image": "assets/images/avatar/chibikaiba2.png",
+        "image": "assets/images/avatar/chibikaiba2.webp",
         "usable": False,
         "avatar_price": 8000,
     },
     "avatar_chibi_jonouchi_2": {
         "name": "Hiệp Sĩ Rồng Đỏ",
         "description": "Ảnh đại diện Jonouchi Katsuya phiên bản Chibi Bất Bại.",
-        "image": "assets/images/avatar/chibijonouchi2.png",
+        "image": "assets/images/avatar/chibijonouchi2.webp",
         "usable": False,
         "avatar_price": 8000,
     },
     "avatar_kuriboh_1": {
         "name": "Kuriboh Tinh Nghịch",
         "description": "Ảnh đại diện Kuriboh phiên bản Chibi Tinh Nghịch.",
-        "image": "assets/images/avatar/chibikuriboh.png",
+        "image": "assets/images/avatar/chibikuriboh.webp",
         "usable": False,
         "avatar_price": 5000,
     },
@@ -265,36 +265,36 @@ MAX_RENAME_CARD_PURCHASE = 2147483
 BUSINESS_TIMEZONE = timezone(timedelta(hours=7), name="Asia/Ho_Chi_Minh")
 ONLINE_HEARTBEAT_MAX_GAP_SECONDS = 90
 ATTENDANCE_REWARDS = {
-    "gold": {"name": "Vàng", "image": "assets/images/currency/gold.png"},
-    "gems": {"name": "Gem", "image": "assets/images/currency/gem.png"},
+    "gold": {"name": "Vàng", "image": "assets/images/currency/gold.webp"},
+    "gems": {"name": "Gem", "image": "assets/images/currency/gem.webp"},
     "character_card": {
         "name": "Thẻ bài nhân vật",
-        "image": "assets/images/items/character-card.png",
+        "image": "assets/images/items/character-card.webp",
     },
     "rename_card": {
         "name": INVENTORY_ITEMS["rename_card"]["name"],
         "image": INVENTORY_ITEMS["rename_card"]["image"],
     },
-    "exp": {"name": "EXP", "image": "assets/images/items/exp.png"},
+    "exp": {"name": "EXP", "image": "assets/images/items/exp.webp"},
 }
 MONTHLY_ATTENDANCE_CYCLE = (
-    ("gold", 100),
-    ("gems", 50),
+    ("gold", 2000),
+    ("gems", 100),
     ("character_card", 5),
     ("exp", 10),
 )
 ONLINE_ATTENDANCE_MILESTONES = (
     {"minutes": 5, "rewards": (("gold", 400),)},
-    {"minutes": 10, "rewards": (("gold", 400),)},
-    {"minutes": 20, "rewards": (("gold", 400),)},
-    {"minutes": 30, "rewards": (("gold", 400),)},
+    {"minutes": 10, "rewards": (("gold", 600),)},
+    {"minutes": 20, "rewards": (("gold", 800),)},
+    {"minutes": 30, "rewards": (("gold", 1000),)},
     {
         "minutes": 60,
         "rewards": (
-            ("gold", 1000),
+            ("gold", 2000),
             ("gems", 500),
             ("character_card", 10),
-            ("exp", 10),
+            ("exp", 20),
         ),
     },
 )
@@ -320,12 +320,12 @@ MISSION_REWARDS = {
         "cycle": "daily",
         "rewards": (("character_card", 5), ("activity_points", 30)),
     },
-    "daily_packs_10": {
-        "name": "Mua nhiều gói bài",
-        "description": "Mua thành công 10 gói bài.",
-        "target": 10,
+    "daily_ai_duel": {
+        "name": "Đấu với máy",
+        "description": "Hoàn thành 1 trận đấu với máy.",
+        "target": 1,
         "cycle": "daily",
-        "rewards": (("gold", 2500), ("activity_points", 50)),
+        "rewards": (("gold", 3000), ("activity_points", 50)),
     },
     "weekly_attendance": {
         "name": "Điểm danh tuần",
@@ -352,7 +352,7 @@ QUEST_REWARD_DEFINITIONS = {
     },
     "activity_points": {
         "name": "Điểm năng động",
-        "image": "assets/images/progression/activity-points.png",
+        "image": "assets/images/progression/activity-points.webp",
     },
 }
 ACTIVITY_CHESTS = (
@@ -501,7 +501,7 @@ def prevent_html_page_caching(response):
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
     elif request.path.startswith("/assets/images/") and response.status_code == 200:
-        response.headers["Cache-Control"] = "public, max-age=86400"
+        response.headers["Cache-Control"] = "public, max-age=604800"
     return response
 
 
@@ -675,10 +675,28 @@ def _ensure_schema():
                 """
                 IF COL_LENGTH(N'dbo.Users', N'Gold') IS NULL
                     ALTER TABLE dbo.Users ADD Gold BIGINT NOT NULL
-                        CONSTRAINT DF_Users_Gold DEFAULT (103000) WITH VALUES;
+                        CONSTRAINT DF_Users_Gold DEFAULT (0) WITH VALUES;
                 IF COL_LENGTH(N'dbo.Users', N'Gems') IS NULL
                     ALTER TABLE dbo.Users ADD Gems INT NOT NULL
-                        CONSTRAINT DF_Users_Gems DEFAULT (3500) WITH VALUES;
+                        CONSTRAINT DF_Users_Gems DEFAULT (0) WITH VALUES;
+                IF EXISTS (
+                    SELECT 1 FROM sys.default_constraints
+                    WHERE name = N'DF_Users_Gold' AND parent_object_id = OBJECT_ID(N'dbo.Users')
+                      AND definition <> N'((0))'
+                )
+                BEGIN
+                    ALTER TABLE dbo.Users DROP CONSTRAINT DF_Users_Gold;
+                    ALTER TABLE dbo.Users ADD CONSTRAINT DF_Users_Gold DEFAULT (0) FOR Gold;
+                END;
+                IF EXISTS (
+                    SELECT 1 FROM sys.default_constraints
+                    WHERE name = N'DF_Users_Gems' AND parent_object_id = OBJECT_ID(N'dbo.Users')
+                      AND definition <> N'((0))'
+                )
+                BEGIN
+                    ALTER TABLE dbo.Users DROP CONSTRAINT DF_Users_Gems;
+                    ALTER TABLE dbo.Users ADD CONSTRAINT DF_Users_Gems DEFAULT (0) FOR Gems;
+                END;
                 IF COL_LENGTH(N'dbo.Users', N'Experience') IS NULL
                     ALTER TABLE dbo.Users ADD Experience BIGINT NOT NULL
                         CONSTRAINT DF_Users_Experience DEFAULT (0) WITH VALUES;
@@ -1237,7 +1255,7 @@ def _shop_pack_card_price(definition, card):
 
 def _deck_filter_options(catalog):
     rarities = {"R", "SR", "UR", "GR"}
-    levels = {"LINK"}
+    levels = {str(level) for level in range(1, 13)}
     attributes = {"DIVINE"}
     races = set()
     rarity_aliases = {
@@ -1259,13 +1277,15 @@ def _deck_filter_options(catalog):
             or card.get("link_value")
             or card.get("link")
         )
-        if link_rating is not None or str(level or "").upper().startswith("LINK"):
-            levels.add("LINK")
-        else:
-            levels.add(str(level) if level not in (None, "") else "Chưa phân loại")
+        if link_rating is None and not str(level or "").upper().startswith("LINK"):
+            if level not in (None, ""):
+                levels.add(str(level))
 
-        attributes.add(card.get("attribute") or "Chưa phân loại")
-        races.add(card.get("race") or "Chưa phân loại")
+        if card.get("attribute"):
+            attributes.add(card["attribute"])
+        race = card.get("race")
+        if race and race != "Chưa phân loại":
+            races.add(race)
 
     return {
         "rarities": sorted(rarities, key=lambda value: (
@@ -1275,10 +1295,9 @@ def _deck_filter_options(catalog):
             value,
         )),
         "levels": sorted(
-            levels - {"LINK", "Chưa phân loại"},
+            levels - {"Chưa phân loại"},
             key=lambda value: (not value.isdigit(), int(value) if value.isdigit() else value),
-        ) + (["LINK"] if "LINK" in levels else [])
-        + (["Chưa phân loại"] if "Chưa phân loại" in levels else []),
+        ),
         "attributes": sorted(attributes),
         "races": sorted(races, key=str.casefold),
     }
@@ -1921,11 +1940,7 @@ def _mailbox_snapshot(cursor, user_id, business_now=None):
     unclaimed_count = sum(
         1 for item in mails if not item["is_claimed"] and item["rewards"]
     )
-    badge_count = sum(
-        1
-        for item in mails
-        if (not item["is_read"]) or (not item["is_claimed"] and item["rewards"])
-    )
+    badge_count = unread_count
     return {
         "mails": mails,
         "total_count": len(mails),
@@ -2014,7 +2029,7 @@ def _upsert_mission_progress(cursor, user_id, mission_id, business_date, amount)
 
 
 def _record_mission_event(cursor, user_id, event_key, event_type, quantity, business_date):
-    if event_type not in {"login", "attendance", "pack_purchase"} or quantity < 1:
+    if event_type not in {"login", "attendance", "pack_purchase", "ai_duel_complete"} or quantity < 1:
         raise ValueError("Sự kiện nhiệm vụ không hợp lệ.")
     existing = cursor.execute(
         """
@@ -2044,10 +2059,30 @@ def _record_mission_event(cursor, user_id, event_key, event_type, quantity, busi
     elif event_type == "attendance":
         _upsert_mission_progress(cursor, user_id, "daily_attendance", business_date, 1)
         _upsert_mission_progress(cursor, user_id, "weekly_attendance", business_date, 1)
+    elif event_type == "ai_duel_complete":
+        _upsert_mission_progress(cursor, user_id, "daily_ai_duel", business_date, 1)
     else:
         _upsert_mission_progress(cursor, user_id, "daily_pack", business_date, 1)
-        _upsert_mission_progress(cursor, user_id, "daily_packs_10", business_date, quantity)
     return True
+
+
+def _record_ai_duel_mission_completion(user_id, match_id):
+    """Chỉ ghi nhận nhiệm vụ Đấu với máy khi trận kết thúc hợp lệ (thắng, thua hoặc đầu hàng)."""
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            _record_mission_event(
+                cursor,
+                int(user_id),
+                f"ai_duel:{match_id}",
+                "ai_duel_complete",
+                1,
+                _business_datetime().date(),
+            )
+            connection.commit()
+    except Exception as error:
+        app.logger.warning("Could not record AI duel mission for user %s: %s", user_id, error)
 
 
 def _add_activity_points(cursor, user_id, business_date, amount):
@@ -2728,6 +2763,7 @@ def _build_duel_ai_deck(catalog):
                 "s-dark-magic-attack",
                 "s-sages-stone",
                 "s-dark-burning-attack",
+                "s-dark-burning-magic",
                 "s-bond-between-teacher-and-student",
             ),
         },
@@ -3004,6 +3040,12 @@ def _public_duel_card(state, card, viewer):
         }
     public_card = deepcopy(card)
     if (
+        card.get("card_id") == "m-blue-eyes-alternative-white-dragon"
+        and public_zone in {"monster_zone", "graveyard"}
+        and not card.get("face_down", False)
+    ):
+        public_card["name"] = "Rồng Trắng Mắt Xanh"
+    if (
         card.get("category") in {"monster", "fusion"}
         and public_zone == "monster_zone"
     ):
@@ -3013,6 +3055,26 @@ def _public_duel_card(state, card, viewer):
     else:
         public_card.pop("current_atk", None)
         public_card.pop("current_def", None)
+    if (
+        not card.get("face_down", False)
+        and isinstance(card.get("clone_dragon_original_values"), dict)
+    ):
+        orig_vals = card["clone_dragon_original_values"].get("values") or {}
+        public_card["clone_dragon_copied"] = True
+        public_card["clone_dragon_original"] = {
+            "id": orig_vals.get("card_id") or "m-clone-dragon",
+            "name": orig_vals.get("name") or "Rồng Vô Tính",
+            "image": orig_vals.get("image"),
+            "level": orig_vals.get("level", 4),
+            "attribute": orig_vals.get("attribute", "LIGHT"),
+            "race": orig_vals.get("race", "Rồng"),
+            "rarity": orig_vals.get("rarity", "UR"),
+            "monsterType": orig_vals.get("monster_type", "Hiệu quả"),
+            "keyword": orig_vals.get("keyword", "Rồng"),
+            "description": orig_vals.get("description", ""),
+            "atk": orig_vals.get("atk", 0),
+            "def": orig_vals.get("def", 0),
+        }
     if (
         card.get("controller") == viewer
         and not card.get("face_down", False)
@@ -3092,6 +3154,58 @@ def _public_duel_card(state, card, viewer):
                 "effect_id": "banish_monster",
                 "requires_target": True,
                 "valid_target_instance_ids": opponent_monster_ids,
+            }
+        ]
+    elif (
+        found_card
+        and found_card[1] == "monster_zone"
+        and found_card[0] == viewer
+        and state.get("turn_player") == viewer
+        and card.get("card_id") == "m-blue-eyes-alternative-white-dragon"
+        and not card.get("face_down", False)
+        and not card.get("monster_effects_negated", False)
+        and state.get("chain", {}).get("status") == "closed"
+        and state.get("phase") in {"main1", "main2"}
+        and state.get("effect_uses", {}).get(
+            f"{card['instance_id']}:m-blue-eyes-alternative-white-dragon"
+        ) != state["turn"]
+        and card["instance_id"] not in state.get("attacked", {}).get(viewer, [])
+        and opponent_monster_ids
+        and not is_equipped_with_nibelungs_ring(state, card["instance_id"])
+    ):
+        public_card["effect_options"] = [
+            {
+                "effect_id": "activate",
+                "requires_target": True,
+                "valid_target_instance_ids": opponent_monster_ids,
+            }
+        ]
+    elif (
+        found_card
+        and found_card[1] == "monster_zone"
+        and found_card[0] == viewer
+        and state.get("turn_player") == viewer
+        and card.get("card_id") == "m-blue-flame-swordsman"
+        and not card.get("face_down", False)
+        and not card.get("monster_effects_negated", False)
+        and state.get("chain", {}).get("status") == "closed"
+        and state.get("phase") == "battle"
+        and state.get("effect_uses", {}).get(
+            f"{viewer}:m-blue-flame-swordsman:{card['instance_id']}"
+        ) != state.get("turn")
+        and current_stats(state, card["instance_id"])["atk"] >= 600
+        and any(
+            m
+            and not m.get("face_down", False)
+            and m.get("instance_id") != card["instance_id"]
+            for m in state["players"][viewer]["monster_zone"]
+        )
+        and not is_equipped_with_nibelungs_ring(state, card["instance_id"])
+    ):
+        public_card["effect_options"] = [
+            {
+                "effect_id": "activate",
+                "requires_target": False,
             }
         ]
     return public_card
@@ -3208,6 +3322,18 @@ def _public_duel_state(
         "phase": state["phase"],
         "drawn_this_turn": state["drawn_this_turn"],
         "normal_summon_used": deepcopy(state["normal_summon_used"]),
+        "summoned_monster_this_turn": {
+            side: (state.get("summoned_monster_turn", {}).get(side) == state["turn"])
+            for side in ("player", "ai")
+        },
+        "flute_dragon_summons_remaining": {
+            side: (
+                int(state.get("flute_dragon_summons", {}).get(side, {}).get("remaining", 0))
+                if state.get("flute_dragon_summons", {}).get(side, {}).get("turn") == state["turn"]
+                else 0
+            )
+            for side in ("player", "ai")
+        },
         "players": players,
         "chain": chain,
         "stat_modifiers": deepcopy(state["stat_modifiers"]),
@@ -3226,6 +3352,7 @@ def _public_duel_state(
         "pending_battle": deepcopy(state.get("pending_battle")),
         "last_dice_roll": deepcopy(state.get("last_dice_roll")),
         "last_coin_toss": deepcopy(state.get("last_coin_toss")),
+        "last_resolved_chain": deepcopy(state.get("last_resolved_chain")),
         "last_slifer_triggers": [
             {
                 **{key: value for key, value in entry.items() if key != "monster"},
@@ -3259,6 +3386,8 @@ def _public_duel_state(
             for entry in state.get("last_cyber_jar_events", [])
         ],
         "last_catapult_fireballs": deepcopy(state.get("last_catapult_fireballs", [])),
+        "last_clone_dragon_copy_events": deepcopy(state.get("last_clone_dragon_copy_events", [])),
+        "last_burst_stream_events": deepcopy(state.get("last_burst_stream_events", [])),
         "last_giant_germ_events": deepcopy(state.get("last_giant_germ_events", [])),
         "last_kunai_chain_events": deepcopy(state.get("last_kunai_chain_events", [])),
         "last_grave_reveal_events": [
@@ -3355,6 +3484,19 @@ def _public_duel_state(
         "last_black_luster_triggers": deepcopy(
             state.get("last_black_luster_triggers", [])
         ),
+        "last_hand_reveal_events": [
+            {
+                **{key: value for key, value in entry.items() if key != "card"},
+                "card": _public_duel_card(
+                    state,
+                    {**entry["card"], "face_down": False},
+                    viewer=viewer_side,
+                )
+                if isinstance(entry.get("card"), dict)
+                else None,
+            }
+            for entry in state.get("last_hand_reveal_events", [])
+        ],
         "last_chaos_emperor_triggers": deepcopy(
             state.get("last_chaos_emperor_triggers", [])
         ),
@@ -3386,6 +3528,91 @@ def _public_duel_state(
             }
             for entry in state.get("last_nibelung_draw_events", [])
         ],
+        "dangerous_machine_seq": int(state.get("dangerous_machine_seq") or 0),
+        "last_dangerous_machine_events": [
+            {
+                "seq": entry.get("seq"),
+                "player": entry.get("player"),
+                "source_instance_id": entry.get("source_instance_id"),
+                "zone_index": entry.get("zone_index"),
+                "roll": entry.get("roll"),
+                "outcome": entry.get("outcome"),
+                "affected_instance_ids": list(entry.get("affected_instance_ids") or []),
+                "affected_zone_kind": entry.get("affected_zone_kind"),
+                "affected_zone_index": entry.get("affected_zone_index"),
+            }
+            for entry in state.get("last_dangerous_machine_events", [])
+        ],
+        "solid_dragon_negate_seq": int(state.get("solid_dragon_negate_seq") or 0),
+        "last_solid_dragon_negate_events": [
+            {
+                "seq": entry.get("seq"),
+                "player": entry.get("player"),
+                "source_instance_id": entry.get("source_instance_id"),
+                "source_zone_index": entry.get("source_zone_index"),
+                "auto_triggered": bool(entry.get("auto_triggered", False)),
+                "target_player": entry.get("target_player"),
+                "target_instance_id": entry.get("target_instance_id"),
+                "target_zone_index": entry.get("target_zone_index"),
+            }
+            for entry in state.get("last_solid_dragon_negate_events", [])
+        ],
+        "solid_dragon_return_seq": int(state.get("solid_dragon_return_seq") or 0),
+        "last_solid_dragon_return_events": [
+            {
+                "seq": entry.get("seq"),
+                "player": entry.get("player"),
+                "source_instance_id": entry.get("source_instance_id"),
+                "source_zone_index": entry.get("source_zone_index"),
+                "after_destruction": bool(entry.get("after_destruction", False)),
+                "card": _public_duel_card(state, entry["card"], viewer_side)
+                if entry.get("card")
+                else None,
+            }
+            for entry in state.get("last_solid_dragon_return_events", [])
+        ],
+        "standby_lp_seq": int(state.get("standby_lp_seq") or 0),
+        "last_standby_lp_events": deepcopy(state.get("last_standby_lp_events", [])),
+        "ryko_auto_seq": int(state.get("ryko_auto_seq") or 0),
+        "last_ryko_auto_events": [
+            {
+                "seq": entry.get("seq"),
+                "player": entry.get("player"),
+                "source_instance_id": entry.get("source_instance_id"),
+                "source_zone_index": entry.get("source_zone_index"),
+                "target_player": entry.get("target_player"),
+                "target_zone": entry.get("target_zone"),
+                "target_zone_index": entry.get("target_zone_index"),
+                "target_instance_id": entry.get("target_instance_id"),
+                "destroyed_card": _public_duel_card(
+                    state, entry["destroyed_card"], viewer_side
+                )
+                if entry.get("destroyed_card")
+                else None,
+            }
+            for entry in state.get("last_ryko_auto_events", [])
+        ],
+        "thousand_knives_seq": int(state.get("thousand_knives_seq") or 0),
+        "last_thousand_knives_events": [
+            {
+                "seq": entry.get("seq"),
+                "player": entry.get("player"),
+                "source_instance_id": entry.get("source_instance_id"),
+                "target_player": entry.get("target_player"),
+                "target_zone_index": entry.get("target_zone_index"),
+                "target_instance_id": entry.get("target_instance_id"),
+                "destroyed_card": _public_duel_card(
+                    state, entry["destroyed_card"], viewer_side
+                )
+                if entry.get("destroyed_card")
+                else None,
+            }
+            for entry in state.get("last_thousand_knives_events", [])
+        ],
+        "dark_burning_magic_seq": int(state.get("dark_burning_magic_seq") or 0),
+        "last_dark_burning_magic_events": deepcopy(
+            state.get("last_dark_burning_magic_events", [])
+        ),
         "robbin_goblin_seq": int(state.get("robbin_goblin_seq") or 0),
         "last_robbin_goblin_events": [
             {
@@ -4062,45 +4289,6 @@ class PvPMatchSetupError(Exception):
         self.offending_user_id = offending_user_id
 
 
-_TEMP_TEST_OPENING_CARD_IDS = ()
-_TEMP_TEST_OPENING_GRAVE_CARD_IDS = ()
-
-
-def _prioritize_opening_hand_cards(state, sides=("player",), card_ids=_TEMP_TEST_OPENING_CARD_IDS):
-    """Temporarily move requested test cards from deck (or catalog) into the opening hand."""
-    if state.get("over"):
-        return
-    target_set = set(card_ids)
-    catalog_by_id = None
-    for side in sides:
-        player_state = state["players"][side]
-        hand = player_state["hand"]
-        deck = player_state["deck"]
-        for card_id in card_ids:
-            if any(card.get("card_id") == card_id for card in hand):
-                continue
-            swap_index = next(
-                (i for i, card in enumerate(hand) if card.get("card_id") not in target_set),
-                None,
-            )
-            if swap_index is None:
-                continue
-            deck_index = next(
-                (i for i, card in enumerate(deck) if card.get("card_id") == card_id),
-                None,
-            )
-            if deck_index is not None:
-                hand[swap_index], deck[deck_index] = deck[deck_index], hand[swap_index]
-                continue
-            if catalog_by_id is None:
-                catalog_by_id = {str(card["id"]): card for card in _load_card_catalog()}
-            catalog_card = catalog_by_id.get(card_id)
-            if not catalog_card:
-                continue
-            deck.insert(0, hand[swap_index])
-            hand[swap_index] = _card_instance(catalog_card, side)
-
-
 def _create_pvp_duel_record(left_ref, right_ref):
     left_uid = left_ref["user_id"] if "user_id" in left_ref else left_ref["id"]
     right_uid = right_ref["user_id"] if "user_id" in right_ref else right_ref["id"]
@@ -4150,7 +4338,6 @@ def _create_pvp_duel_record(left_ref, right_ref):
         first_player=first_player,
         mode="pvp",
     )
-    _prioritize_opening_hand_cards(state, sides=("player", "ai"))
     left_deck_num = (left_snap or {}).get("selected_deck_number") or left_deck.get("number")
     right_deck_num = (right_snap or {}).get("selected_deck_number") or right_deck.get("number")
     record = {
@@ -4510,7 +4697,6 @@ def api_duel_start():
             first_player="player",
             mode="ai",
         )
-        _prioritize_opening_hand_cards(state, sides=("player",))
     except DuelRuleError as error:
         return jsonify(error=str(error)), 400
     except AuthConfigurationError as error:
@@ -4575,6 +4761,12 @@ def _serialize_pvp_event(
         **(
             {"target_instance_ids": list(event["target_instance_ids"])}
             if event.get("target_instance_ids")
+            else {}
+        ),
+        **(
+            {"zone_index": event["zone_index"]}
+            if isinstance(event.get("zone_index"), int)
+            and not isinstance(event.get("zone_index"), bool)
             else {}
         ),
         "match": _public_duel_state(
@@ -4960,6 +5152,9 @@ def api_duel_action():
             ):
                 event_attacker_id = prev_pending_battle.get("attacker_instance_id")
                 event_defender_id = prev_pending_battle.get("defender_instance_id")
+            event_zone_index = action.get("zone_index")
+            if not isinstance(event_zone_index, int) or isinstance(event_zone_index, bool):
+                event_zone_index = None
             event_entry = {
                 "version": next_version,
                 "actor_side": actor_side,
@@ -4968,6 +5163,7 @@ def api_duel_action():
                 "defender_instance_id": event_defender_id,
                 "source_instance_id": event_source_id,
                 "target_instance_ids": event_target_ids,
+                "zone_index": event_zone_index,
                 "state": deepcopy(next_state),
             }
             events = match.setdefault("events", [])
@@ -4979,10 +5175,26 @@ def api_duel_action():
         if match.get("mode") == "pvp" and next_state.get("over") and not match.get("battle_report_saved"):
             match["battle_report_saved"] = True
             pvp_report_snapshot = deepcopy(match)
+        ai_mission_completed = False
+        if (
+            match.get("mode") != "pvp"
+            and next_state.get("over")
+            and not match.get("ai_mission_recorded")
+        ):
+            match["ai_mission_recorded"] = True
+            ai_mission_completed = True
         response = {
             "match": _serialize_duel_match_for_user(match, user, side=actor_side),
             "deck_number": _deck_number_for_side(match, actor_side),
             "version": next_version,
+            "ai_step_pending": bool(
+                match.get("mode") != "pvp"
+                and next_state.get("turn_player") == "ai"
+                and isinstance(next_state.get("_pending_ai_turn"), dict)
+                and not next_state.get("over")
+                and not next_state.get("pending_decision")
+                and next_state.get("chain", {}).get("status") == "closed"
+            ),
         }
         is_pvp = match.get("mode") == "pvp"
         if ai_turn_stages:
@@ -5012,6 +5224,8 @@ def api_duel_action():
             args=(pvp_report_snapshot,),
             daemon=True,
         ).start()
+    if ai_mission_completed:
+        _record_ai_duel_mission_completion(user["id"], match_id)
     return jsonify(response)
 
 
@@ -5831,6 +6045,12 @@ def api_deck_card_seen():
 @app.get("/<path:asset>")
 def frontend_asset(asset):
     if asset.startswith("assets/"):
+        asset_path = BACKEND_DIR / asset
+        if not asset_path.is_file() and asset.startswith("assets/images/"):
+            if asset.lower().endswith((".png", ".jpg", ".jpeg")):
+                webp_asset = f"{asset.rsplit('.', 1)[0]}.webp"
+                if (BACKEND_DIR / webp_asset).is_file():
+                    return send_from_directory(BACKEND_DIR, webp_asset)
         return send_from_directory(BACKEND_DIR, asset)
     if asset.startswith("js/"):
         return Response("Legacy frontend scripts have been replaced by the React application.", status=404)
@@ -5861,7 +6081,7 @@ def api_session():
                 """
                 SELECT COUNT(1) AS BadgeCount
                 FROM dbo.PlayerMailbox
-                WHERE UserId = ? AND (IsRead = 0 OR IsClaimed = 0)
+                WHERE UserId = ? AND IsRead = 0
                 """,
                 user["id"],
             ).fetchone()
@@ -5874,7 +6094,8 @@ def api_session():
         return _database_error(error)
 
     if not account or not progress:
-        return jsonify(error="Không tìm thấy tài khoản. Vui lòng đăng nhập lại."), 404
+        session.clear()
+        return jsonify(user=None)
     user["player_name"] = account.PlayerName
     session["player_name"] = account.PlayerName
     character_id = progress["selected_character_id"]
@@ -6777,6 +6998,35 @@ def api_mailbox_list():
         _ensure_schema()
         with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
             cursor = connection.cursor()
+            snapshot = _mailbox_snapshot(cursor, user["id"])
+            connection.commit()
+    except AuthConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except pyodbc.Error as error:
+        return _database_error(error)
+
+    return jsonify(snapshot)
+
+
+@app.post("/api/mailbox/read-all")
+def api_mailbox_read_all():
+    user = _current_user()
+    if not user:
+        return jsonify(error="Phiên đăng nhập không còn hợp lệ."), 401
+
+    try:
+        _ensure_schema()
+        with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                UPDATE dbo.PlayerMailbox
+                SET IsRead = 1,
+                    ReadAtUtc = COALESCE(ReadAtUtc, SYSUTCDATETIME())
+                WHERE UserId = ? AND IsRead = 0
+                """,
+                user["id"],
+            )
             snapshot = _mailbox_snapshot(cursor, user["id"])
             connection.commit()
     except AuthConfigurationError as error:
@@ -7983,6 +8233,7 @@ def api_update_selected_character():
     if not isinstance(character_id, str) or character_id not in CHARACTER_IDS:
         return jsonify(error="Nhân vật được chọn không hợp lệ."), 400
 
+    welcome_gift_sent = False
     try:
         _ensure_schema()
         with pyodbc.connect(_connection_string(DATABASE_NAME), timeout=5) as connection:
@@ -8026,6 +8277,20 @@ def api_update_selected_character():
                     _apply_level_unlocks(
                         cursor, user["id"], 1, user_progress["level"]
                     )
+                welcome_gift_sent = _insert_mailbox_mail(
+                    cursor,
+                    user["id"],
+                    title="Quà cho người mới bắt đầu",
+                    body="Chúc mừng bạn đã gia nhập thế giới Đấu Bài Ma Thuật! Hãy nhận phần quà khởi đầu bên dưới để nhanh chóng xây dựng bộ bài đầu tiên và sẵn sàng thi đấu.",
+                    reward_pairs=(
+                        ("gold", 50000),
+                        ("gems", 1000),
+                        ("character_card", 20),
+                        ("exp", 100),
+                    ),
+                    category="system",
+                    source_key=f"starter_welcome:{user['id']}",
+                )
             else:
                 unlocked = cursor.execute(
                     """
@@ -8057,6 +8322,7 @@ def api_update_selected_character():
         selected_character_id=character_id,
         unlocked_characters=unlocked,
         character_unlock_levels=_character_unlock_levels(starter_id),
+        welcome_gift_sent=welcome_gift_sent,
     )
 
 

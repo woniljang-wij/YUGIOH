@@ -11,7 +11,7 @@ const DEFAULT_ITEM_SHOP_CATALOG = {
     id: DEFAULT_ITEM_ID,
     name: 'Thẻ Đổi Tên',
     description: 'Dùng để thay đổi tên tài khoản người chơi.',
-    image: 'assets/images/items/rename-card.png',
+    image: 'assets/images/items/rename-card.webp',
     unit_price: 500,
     currency: 'gems',
     max_quantity: 2147483,
@@ -50,9 +50,9 @@ async function shopRequest(url, options) {
 
 function currencyMeta(currency) {
   if (currency === 'gold') {
-    return { label: 'Vàng', icon: '/assets/images/currency/gold.png' };
+    return { label: 'Vàng', icon: '/assets/images/currency/gold.webp' };
   }
-  return { label: 'Gem', icon: '/assets/images/currency/gem.png' };
+  return { label: 'Gem', icon: '/assets/images/currency/gem.webp' };
 }
 
 function ItemShop({
@@ -81,7 +81,7 @@ function ItemShop({
   const itemId = activeProduct?.id || DEFAULT_ITEM_ID;
   const itemName = activeProduct?.name || 'Vật phẩm';
   const itemDescription = activeProduct?.description || '';
-  const itemImage = activeProduct?.image || 'assets/images/items/rename-card.png';
+  const itemImage = activeProduct?.image || 'assets/images/items/rename-card.webp';
   const unitPrice = Number(activeProduct?.unit_price);
   const currency = activeProduct?.currency === 'gold' ? 'gold' : 'gems';
   const cMeta = currencyMeta(currency);

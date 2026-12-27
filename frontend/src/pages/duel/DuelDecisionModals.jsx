@@ -970,15 +970,24 @@ export default function DuelDecisionModals({
                 position: mode === 'attack' ? 'attack' : 'defense',
                 face_down: mode === 'set'
               });
-            } else if (specialSummonType === 'kaiser-vorse' || specialSummonType === 'burning-dragon') {
+            } else if (
+              specialSummonType === 'kaiser-vorse'
+              || specialSummonType === 'burning-dragon'
+              || specialSummonType === 'flute-dragon'
+              || specialSummonType === 'clone-dragon'
+            ) {
               sendServerAction({
                 type: specialSummonType === 'kaiser-vorse'
                   ? 'special_summon_kaiser_vorse'
-                  : 'special_summon_burning_dragon',
+                  : specialSummonType === 'burning-dragon'
+                    ? 'special_summon_burning_dragon'
+                    : specialSummonType === 'clone-dragon'
+                      ? 'special_summon_clone_dragon'
+                      : 'special_summon_flute_dragon',
                 source_instance_id: instanceId,
                 zone_index: zoneIndex,
                 position: mode === 'attack' ? 'attack' : 'defense',
-                face_down: mode === 'set'
+                face_down: specialSummonType === 'clone-dragon' ? false : mode === 'set'
               });
             } else if (mode === 'set') {
               sendServerAction({
@@ -1140,8 +1149,14 @@ export default function DuelDecisionModals({
                 <button
                   type="button"
                   className="btn btn--sm duel-monster-drop-bar__btn"
-                  disabled={!tributesReady || isGodCard || game?.busy}
-                  title={isGodCard ? 'Quái thú Thần không thể đặt úp' : undefined}
+                  disabled={!tributesReady || isGodCard || specialSummonType === 'clone-dragon' || game?.busy}
+                  title={
+                    isGodCard
+                      ? 'Quái thú Thần không thể đặt úp'
+                      : specialSummonType === 'clone-dragon'
+                        ? 'Rồng Vô Tính Triệu hồi Đặc biệt ở thế ngửa'
+                        : undefined
+                  }
                   onClick={() => submitMonsterDrop('set')}
                 >
                   Thế Thủ Úp

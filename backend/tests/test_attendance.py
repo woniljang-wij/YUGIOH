@@ -172,12 +172,12 @@ class MonthlyAttendanceTests(unittest.TestCase):
         self.assertEqual(
             [(reward["kind"], reward["amount"]) for reward in rewards],
             [
-                ("gold", 100),
-                ("gems", 50),
+                ("gold", 2000),
+                ("gems", 100),
                 ("character_card", 5),
                 ("exp", 10),
-                ("gold", 100),
-                ("gems", 50),
+                ("gold", 2000),
+                ("gems", 100),
                 ("character_card", 5),
                 ("exp", 10),
             ],
@@ -228,12 +228,28 @@ class OnlineAttendanceTests(unittest.TestCase):
             [False, False, True, False, True],
         )
         self.assertEqual(
+            [(reward["kind"], reward["amount"]) for reward in milestones[0]["rewards"]],
+            [("gold", 400)],
+        )
+        self.assertEqual(
+            [(reward["kind"], reward["amount"]) for reward in milestones[1]["rewards"]],
+            [("gold", 600)],
+        )
+        self.assertEqual(
+            [(reward["kind"], reward["amount"]) for reward in milestones[2]["rewards"]],
+            [("gold", 800)],
+        )
+        self.assertEqual(
+            [(reward["kind"], reward["amount"]) for reward in milestones[3]["rewards"]],
+            [("gold", 1000)],
+        )
+        self.assertEqual(
             [(reward["kind"], reward["amount"]) for reward in milestones[-1]["rewards"]],
             [
-                ("gold", 1000),
+                ("gold", 2000),
                 ("gems", 500),
                 ("character_card", 10),
-                ("exp", 10),
+                ("exp", 20),
             ],
         )
         self.assertEqual(

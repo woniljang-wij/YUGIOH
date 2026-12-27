@@ -2,6 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState }
 import { createPortal } from 'react-dom';
 import { CardFace } from '../../components/CardFace.jsx';
 import CardDetailDialog from '../../components/CardDetailDialog.jsx';
+import { warmupThousandKnivesRenderer } from '../../renderers/thousandKnivesRenderer.js';
+import { warmupDarkBurningMagicRenderer } from '../../renderers/darkBurningMagicRenderer.js';
+import { warmupCloneDragonRenderer } from '../../renderers/cloneDragonRenderer.js';
+import { warmupBurstStreamRenderer } from '../../renderers/burstStreamRenderer.js';
 import { mountOrichalcosBoardEffect } from '../../renderers/orichalcosRenderer.js';
 import { playSliferLightningMotion } from '../../renderers/sliferLightningRenderer.js';
 import { playCatapultTurtleFireball } from '../../renderers/catapultFireballRenderer.js';
@@ -436,12 +440,65 @@ function DuelPage() {
   const lastHandledMobiusSeqRef = useRef(0);
   const lastHandledDiffusionSeqRef = useRef(0);
   const lastHandledBlackLusterSeqRef = useRef(0);
+  const lastHandledHandRevealSeqRef = useRef(0);
   const lastHandledChaosEmperorSeqRef = useRef(0);
   const lastHandledRingOfDefenseSeqRef = useRef(0);
   const lastHandledRobbinGoblinSeqRef = useRef(0);
   const lastHandledLacoodaSeqRef = useRef(0);
   const lastHandledNibelungDrawSeqRef = useRef(0);
+  const lastHandledDangerousMachineSeqRef = useRef(0);
+  const lastHandledStandbyLpSeqRef = useRef(0);
+  const lastHandledRykoAutoSeqRef = useRef(0);
+  const lastHandledThousandKnivesSeqRef = useRef(0);
+  const lastHandledDarkBurningMagicSeqRef = useRef(0);
+  const lastHandledCloneDragonCopySeqRef = useRef(0);
+  const lastHandledBurstStreamSeqRef = useRef(0);
+  const warmedSpecialRenderersRef = useRef(new Set());
+
+  useEffect(() => {
+    if (!game?.ready || typeof window === 'undefined') return undefined;
+    const ownedCards = [
+      ...(game.hand?.me || []),
+      ...(game.field?.me?.st || []),
+      ...(game.field?.me?.mon || [])
+    ];
+    const warmupMap = {
+      's-thousand-knives': warmupThousandKnivesRenderer,
+      's-dark-burning-magic': warmupDarkBurningMagicRenderer,
+      'm-clone-dragon': warmupCloneDragonRenderer,
+      's-burst-stream-of-destruction': warmupBurstStreamRenderer
+    };
+    const timers = [];
+    let delayOffset = 0;
+    const baseDelay = game.turnCount <= 1 ? 2600 : 250;
+    ownedCards.forEach((card) => {
+      const cid = card?.id;
+      if (!cid || !warmupMap[cid] || warmedSpecialRenderersRef.current.has(cid)) return;
+      warmedSpecialRenderersRef.current.add(cid);
+      const fn = warmupMap[cid];
+      const timerId = window.setTimeout(() => {
+        const run = () => { fn().catch(() => {}); };
+        if (typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(run, { timeout: 2000 });
+        } else {
+          run();
+        }
+      }, baseDelay + delayOffset);
+      timers.push(timerId);
+      delayOffset += 350;
+    });
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [game?.ready, game?.turnCount, game?.hand?.me, game?.field?.me?.st, game?.field?.me?.mon]);
+  const lastHandledSolidDragonNegateSeqRef = useRef(0);
+  const lastHandledSolidDragonReturnSeqRef = useRef(0);
   const lastHandledCyberJarSeqRef = useRef(0);
+  const [blueFlameSelectedId, setBlueFlameSelectedId] = useState(null);
+  const [unionDetachConfirmCard, setUnionDetachConfirmCard] = useState(null);
+  const [blueEyesAltSummonCard, setBlueEyesAltSummonCard] = useState(null);
+  const [revealedHandBackId, setRevealedHandBackId] = useState(null);
+  const [revealedOppHandCard, setRevealedOppHandCard] = useState(null);
   const lastHandledCatapultSeqRef = useRef(0);
   const lastHandledGiantGermSeqRef = useRef(0);
   const lastHandledKunaiChainSeqRef = useRef(0);
@@ -1263,6 +1320,8 @@ function DuelPage() {
     );
     const STAT_OR_BATTLE_MODIFIER_TRAP_IDS = new Set([
       't-skull-dice',
+      's-graceful-dice',
+      's-shrink',
       't-waboku',
       's-divine-shield',
       's-ring-of-defense'
@@ -1572,6 +1631,7 @@ function DuelPage() {
       holdUnseenRebornEntities,
       isOrichalcosActiveInGame,
       lastHandledBlackLusterSeqRef,
+      lastHandledHandRevealSeqRef,
       lastHandledCatapultSeqRef,
       lastHandledGiantGermSeqRef,
       lastHandledKunaiChainSeqRef,
@@ -1588,6 +1648,15 @@ function DuelPage() {
       lastHandledLifeShieldBreakSeqRef,
       lastHandledMobiusSeqRef,
       lastHandledNibelungDrawSeqRef,
+      lastHandledDangerousMachineSeqRef,
+      lastHandledStandbyLpSeqRef,
+      lastHandledRykoAutoSeqRef,
+      lastHandledThousandKnivesSeqRef,
+      lastHandledDarkBurningMagicSeqRef,
+      lastHandledCloneDragonCopySeqRef,
+      lastHandledBurstStreamSeqRef,
+      lastHandledSolidDragonNegateSeqRef,
+      lastHandledSolidDragonReturnSeqRef,
       lastHandledRebornSeqRef,
       lastHandledRingOfDefenseSeqRef,
       lastHandledRobbinGoblinSeqRef,
@@ -1615,6 +1684,8 @@ function DuelPage() {
       setKuribohLifeShieldImpactKey,
       setKuribohLifeShieldLayerActive,
       setNibelungGlowingIds,
+      setRevealedHandBackId,
+      setRevealedOppHandCard,
       setScarecrowAttackLockChains,
       setTransientAttackLockChains,
       setTransientKuribohShield,
@@ -1673,7 +1744,7 @@ function DuelPage() {
       if (!pvpPlan) return false;
       if (actionBusyRef.current) {
         queuedWsResponse = mergeQueuedPvpResponse(queuedWsResponse, res);
-        scheduleNext(140);
+        scheduleNext(25);
         return false;
       }
       actionBusyRef.current = true;
@@ -1716,13 +1787,54 @@ function DuelPage() {
           } catch (stageError) {
             console.error('Lỗi khi phát hiệu ứng PvP:', stageError);
           } finally {
-            const finalSyncedGame = mapDuelMatch(res.match, settledGame);
+            const rawFinalSyncedGame = mapDuelMatch(res.match, settledGame);
+            const preserveNewZoneMotions = (zoneKey) => (side) => {
+              const prevIds = new Set(
+                (currentDisplayed?.field?.[side]?.[zoneKey] || [])
+                  .map((c) => c?.instance_id)
+                  .filter(Boolean)
+              );
+              const settledById = new Map(
+                (settledGame?.field?.[side]?.[zoneKey] || [])
+                  .filter((c) => c?.instance_id && c._motion)
+                  .map((c) => [c.instance_id, c])
+              );
+              return (rawFinalSyncedGame?.field?.[side]?.[zoneKey] || []).map((c) => {
+                if (!c?.instance_id || c._motion || prevIds.has(c.instance_id)) return c;
+                const settledCard = settledById.get(c.instance_id);
+                if (!settledCard?._motion) return c;
+                return {
+                  ...c,
+                  _motion: settledCard._motion,
+                  ...(settledCard._motionDelay != null ? { _motionDelay: settledCard._motionDelay } : {})
+                };
+              });
+            };
+            const finalSyncedGame = rawFinalSyncedGame?.field
+              ? {
+                  ...rawFinalSyncedGame,
+                  field: {
+                    me: {
+                      ...rawFinalSyncedGame.field.me,
+                      mon: preserveNewZoneMotions('mon')('me'),
+                      st: preserveNewZoneMotions('st')('me'),
+                      fieldZone: preserveNewZoneMotions('fieldZone')('me')
+                    },
+                    opp: {
+                      ...rawFinalSyncedGame.field.opp,
+                      mon: preserveNewZoneMotions('mon')('opp'),
+                      st: preserveNewZoneMotions('st')('opp'),
+                      fieldZone: preserveNewZoneMotions('fieldZone')('opp')
+                    }
+                  }
+                }
+              : rawFinalSyncedGame;
             const maskedFinalGame = anim.maskExodiaOutcomeForVideo(
               finalSyncedGame,
               displayedGame
             );
             if (!(maskedFinalGame?.over && maskedFinalGame?.abandonBy)) {
-              await preloadNewlyRevealedArtworks(displayedGame, maskedFinalGame);
+              await preloadNewlyRevealedArtworks(displayedGame, maskedFinalGame, 80);
             }
             dispatch({ type: 'serverSync', game: maskedFinalGame });
             setBurstingDestructionIds([]);
@@ -1818,7 +1930,7 @@ function DuelPage() {
     async function pollMatchState() {
       if (cancelled || terminalSyncStopped) return;
       if (actionBusyRef.current) {
-        scheduleNext(queuedWsResponse ? 120 : 350);
+        scheduleNext(queuedWsResponse ? 25 : 200);
         return;
       }
       if (queuedWsResponse) {
@@ -2650,11 +2762,21 @@ function DuelPage() {
       lastHandledMobiusSeqRef.current = 0;
       lastHandledDiffusionSeqRef.current = 0;
       lastHandledBlackLusterSeqRef.current = 0;
+      lastHandledHandRevealSeqRef.current = 0;
       lastHandledChaosEmperorSeqRef.current = 0;
       lastHandledRingOfDefenseSeqRef.current = 0;
       lastHandledRobbinGoblinSeqRef.current = 0;
       lastHandledLacoodaSeqRef.current = 0;
       lastHandledNibelungDrawSeqRef.current = 0;
+      lastHandledDangerousMachineSeqRef.current = 0;
+      lastHandledStandbyLpSeqRef.current = 0;
+      lastHandledRykoAutoSeqRef.current = 0;
+      lastHandledThousandKnivesSeqRef.current = 0;
+      lastHandledDarkBurningMagicSeqRef.current = 0;
+      lastHandledCloneDragonCopySeqRef.current = 0;
+      lastHandledBurstStreamSeqRef.current = 0;
+      lastHandledSolidDragonNegateSeqRef.current = 0;
+      lastHandledSolidDragonReturnSeqRef.current = 0;
       lastHandledCyberJarSeqRef.current = 0;
       lastHandledCatapultSeqRef.current = 0;
       lastHandledGiantGermSeqRef.current = 0;
@@ -2711,11 +2833,21 @@ function DuelPage() {
       lastHandledMobiusSeqRef.current = Math.max(lastHandledMobiusSeqRef.current, maxSeq(game?.lastMobiusTriggers));
       lastHandledDiffusionSeqRef.current = Math.max(lastHandledDiffusionSeqRef.current, maxSeq(game?.lastDiffusionEvents));
       lastHandledBlackLusterSeqRef.current = Math.max(lastHandledBlackLusterSeqRef.current, maxSeq(game?.lastBlackLusterTriggers));
+      lastHandledHandRevealSeqRef.current = Math.max(lastHandledHandRevealSeqRef.current, maxSeq(game?.lastHandRevealEvents));
       lastHandledChaosEmperorSeqRef.current = Math.max(lastHandledChaosEmperorSeqRef.current, maxSeq(game?.lastChaosEmperorTriggers));
       lastHandledRingOfDefenseSeqRef.current = Math.max(lastHandledRingOfDefenseSeqRef.current, maxSeq(game?.lastRingOfDefenseEvents));
       lastHandledRobbinGoblinSeqRef.current = Math.max(lastHandledRobbinGoblinSeqRef.current, maxSeq(game?.lastRobbinGoblinEvents));
       lastHandledLacoodaSeqRef.current = Math.max(lastHandledLacoodaSeqRef.current, maxSeq(game?.lastLacoodaEvents));
       lastHandledNibelungDrawSeqRef.current = Math.max(lastHandledNibelungDrawSeqRef.current, maxSeq(game?.lastNibelungDrawEvents));
+      lastHandledDangerousMachineSeqRef.current = Math.max(lastHandledDangerousMachineSeqRef.current, maxSeq(game?.lastDangerousMachineEvents));
+      lastHandledStandbyLpSeqRef.current = Math.max(lastHandledStandbyLpSeqRef.current, maxSeq(game?.lastStandbyLpEvents));
+      lastHandledRykoAutoSeqRef.current = Math.max(lastHandledRykoAutoSeqRef.current, maxSeq(game?.lastRykoAutoEvents));
+      lastHandledThousandKnivesSeqRef.current = Math.max(lastHandledThousandKnivesSeqRef.current, maxSeq(game?.lastThousandKnivesEvents));
+      lastHandledDarkBurningMagicSeqRef.current = Math.max(lastHandledDarkBurningMagicSeqRef.current, maxSeq(game?.lastDarkBurningMagicEvents));
+      lastHandledCloneDragonCopySeqRef.current = Math.max(lastHandledCloneDragonCopySeqRef.current, maxSeq(game?.lastCloneDragonCopyEvents));
+      lastHandledBurstStreamSeqRef.current = Math.max(lastHandledBurstStreamSeqRef.current, maxSeq(game?.lastBurstStreamEvents));
+      lastHandledSolidDragonNegateSeqRef.current = Math.max(lastHandledSolidDragonNegateSeqRef.current, maxSeq(game?.lastSolidDragonNegateEvents));
+      lastHandledSolidDragonReturnSeqRef.current = Math.max(lastHandledSolidDragonReturnSeqRef.current, maxSeq(game?.lastSolidDragonReturnEvents));
       lastHandledCyberJarSeqRef.current = Math.max(lastHandledCyberJarSeqRef.current, maxSeq(game?.lastCyberJarEvents));
       lastHandledCatapultSeqRef.current = Math.max(lastHandledCatapultSeqRef.current, maxSeq(game?.lastCatapultEvents));
       lastHandledGiantGermSeqRef.current = Math.max(lastHandledGiantGermSeqRef.current, maxSeq(game?.lastGiantGermEvents));
@@ -2919,6 +3051,7 @@ function DuelPage() {
       holdUnseenRebornEntities,
       isOrichalcosActiveInGame,
       lastHandledBlackLusterSeqRef,
+      lastHandledHandRevealSeqRef,
       lastHandledCatapultSeqRef,
       lastHandledGiantGermSeqRef,
       lastHandledKunaiChainSeqRef,
@@ -2934,6 +3067,15 @@ function DuelPage() {
       lastHandledLacoodaSeqRef,
       lastHandledMobiusSeqRef,
       lastHandledNibelungDrawSeqRef,
+      lastHandledDangerousMachineSeqRef,
+      lastHandledStandbyLpSeqRef,
+      lastHandledRykoAutoSeqRef,
+      lastHandledThousandKnivesSeqRef,
+      lastHandledDarkBurningMagicSeqRef,
+      lastHandledCloneDragonCopySeqRef,
+      lastHandledBurstStreamSeqRef,
+      lastHandledSolidDragonNegateSeqRef,
+      lastHandledSolidDragonReturnSeqRef,
       lastHandledRebornSeqRef,
       lastHandledRingOfDefenseSeqRef,
       lastHandledRobbinGoblinSeqRef,
@@ -2957,6 +3099,8 @@ function DuelPage() {
       setDestroyedFieldIds,
       setKuribohFormationKey,
       setNibelungGlowingIds,
+      setRevealedHandBackId,
+      setRevealedOppHandCard,
       setPendingHandPlacementId,
       setTransientAttackLockChains,
       setTransientKuribohShield,
@@ -3119,7 +3263,7 @@ function DuelPage() {
     const isEffectSource = Boolean(
       (
         game?.effectMode === 'targeted-effect'
-        && !['m-night-assailant', 'm-crass-clown', 's-emergency-provisions', 's-twin-twisters', 's-dicephoon'].includes(
+        && !['m-night-assailant', 'm-crass-clown', 's-emergency-provisions', 's-twin-twisters', 's-dicephoon', 's-dangerous-machine-type-6', 'm-blue-eyes-solid-dragon', 'm-ryko-lightsworn-hunter', 's-thousand-knives', 'm-clone-dragon'].includes(
           game.pendingDecision?.effect_card_id
         )
         && DRAGGABLE_EFFECT_TARGET_MODES.has(game.pendingEffect?.targetMode)
@@ -3155,7 +3299,11 @@ function DuelPage() {
       isFaceUpMonster
       && who === 'me'
       && game?.turn === 'me'
-      && [2, 4].includes(game?.phaseIndex)
+      && (
+        actionType === 'blueFlameSwordsmanEffect'
+          ? game?.phaseIndex === 3
+          : [2, 4].includes(game?.phaseIndex)
+      )
       && !game?.busy
       && !game?.pendingEffect
       && game?.chain?.status === 'closed'
@@ -3192,6 +3340,17 @@ function DuelPage() {
     };
     const handleMonsterActionClick = (event) => {
       event.stopPropagation();
+      if (actionType === 'cloneDragonCopiedEffect') {
+        const opt = card?.copy_effect_options?.[0];
+        if (opt) {
+          activateEffect(
+            opt.source_instance_id,
+            opt.effect_id,
+            opt.target_instance_ids || []
+          );
+        }
+        return;
+      }
       handleAction({ type: actionType, index });
     };
     const isMonsterDropTarget = Boolean(
@@ -3294,6 +3453,24 @@ function DuelPage() {
             faceDown={card.faceDown}
             selected={isSelected}
             effectDragSource={isEffectSource}
+            compactEquipFrame={Boolean(kind === 'st' && !card.faceDown && ['monster', 'fusion'].includes(category))}
+            showUnionDetachButton={Boolean(
+              who === 'me'
+              && game?.turn === 'me'
+              && isMainPhase(game.phaseIndex)
+              && kind === 'st'
+              && !card.faceDown
+              && Boolean(card.union_equipped || card.unionEquipped)
+              && ['m-y-dragon-head', 'm-z-metal-tank'].includes(card.id)
+            )}
+            unionDetachDisabled={!Boolean(
+              canDetachUnionMonster(game, card)
+              && !game?.busy
+              && !game?.over
+              && game?.chain?.status === 'closed'
+              && !game?.pendingEffect
+            )}
+            onUnionDetachClick={() => setUnionDetachConfirmCard(card)}
             animation={card._motion?.endsWith('-summon') ? 'summon' : undefined}
             hidden={Boolean(card?.instance_id && destroyedFieldIds.includes(card.instance_id))}
             onClick={handleFieldCardClick}
@@ -3375,6 +3552,42 @@ function DuelPage() {
               </button>
             </div>
           </div>
+        )}
+        {who === 'me'
+          && kind === 'st'
+          && card?.faceDown
+          && card.type === 'spell'
+          && card.spellType === 'Tức Thời'
+          && game?.turn === 'me'
+          && [2, 3, 4].includes(game?.phaseIndex)
+          && !game?.busy
+          && !game?.over
+          && !game?.pendingDecision
+          && game?.chain?.status === 'closed'
+          && (card.setTurn == null || card.setTurn < game.turnCount)
+          && !(card?.instance_id && destroyedFieldIds.includes(card.instance_id)) && (
+          <button
+            type="button"
+            className="btn btn--sm btn--gold"
+            style={{
+              position: 'absolute',
+              top: '-28px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 55,
+              padding: '2px 9px',
+              fontSize: '11px',
+              lineHeight: '1.3',
+              whiteSpace: 'nowrap',
+              boxShadow: '0 4px 12px rgba(0, 0, 0, 0.55)'
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              activateEffect(card.instance_id);
+            }}
+          >
+            Kích hoạt
+          </button>
         )}
       </div>
     );
@@ -3662,7 +3875,7 @@ function DuelPage() {
         onClickCapture={handleAttackClickCapture}
         onClick={handleBlankClick}
       >
-        {((attackDrag && !['spell-trap-place', 'monster-place'].includes(attackDrag.kind)) || displayedOppArrow) && attackArrowStart && attackArrowEnd && (
+        {((attackDrag && (!['spell-trap-place', 'monster-place'].includes(attackDrag.kind) || attackDrag.showArrow)) || displayedOppArrow) && attackArrowStart && attackArrowEnd && (
           <AttackArrowCanvas
             start={attackArrowStart}
             end={attackArrowEnd}
@@ -3685,7 +3898,7 @@ function DuelPage() {
             onFinished={() => setKuribohLifeShieldLayerActive(false)}
           />
         )}
-        {['spell-trap-place', 'monster-place'].includes(attackDrag?.kind) && attackDrag.card && (
+        {['spell-trap-place', 'monster-place'].includes(attackDrag?.kind) && !attackDrag.showArrow && attackDrag.card && (
           <div
             aria-hidden="true"
             style={{
@@ -4097,7 +4310,18 @@ function DuelPage() {
         )}
 
         <CardDetailDialog
-          card={previewCard}
+          card={
+            previewCard?.cloneDragonCopied && previewCard?.cloneDragonOriginal
+              ? {
+                  ...previewCard,
+                  ...previewCard.cloneDragonOriginal,
+                  id: previewCard.cloneDragonOriginal.id || 'm-clone-dragon',
+                  monsterType: previewCard.cloneDragonOriginal.monsterType || 'Hiệu quả',
+                  skills: Array.isArray(previewCard.skills) ? previewCard.skills : []
+                }
+              : previewCard
+          }
+          previewCardOverride={previewCard?.cloneDragonCopied ? previewCard : null}
           onClose={() => setPreviewCard(null)}
         />
 
@@ -4171,15 +4395,18 @@ function DuelPage() {
           <div data-js="hand-opp">
             {!!game?.hand.opp.length && (
               <div className="hand__opponent-list" aria-label={`Đối thủ đang giữ ${game.hand.opp.length} lá bài`}>
-                {game.hand.opp.map((card, index) => (
-                  <DuelCard
-                    key={card.instance_id || `${card.id}-${index}`}
-                    card={card}
-                    size="sm"
-                    faceDown
-                    animation={card._motion?.endsWith('-draw') ? 'draw' : undefined}
-                  />
-                ))}
+                {game.hand.opp.map((card, index) => {
+                  const isRevealedOpp = revealedOppHandCard?.index === index && Boolean(revealedOppHandCard?.card);
+                  return (
+                    <DuelCard
+                      key={card.instance_id || `${card.id}-${index}`}
+                      card={isRevealedOpp ? { ...revealedOppHandCard.card, faceDown: false } : card}
+                      size="sm"
+                      faceDown={!isRevealedOpp}
+                      animation={card._motion?.endsWith('-draw') ? 'draw' : undefined}
+                    />
+                  );
+                })}
               </div>
             )}
           </div>
@@ -4236,7 +4463,7 @@ function DuelPage() {
             'grave-levianeer'
           ].includes(targetMode);
           const maxTargets = targetMode === 'grave-any'
-            ? 5
+            ? (game.pendingEffect?.maxTargets || 5)
             : targetMode === 'grave-chaos-emperor' || targetMode === 'grave-levianeer'
               ? 2
               : targetMode === 'grave-valkyrion'
@@ -4246,7 +4473,7 @@ function DuelPage() {
             ? game.pendingEffect.card.name.toUpperCase()
             : 'MỘ BÀI';
           const title = targetMode === 'grave-any'
-            ? `Chọn tối đa 5 lá trong Mộ (${game.selectedTargets.length}/5)`
+            ? `Chọn tối đa ${maxTargets} lá trong Mộ (${game.selectedTargets.length}/${maxTargets})`
             : targetMode === 'grave-valkyrion'
               ? `Chọn một Alpha, một Beta và một Gamma trong Mộ (${game.selectedTargets.length}/3)`
               : targetMode === 'grave-chaos-emperor'
@@ -4336,14 +4563,25 @@ function DuelPage() {
           'deck-own-spell',
           'deck-or-hand-blue-eyes-summon',
           'hand-deck-grave-blue-eyes',
-          'mana-dark-magician-girl-summon'
+          'mana-dark-magician-girl-summon',
+          'melody-awakening-dragon-summon',
+          'summon-dice-summon'
         ].includes(game?.pendingEffect?.targetMode) && (() => {
           const targetMode = game.pendingEffect.targetMode;
           const canSkip = (game.pendingDecision?.min_count ?? 0) === 0;
           const eyebrow = game.pendingEffect.card?.name
             ? game.pendingEffect.card.name.toUpperCase()
             : 'HIỆU ỨNG TÌM BÀI';
-          const title = targetMode === 'mana-dark-magician-girl-summon'
+          const summonDiceRoll = Number(game.pendingDecision?.dice_roll || game.pendingEffect?.diceRoll || 0);
+          const title = targetMode === 'summon-dice-summon'
+            ? summonDiceRoll <= 2
+              ? `Xúc Xắc Triệu Hồi (Nút ${summonDiceRoll}): Có thể chọn 1 quái thú Cấp 4 trở xuống trong Bộ bài để Triệu hồi Đặc biệt`
+              : summonDiceRoll <= 4
+                ? `Xúc Xắc Triệu Hồi (Nút ${summonDiceRoll}): Có thể chọn 1 quái thú trong Mộ để Triệu hồi Đặc biệt`
+                : `Xúc Xắc Triệu Hồi (Nút ${summonDiceRoll}): Có thể chọn 1 quái thú Cấp 5 trở lên từ Bộ bài hoặc trên tay để Triệu hồi Đặc biệt`
+            : targetMode === 'melody-awakening-dragon-summon'
+            ? `Giai Điệu Đánh Thức Rồng: chọn tối đa ${game.pendingDecision?.max_count ?? 2} quái thú Rồng để Triệu hồi Đặc biệt`
+            : targetMode === 'mana-dark-magician-girl-summon'
             ? 'Thần Quan Mana: bạn có thể Triệu hồi Đặc biệt 1 Nữ Phù Thủy Bóng Đêm từ tay, Bộ bài hoặc Mộ'
             : targetMode === 'hand-deck-grave-blue-eyes'
               ? game.pendingDecision.effect_id === 'attack_summon'
@@ -4363,7 +4601,7 @@ function DuelPage() {
                     ? 'Bị loại bỏ'
                     : ''
           );
-          const items = (game.pendingDecision?.eligible_cards || []).map((card) => {
+          const toPickerItem = (card) => {
             const selected = game.selectedTargets.includes(card.instance_id);
             const badge = zoneBadgeLabel(card.zone);
             return {
@@ -4377,21 +4615,42 @@ function DuelPage() {
                 instanceId: card.instance_id
               })
             };
-          });
-          const confirmLabel = ['deck-or-hand-blue-eyes-summon', 'hand-deck-grave-blue-eyes', 'mana-dark-magician-girl-summon'].includes(targetMode)
-            ? 'Triệu hồi Đặc biệt'
-            : 'Thêm Lá Phép lên tay';
+          };
+          const eligibleList = game.pendingDecision?.eligible_cards || [];
+          const groups = (targetMode === 'melody-awakening-dragon-summon' || (targetMode === 'summon-dice-summon' && summonDiceRoll >= 5))
+            ? [
+                ...(eligibleList.some((card) => card.zone === 'deck')
+                  ? [{
+                      key: 'deck',
+                      label: 'Trong Bộ bài',
+                      items: eligibleList.filter((card) => card.zone === 'deck').map(toPickerItem)
+                    }]
+                  : []),
+                ...(eligibleList.some((card) => card.zone === 'hand')
+                  ? [{
+                      key: 'hand',
+                      label: 'Trên tay',
+                      items: eligibleList.filter((card) => card.zone === 'hand').map(toPickerItem)
+                    }]
+                  : [])
+              ]
+            : [{ key: 'eligible', items: eligibleList.map(toPickerItem) }];
+          const confirmLabel = targetMode === 'summon-dice-summon'
+            ? 'Xác nhận'
+            : ['deck-or-hand-blue-eyes-summon', 'hand-deck-grave-blue-eyes', 'mana-dark-magician-girl-summon', 'melody-awakening-dragon-summon'].includes(targetMode)
+              ? 'Triệu hồi Đặc biệt'
+              : 'Thêm Lá Phép lên tay';
           return (
             <DuelCardPickerModal
               open
               titleId="deck-picker-title"
               eyebrow={eyebrow}
               title={title}
-              groups={[{ key: 'eligible', items }]}
+              groups={groups}
               confirmLabel={confirmLabel}
               confirmDisabled={!game.selectedTargets.length}
               onConfirm={() => handleAction({ type: 'resolveSelectedEffect' })}
-              secondaryLabel={canSkip ? 'Bỏ qua hiệu ứng' : ''}
+              secondaryLabel={canSkip ? (targetMode === 'summon-dice-summon' ? 'Hủy' : 'Bỏ qua hiệu ứng') : ''}
               onSecondary={canSkip ? () => handleAction({ type: 'resolveSelectedEffect', targetInstanceIds: [] }) : undefined}
               getArtworkFallback={(card) => getDuelCardArtwork(card).fallback}
             />
@@ -4413,6 +4672,119 @@ function DuelPage() {
           sendServerAction={sendServerAction}
         />
 
+        {blueEyesAltSummonCard && !game?.busy && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Xác nhận triệu hồi Rồng Trắng Mắt Xanh Thay Thế"
+            style={{
+              position: 'fixed',
+              zIndex: 2000,
+              left: '50%',
+              top: '50%',
+              transform: 'translate(-50%, -50%)',
+              display: 'grid',
+              gap: 10,
+              maxWidth: 'min(90vw, 440px)',
+              padding: 18,
+              color: '#fff',
+              background: '#17120f',
+              border: '2px solid #c9a45c',
+              borderRadius: 10,
+              textAlign: 'center'
+            }}
+          >
+            <strong>Rồng Trắng Mắt Xanh Thay Thế</strong>
+            <span>Bạn có muốn Triệu hồi Đặc biệt lá bài này bằng cách tiết lộ 1 Rồng Trắng Mắt Xanh trên tay không?</span>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 4 }}>
+              <button
+                className="btn btn--sm"
+                disabled={game.busy}
+                onClick={() => setBlueEyesAltSummonCard(null)}
+              >
+                Hủy
+              </button>
+              <button
+                className="btn btn--sm btn--gold"
+                disabled={game.busy}
+                onClick={() => {
+                  const sourceCard = blueEyesAltSummonCard;
+                  setBlueEyesAltSummonCard(null);
+                  const revealedBlueEyes = (game?.hand?.me || []).find(
+                    (c) => c?.id === 'm-blue-eyes-white-dragon' && c.instance_id !== sourceCard.instance_id
+                  );
+                  const hasEmptyMonZone = (game?.field?.me?.mon || []).some((slot) => !slot);
+                  if (!revealedBlueEyes || !hasEmptyMonZone) {
+                    setAttackWarningBubble({
+                      id: `${sourceCard.instance_id}-${Date.now()}`,
+                      sourceInstanceId: sourceCard.instance_id,
+                      message: 'Không thỏa điều kiện',
+                      fading: false
+                    });
+                    return;
+                  }
+                  sendServerAction({
+                    type: 'special_summon_blue_eyes_alternative',
+                    source_instance_id: sourceCard.instance_id
+                  });
+                }}
+              >
+                Xác nhận
+              </button>
+            </div>
+          </div>
+        )}
+
+        {unionDetachConfirmCard && !game?.busy && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Xác nhận tháo trang bị"
+            style={{
+              position: 'fixed',
+              zIndex: 2000,
+              left: '50%',
+              top: '50%',
+              transform: 'translate(-50%, -50%)',
+              display: 'grid',
+              gap: 10,
+              maxWidth: 'min(90vw, 440px)',
+              padding: 18,
+              color: '#fff',
+              background: '#17120f',
+              border: '2px solid #c9a45c',
+              borderRadius: 10,
+              textAlign: 'center'
+            }}
+          >
+            <strong>{unionDetachConfirmCard.name}</strong>
+            <span>Bạn có muốn tháo lá bài này ra không?</span>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 4 }}>
+              <button
+                className="btn btn--sm"
+                disabled={game.busy}
+                onClick={() => setUnionDetachConfirmCard(null)}
+              >
+                Hủy
+              </button>
+              <button
+                className="btn btn--sm btn--gold"
+                disabled={game.busy}
+                onClick={() => {
+                  const sourceId = unionDetachConfirmCard.instance_id;
+                  setUnionDetachConfirmCard(null);
+                  handleAction({
+                    type: 'unionDetach',
+                    sourceInstanceId: sourceId
+                  });
+                }}
+              >
+                Xác nhận
+              </button>
+            </div>
+          </div>
+        )}
+
         {game?.pendingDecision?.type === 'mana_hand_summon' && !game?.busy && (
           <div
             role="dialog"
@@ -4420,7 +4792,7 @@ function DuelPage() {
             aria-label="Thần Quan Mana - Triệu hồi Đặc biệt"
             style={{
               position: 'fixed',
-              zIndex: 1000,
+              zIndex: 2000,
               left: '50%',
               top: '50%',
               transform: 'translate(-50%, -50%)',
@@ -4463,7 +4835,7 @@ function DuelPage() {
             aria-label="Thần Quan Mana - Triệu hồi Nữ Phù Thủy Bóng Đêm"
             style={{
               position: 'fixed',
-              zIndex: 1000,
+              zIndex: 2000,
               left: '50%',
               top: '50%',
               transform: 'translate(-50%, -50%)',
@@ -4506,7 +4878,7 @@ function DuelPage() {
             aria-label="Chiếc Nhẫn Của Nibelung - Rút bài"
             style={{
               position: 'fixed',
-              zIndex: 1000,
+              zIndex: 2000,
               left: '50%',
               top: '50%',
               transform: 'translate(-50%, -50%)',
@@ -4581,7 +4953,7 @@ function DuelPage() {
             aria-label="Thiếu Nữ Mắt Xanh bị chọn làm mục tiêu tấn công"
             style={{
               position: 'fixed',
-              zIndex: 1000,
+              zIndex: 2000,
               left: '50%',
               top: '50%',
               transform: 'translate(-50%, -50%)',
@@ -4615,6 +4987,169 @@ function DuelPage() {
           </div>
         )}
 
+        {game?.pendingDecision?.type === 'blue_flame_swordsman_attack' && !game?.busy && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Kích hoạt hiệu ứng Tay Kiếm Lửa Xanh"
+            style={{
+              position: 'fixed',
+              zIndex: 2000,
+              left: '50%',
+              top: '50%',
+              transform: 'translate(-50%, -50%)',
+              display: 'grid',
+              gap: 10,
+              maxWidth: 'min(90vw, 460px)',
+              padding: 18,
+              color: '#fff',
+              background: '#17120f',
+              border: '2px solid #c9a45c',
+              borderRadius: 10,
+              textAlign: 'center'
+            }}
+          >
+            <strong>Tay Kiếm Lửa Xanh</strong>
+            <span>Bạn có muốn kích hoạt hiệu ứng của Tay Kiếm Lửa Xanh không?</span>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 4 }}>
+              <button
+                className="btn btn--sm"
+                disabled={game.busy}
+                onClick={() => handleAction({ type: 'blueFlameSwordsmanAttackDecline' })}
+              >
+                Hủy
+              </button>
+              <button
+                className="btn btn--sm btn--gold"
+                disabled={game.busy}
+                onClick={() => {
+                  setBlueFlameSelectedId(null);
+                  handleAction({ type: 'blueFlameSwordsmanAttackAccept' });
+                }}
+              >
+                Xác nhận
+              </button>
+            </div>
+          </div>
+        )}
+
+        {game?.pendingDecision?.type === 'blue_flame_swordsman_select' && !game?.busy && (() => {
+          const eligibleCards = Array.isArray(game.pendingDecision.eligible_cards)
+            ? game.pendingDecision.eligible_cards
+            : [];
+          const effectiveSelectedId = eligibleCards.some((c) => c.instance_id === blueFlameSelectedId)
+            ? blueFlameSelectedId
+            : null;
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Chọn quái thú tăng 600 ATK"
+              style={{
+                position: 'fixed',
+                zIndex: 2000,
+                left: '50%',
+                top: '50%',
+                transform: 'translate(-50%, -50%)',
+                display: 'grid',
+                gap: 12,
+                width: 'min(92vw, 560px)',
+                padding: 18,
+                color: '#fff',
+                background: '#17120f',
+                border: '2px solid #c9a45c',
+                borderRadius: 10,
+                boxShadow: '0 16px 46px rgba(0,0,0,0.82)',
+                textAlign: 'center'
+              }}
+            >
+              <strong style={{ fontSize: 16 }}>
+                Tay Kiếm Lửa Xanh — Chọn 1 quái thú ngửa trên sân bạn (+600 ATK đến hết lượt)
+              </strong>
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  justifyContent: 'center',
+                  maxHeight: '50vh',
+                  overflowY: 'auto',
+                  padding: '4px 0'
+                }}
+              >
+                {eligibleCards.map((entry) => {
+                  const boardCard = (game.field?.me?.mon || []).find(
+                    (c) => c?.instance_id === entry.instance_id
+                  );
+                  const isSelected = effectiveSelectedId === entry.instance_id;
+                  const imgSrc = boardCard?.image || boardCard?.art || '';
+                  return (
+                    <button
+                      key={entry.instance_id}
+                      type="button"
+                      disabled={game.busy}
+                      onClick={() => setBlueFlameSelectedId(entry.instance_id)}
+                      style={{
+                        width: 118,
+                        padding: 8,
+                        borderRadius: 8,
+                        border: isSelected ? '2.5px solid #ffd24c' : '1.5px solid rgba(201,164,92,0.45)',
+                        background: isSelected ? 'rgba(201,164,92,0.22)' : 'rgba(28,22,18,0.9)',
+                        color: '#fff',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: 5,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {imgSrc && (
+                        <img
+                          src={imgSrc}
+                          alt={entry.name}
+                          style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 4 }}
+                        />
+                      )}
+                      <span style={{ fontSize: 12, fontWeight: 700, textAlign: 'center', lineHeight: 1.25 }}>
+                        {entry.name}
+                      </span>
+                      <span style={{ fontSize: 11, color: '#e6cf99' }}>
+                        ATK {boardCard?.atk ?? entry.atk ?? 0} / DEF {boardCard?.def ?? entry.def ?? 0}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+                <button
+                  className="btn btn--sm"
+                  disabled={game.busy}
+                  onClick={() => {
+                    setBlueFlameSelectedId(null);
+                    handleAction({ type: 'blueFlameSwordsmanSelectCancel' });
+                  }}
+                >
+                  Hủy
+                </button>
+                <button
+                  className="btn btn--sm btn--gold"
+                  disabled={game.busy || !effectiveSelectedId}
+                  onClick={() => {
+                    const targetId = effectiveSelectedId;
+                    setBlueFlameSelectedId(null);
+                    handleAction({
+                      type: 'blueFlameSwordsmanSelectConfirm',
+                      targetInstanceId: targetId
+                    });
+                  }}
+                >
+                  Xác nhận
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         {game?.pendingDecision?.type === 'ordeal_traveler_guess' && (
           <div
             role="dialog"
@@ -4622,7 +5157,7 @@ function DuelPage() {
             aria-label="Đoán loại bài cho Thử Thách Kẻ Du Hành"
             style={{
               position: 'fixed',
-              zIndex: 1000,
+              zIndex: 2000,
               left: '50%',
               top: '50%',
               transform: 'translate(-50%, -50%)',
@@ -4665,7 +5200,7 @@ function DuelPage() {
             aria-label="Kích hoạt Nhân Bản Quái Thú"
             style={{
               position: 'fixed',
-              zIndex: 1000,
+              zIndex: 2000,
               left: '50%',
               top: '50%',
               transform: 'translate(-50%, -50%)',
@@ -4766,9 +5301,431 @@ function DuelPage() {
           );
         })()}
 
+        {!game?.busy && game?.pendingDecision?.type === 'berfomet_prompt' && createPortal(
+          <div className="duel-night-assailant-overlay">
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="berfomet-prompt-title"
+              className="duel-night-assailant-popup"
+            >
+              <span className="duel-night-assailant-popup__eyebrow">
+                BERFOMET
+              </span>
+              <h2
+                id="berfomet-prompt-title"
+                className="duel-night-assailant-popup__title"
+              >
+                Bạn có muốn kích hoạt hiệu ứng của lá bài này không?
+              </h2>
+              <div className="duel-card-picker__actions">
+                <button
+                  type="button"
+                  className="btn btn--sm duel-card-picker__secondary"
+                  disabled={game.busy}
+                  onClick={() => sendServerAction({ type: 'berfomet_decline' })}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm btn--gold duel-night-assailant-popup__confirm"
+                  disabled={game.busy}
+                  onClick={() => sendServerAction({ type: 'berfomet_accept' })}
+                >
+                  Xác nhận
+                </button>
+              </div>
+            </section>
+          </div>,
+          document.body
+        )}
+
+        {!game?.busy && game?.pendingDecision?.type === 'kings_knight_prompt' && createPortal(
+          <div className="duel-night-assailant-overlay">
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="kings-knight-prompt-title"
+              className="duel-night-assailant-popup"
+            >
+              <span className="duel-night-assailant-popup__eyebrow">
+                NHÀ VUA HIỆP SĨ
+              </span>
+              <h2
+                id="kings-knight-prompt-title"
+                className="duel-night-assailant-popup__title"
+              >
+                Bạn có muốn triệu hồi lá Kỵ Sĩ Jack không?
+              </h2>
+              <div className="duel-card-picker__actions">
+                <button
+                  type="button"
+                  className="btn btn--sm duel-card-picker__secondary"
+                  disabled={game.busy}
+                  onClick={() => sendServerAction({ type: 'kings_knight_decline' })}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm btn--gold duel-night-assailant-popup__confirm"
+                  disabled={game.busy}
+                  onClick={() => sendServerAction({ type: 'kings_knight_accept' })}
+                >
+                  Xác nhận
+                </button>
+              </div>
+            </section>
+          </div>,
+          document.body
+        )}
+
+        {!game?.busy && game?.pendingDecision?.type === 'solid_dragon_quick_prompt' && createPortal(
+          <div className="duel-night-assailant-overlay">
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="solid-dragon-post-prompt-title"
+              className="duel-night-assailant-popup"
+            >
+              <span className="duel-night-assailant-popup__eyebrow">
+                RỒNG TRẮNG MẮT XANH THỂ RẮN
+              </span>
+              <h2
+                id="solid-dragon-post-prompt-title"
+                className="duel-night-assailant-popup__title"
+              >
+                Bạn có muốn kích hoạt hiệu ứng của lá bài này không?
+              </h2>
+              <div className="duel-card-picker__actions">
+                <button
+                  type="button"
+                  className="btn btn--sm duel-card-picker__secondary"
+                  disabled={game.busy}
+                  onClick={() => sendServerAction({ type: 'solid_dragon_quick_decline' })}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm btn--gold duel-night-assailant-popup__confirm"
+                  disabled={game.busy}
+                  onClick={() => sendServerAction({ type: 'solid_dragon_quick_accept' })}
+                >
+                  Xác nhận
+                </button>
+              </div>
+            </section>
+          </div>,
+          document.body
+        )}
+
+        {!game?.busy
+          && game?.pendingDecision?.effect_card_id === 'm-ryko-lightsworn-hunter'
+          && game?.pendingEffect?.targetMode === 'field-opponent-card' && (() => {
+          const oppMonsters = (game.field?.opp?.mon || [])
+            .map((card, idx) => (
+              card
+                ? {
+                    card,
+                    badge: card.faceDown ? `Quái thú úp ${idx + 1}` : `Quái thú ${idx + 1}`,
+                    key: card.instance_id || `ryko-opp-mon-${idx}`
+                  }
+                : null
+            ))
+            .filter(Boolean);
+          const oppBackrow = [
+            ...(game.field?.opp?.st || []).map((card, idx) => (
+              card
+                ? {
+                    card,
+                    badge: card.faceDown ? `Phép/Bẫy úp ${idx + 1}` : `Phép/Bẫy ${idx + 1}`,
+                    key: card.instance_id || `ryko-opp-st-${idx}`
+                  }
+                : null
+            )),
+            ...(game.field?.opp?.fieldZone || []).map((card, idx) => (
+              card
+                ? {
+                    card,
+                    badge: 'Môi Trường',
+                    key: card.instance_id || `ryko-opp-fz-${idx}`
+                  }
+                : null
+            ))
+          ].filter(Boolean);
+          const buildRykoItem = ({ card, badge, key }) => {
+            const selected = game.selectedTargets.includes(card.instance_id);
+            return {
+              key,
+              card,
+              faceDown: Boolean(card.faceDown),
+              selected,
+              badge,
+              ariaLabel: `${card.faceDown ? 'Lá bài úp' : (card.name || 'Lá bài')} — ${badge}`,
+              onSelect: () => {
+                if (selected) {
+                  dispatch({ type: 'uiToggleTarget', instanceId: card.instance_id });
+                  return;
+                }
+                if (game.selectedTargets.length) {
+                  game.selectedTargets.forEach((prevId) => {
+                    dispatch({ type: 'uiToggleTarget', instanceId: prevId });
+                  });
+                }
+                dispatch({ type: 'uiToggleTarget', instanceId: card.instance_id });
+              }
+            };
+          };
+          const groups = [
+            ...(oppMonsters.length ? [{ key: 'ryko-opp-monsters', label: 'Quái thú đối thủ', items: oppMonsters.map(buildRykoItem) }] : []),
+            ...(oppBackrow.length ? [{ key: 'ryko-opp-backrow', label: 'Phép / Bẫy đối thủ', items: oppBackrow.map(buildRykoItem) }] : [])
+          ];
+          return (
+            <DuelCardPickerModal
+              open
+              titleId="ryko-destroy-title"
+              eyebrow="RYKO, THỢ SĂN LIGHTSWORN"
+              title="Chọn 1 lá bài trên sân đối thủ để phá hủy"
+              groups={groups}
+              secondaryLabel="Hủy"
+              onSecondary={() => sendServerAction({ type: 'complete_card_selection', instance_ids: [] })}
+              confirmLabel="Xác nhận"
+              confirmDisabled={game.selectedTargets.length !== 1}
+              onConfirm={() => handleAction({ type: 'resolveSelectedEffect' })}
+              getArtworkFallback={(card) => getDuelCardArtwork(card).fallback}
+              renderCardBack={() => <CardBack />}
+            />
+          );
+        })()}
+
+        {!game?.busy
+          && game?.pendingDecision?.effect_card_id === 's-thousand-knives'
+          && game?.pendingEffect?.targetMode === 'field-opponent-monster' && (() => {
+          const oppMonsters = (game.field?.opp?.mon || [])
+            .map((card, idx) => (
+              card
+                ? {
+                    card,
+                    badge: card.faceDown ? `Quái thú úp ${idx + 1}` : `Quái thú ${idx + 1}`,
+                    key: card.instance_id || `tk-opp-mon-${idx}`
+                  }
+                : null
+            ))
+            .filter(Boolean);
+          const items = oppMonsters.map(({ card, badge, key }) => {
+            const selected = game.selectedTargets.includes(card.instance_id);
+            return {
+              key,
+              card,
+              faceDown: Boolean(card.faceDown),
+              selected,
+              badge,
+              ariaLabel: `${card.faceDown ? 'Quái thú úp' : (card.name || 'Quái thú')} — ${badge}`,
+              onSelect: () => {
+                if (selected) {
+                  dispatch({ type: 'uiToggleTarget', instanceId: card.instance_id });
+                  return;
+                }
+                if (game.selectedTargets.length) {
+                  game.selectedTargets.forEach((prevId) => {
+                    dispatch({ type: 'uiToggleTarget', instanceId: prevId });
+                  });
+                }
+                dispatch({ type: 'uiToggleTarget', instanceId: card.instance_id });
+              }
+            };
+          });
+          return (
+            <DuelCardPickerModal
+              open
+              titleId="thousand-knives-destroy-title"
+              eyebrow="NGÀN LƯỠI DAO GĂM"
+              title="Chọn 1 quái thú trên sân đối thủ để phá hủy"
+              groups={[{ key: 'tk-opp-monsters', label: 'Quái thú đối thủ', items }]}
+              confirmLabel="Xác nhận"
+              confirmDisabled={game.selectedTargets.length !== 1}
+              onConfirm={() => handleAction({ type: 'resolveSelectedEffect' })}
+              getArtworkFallback={(card) => getDuelCardArtwork(card).fallback}
+              renderCardBack={() => <CardBack />}
+            />
+          );
+        })()}
+
+        {!game?.busy
+          && game?.pendingDecision?.effect_card_id === 'm-blue-eyes-solid-dragon'
+          && game?.pendingEffect?.targetMode === 'field-opponent-monster' && (() => {
+          const faceUpOppMonsters = (game.field?.opp?.mon || [])
+            .map((card, idx) => (
+              card && !card.faceDown
+                ? { card, badge: `Quái thú ${idx + 1}`, key: card.instance_id || `opp-mon-${idx}` }
+                : null
+            ))
+            .filter(Boolean);
+          const items = faceUpOppMonsters.map(({ card, badge, key }) => {
+            const selected = game.selectedTargets.includes(card.instance_id);
+            return {
+              key,
+              card,
+              selected,
+              badge,
+              ariaLabel: `${card.name || 'Quái thú'} — ${badge}`,
+              onSelect: () => {
+                if (selected) {
+                  dispatch({ type: 'uiToggleTarget', instanceId: card.instance_id });
+                  return;
+                }
+                if (game.selectedTargets.length && !game.pendingEffect?.singleTarget) {
+                  game.selectedTargets.forEach((prevId) => {
+                    dispatch({ type: 'uiToggleTarget', instanceId: prevId });
+                  });
+                }
+                dispatch({ type: 'uiToggleTarget', instanceId: card.instance_id });
+              }
+            };
+          });
+          return (
+            <DuelCardPickerModal
+              open
+              titleId="solid-dragon-negate-title"
+              eyebrow="RỒNG TRẮNG MẮT XANH THỂ RẮN"
+              title="Chọn 1 quái thú ngửa mặt trên sân đối thủ để vô hiệu hóa hiệu ứng"
+              groups={[{ key: 'solid-dragon-targets', items }]}
+              confirmLabel="Xác nhận"
+              confirmDisabled={game.selectedTargets.length !== 1}
+              onConfirm={() => handleAction({ type: 'resolveSelectedEffect' })}
+              getArtworkFallback={(card) => getDuelCardArtwork(card).fallback}
+              renderCardBack={() => <CardBack />}
+            />
+          );
+        })()}
+
+        {!game?.busy
+          && game?.pendingDecision?.effect_card_id === 's-dangerous-machine-type-6'
+          && ['field-opponent-monster', 'field-opponent-spell-trap'].includes(game?.pendingEffect?.targetMode) && (() => {
+          const isMonsterPick = game.pendingEffect.targetMode === 'field-opponent-monster';
+          const rawTargets = isMonsterPick
+            ? (game.field?.opp?.mon || [])
+              .map((card, idx) => (card ? { card, badge: `Quái thú ${idx + 1}`, key: card.instance_id || `opp-mon-${idx}` } : null))
+              .filter(Boolean)
+            : [
+                ...(game.field?.opp?.st || []).map((card, idx) => (
+                  card ? { card, badge: `Phép/Bẫy ${idx + 1}`, key: card.instance_id || `opp-st-${idx}` } : null
+                )),
+                ...(game.field?.opp?.fieldZone || []).map((card, idx) => (
+                  card && card.id !== 's-the-seal-of-orichalcos'
+                    ? { card, badge: 'Môi Trường', key: card.instance_id || `opp-fz-${idx}` }
+                    : null
+                ))
+              ].filter(Boolean);
+
+          const items = rawTargets.map(({ card, badge, key }) => {
+            const isFaceDown = Boolean(card.faceDown);
+            const selected = game.selectedTargets.includes(card.instance_id);
+            return {
+              key,
+              card,
+              selected,
+              faceDown: isFaceDown,
+              displayName: isFaceDown ? `${badge} (Úp)` : (card.name || badge),
+              badge,
+              ariaLabel: isFaceDown ? `${badge} đang úp` : `${card.name || 'Lá bài'} — ${badge}`,
+              onSelect: () => {
+                if (selected) {
+                  dispatch({ type: 'uiToggleTarget', instanceId: card.instance_id });
+                  return;
+                }
+                if (game.selectedTargets.length && !game.pendingEffect?.singleTarget) {
+                  game.selectedTargets.forEach((prevId) => {
+                    dispatch({ type: 'uiToggleTarget', instanceId: prevId });
+                  });
+                }
+                dispatch({ type: 'uiToggleTarget', instanceId: card.instance_id });
+              }
+            };
+          });
+
+          return (
+            <DuelCardPickerModal
+              open
+              titleId="dangerous-machine-target-title"
+              eyebrow="CỖ MÁY NGUY HIỂM LOẠI 6"
+              title={
+                isMonsterPick
+                  ? 'Nút số 5: Chọn 1 Quái thú trên sân đối thủ để phá hủy'
+                  : 'Nút số 6: Chọn 1 lá Phép/Bẫy trên sân đối thủ để phá hủy'
+              }
+              groups={[{ key: 'dm-targets', items }]}
+              confirmLabel="Xác nhận"
+              confirmDisabled={game.selectedTargets.length !== 1}
+              onConfirm={() => handleAction({ type: 'resolveSelectedEffect' })}
+              getArtworkFallback={(card) => getDuelCardArtwork(card).fallback}
+              renderCardBack={() => <CardBack />}
+            />
+          );
+        })()}
+
+        {!game?.busy
+          && game?.pendingDecision?.effect_card_id === 'm-clone-dragon'
+          && game?.pendingEffect?.targetMode === 'clone-dragon-field-monster' && (() => {
+          const sourceId = game.pendingDecision.source_instance_id;
+          const eligibleIds = Array.isArray(game.pendingDecision.eligible_target_instance_ids)
+            ? game.pendingDecision.eligible_target_instance_ids
+            : null;
+          const buildItems = (monsters, ownerSide) => (monsters || [])
+            .map((card, idx) => {
+              if (!card?.instance_id || card.faceDown || card.instance_id === sourceId) return null;
+              if (eligibleIds && !eligibleIds.includes(card.instance_id)) return null;
+              const selected = game.selectedTargets.includes(card.instance_id);
+              const badge = `Quái thú ${idx + 1}`;
+              return {
+                key: card.instance_id || `clone-${ownerSide}-${idx}`,
+                card,
+                selected,
+                badge,
+                ariaLabel: `${ownerSide === 'opp' ? 'Quái thú đối thủ' : 'Quái thú của bạn'} — ${card.name || 'Quái thú'}`,
+                onSelect: () => {
+                  if (selected) {
+                    dispatch({ type: 'uiToggleTarget', instanceId: card.instance_id });
+                    return;
+                  }
+                  if (game.selectedTargets.length) {
+                    game.selectedTargets.forEach((prevId) => {
+                      dispatch({ type: 'uiToggleTarget', instanceId: prevId });
+                    });
+                  }
+                  dispatch({ type: 'uiToggleTarget', instanceId: card.instance_id });
+                }
+              };
+            })
+            .filter(Boolean);
+          const oppItems = buildItems(game.field?.opp?.mon, 'opp');
+          const ownItems = buildItems(game.field?.me?.mon, 'me');
+          const groups = [
+            ...(oppItems.length ? [{ key: 'clone-opp', label: 'Quái thú đối thủ', items: oppItems }] : []),
+            ...(ownItems.length ? [{ key: 'clone-me', label: 'Quái thú của bạn', items: ownItems }] : [])
+          ];
+          return (
+            <DuelCardPickerModal
+              open
+              titleId="clone-dragon-copy-title"
+              eyebrow="RỒNG VÔ TÍNH"
+              title="Chọn 1 quái thú trên sân để sao chép"
+              groups={groups}
+              wide={oppItems.length > 0 && ownItems.length > 0}
+              confirmLabel="Xác nhận"
+              confirmDisabled={game.selectedTargets.length !== 1}
+              onConfirm={() => handleAction({ type: 'resolveSelectedEffect' })}
+              getArtworkFallback={(card) => getDuelCardArtwork(card).fallback}
+              renderCardBack={() => <CardBack />}
+            />
+          );
+        })()}
+
         {['field-spell-trap', 'field-opponent-spell-trap', 'field-card', 'field-card-any', 'field-opponent-monster', 'clone-dragon-field-monster'].includes(game?.pendingEffect?.targetMode)
           && !DRAGGABLE_EFFECT_TARGET_MODES.has(game.pendingEffect.targetMode)
-          && !['m-night-assailant', 'm-crass-clown', 's-emergency-provisions', 's-twin-twisters', 's-dicephoon'].includes(
+          && !['m-night-assailant', 'm-crass-clown', 's-emergency-provisions', 's-twin-twisters', 's-dicephoon', 's-dangerous-machine-type-6', 's-thousand-knives', 'm-clone-dragon'].includes(
             game.pendingDecision?.effect_card_id
           )
           && (
@@ -4804,7 +5761,7 @@ function DuelPage() {
             }
             style={{
               position: 'fixed',
-              zIndex: 1000,
+              zIndex: 2000,
               left: '50%',
               top: '50%',
               transform: 'translate(-50%, -50%)',
@@ -4886,13 +5843,15 @@ function DuelPage() {
             && game.effectMode === 'targeted-effect'
             && game.pendingEffect.card?.id !== 's-dicephoon'
             && game.pendingDecision?.effect_card_id !== 's-dicephoon'
+            && game.pendingEffect.card?.id !== 's-dangerous-machine-type-6'
+            && game.pendingDecision?.effect_card_id !== 's-dangerous-machine-type-6'
             && game.pendingEffect.card?.id !== 's-emergency-provisions'
             && game.pendingEffect.card?.id !== 's-twin-twisters'
             && game.pendingDecision?.effect_card_id !== 's-twin-twisters'
-            && !['m-night-assailant', 'm-crass-clown', 'm-caius-the-shadow-monarch'].includes(
+            && !['m-night-assailant', 'm-crass-clown', 'm-caius-the-shadow-monarch', 'm-blue-eyes-solid-dragon', 'm-ryko-lightsworn-hunter', 's-thousand-knives', 'm-clone-dragon'].includes(
               game.pendingEffect.card?.id
             )
-            && !['m-night-assailant', 'm-crass-clown', 'm-caius-the-shadow-monarch'].includes(
+            && !['m-night-assailant', 'm-crass-clown', 'm-caius-the-shadow-monarch', 'm-blue-eyes-solid-dragon', 'm-ryko-lightsworn-hunter', 's-thousand-knives', 'm-clone-dragon'].includes(
               game.pendingDecision?.effect_card_id
             )
             && DRAGGABLE_EFFECT_TARGET_MODES.has(game.pendingEffect.targetMode) && (
@@ -4929,8 +5888,9 @@ function DuelPage() {
             && !game?.busy
             && game.effectMode === 'targeted-effect'
             && game.pendingEffect.targetMode !== 'field-bls-opponent-monster'
+            && game.pendingEffect.targetMode !== 'field-blue-eyes-alt-opponent-monster'
             && !DRAGGABLE_EFFECT_TARGET_MODES.has(game.pendingEffect.targetMode) && (
-            ['field-spell-trap', 'field-opponent-spell-trap', 'field-card', 'field-card-any', 'field-opponent-monster', 'clone-dragon-field-monster'].includes(game.pendingEffect.targetMode) ? (
+            ['field-spell-trap', 'field-opponent-spell-trap', 'field-card', 'field-card-any', 'field-opponent-monster'].includes(game.pendingEffect.targetMode) ? (
               <EffectPromptSpeechBubble
                 wrapRef={wrapRef}
                 sourceInstanceId={game.pendingEffect.sourceInstanceId}
@@ -4938,6 +5898,8 @@ function DuelPage() {
               >
                 {game.pendingEffect.targetMode === 'clone-dragon-field-monster'
                   ? 'Chọn quái thú ngửa để Rồng Vô Tính sao chép hoặc bỏ qua'
+                  : game.pendingEffect.targetMode === 'melody-awakening-dragon-summon'
+                  ? 'Giai Điệu Đánh Thức Rồng: chọn tối đa 2 quái thú Rồng hoặc bỏ qua'
                   : game.pendingEffect.targetMode === 'mana-dark-magician-girl-summon'
                   ? 'Thần Quan Mana: có thể Triệu hồi Nữ Phù Thủy Bóng Đêm hoặc bỏ qua'
                   : game.pendingEffect.targetMode === 'deck-own-spell'
@@ -5022,102 +5984,7 @@ function DuelPage() {
         isReplayMode={isReplayModeUrl}
             />
           )}
-          {game?.turn === 'me'
-            && isMainPhase(game.phaseIndex)
-            && !game.busy
-            && !game.over
-            && game.chain?.status === 'closed'
-            && !game.pendingEffect
-            && game.field.me.mon.map((card) => (
-              canEquipUnionMonster(game, card) ? (
-                <span key={card.instance_id} className="hud__effect-prompt">
-                  {card.id === 'm-y-dragon-head' ? 'Rồng Chữ Y' : 'Xe Tăng Bọc Thép Z'}:
-                  <button
-                    className="btn btn--sm"
-                    onClick={() => handleAction({
-                      type: 'unionEquip',
-                      sourceInstanceId: card.instance_id
-                    })}
-                  >
-                    {card.id === 'm-y-dragon-head'
-                      ? 'Trang bị cho ĐẠI BÁC Cannon X'
-                      : 'Trang bị cho ĐẠI BÁC Cannon X hoặc Rồng Chữ Y'}
-                  </button>
-                </span>
-              ) : null
-            ))}
-          {game?.turn === 'me'
-            && isMainPhase(game.phaseIndex)
-            && !game.busy
-            && !game.over
-            && game.chain?.status === 'closed'
-            && !game.pendingEffect
-            && game.field.me.st.map((card) => (
-              canDetachUnionMonster(game, card) ? (
-                <span key={card.instance_id} className="hud__effect-prompt">
-                  {card.id === 'm-y-dragon-head' ? 'Rồng Chữ Y' : 'Xe Tăng Bọc Thép Z'}:
-                  <button
-                    className="btn btn--sm"
-                    onClick={() => handleAction({
-                      type: 'unionDetach',
-                      sourceInstanceId: card.instance_id
-                    })}
-                  >
-                    Tháo trang bị và Triệu hồi Đặc biệt
-                  </button>
-                </span>
-              ) : null
-            ))}
-          {game?.turn === 'me'
-            && isMainPhase(game.phaseIndex)
-            && !game.busy
-            && !game.over
-            && game.chain?.status === 'closed'
-            && !game.pendingEffect
-            && game.field.me.mon.map((card, index) => (
-              card?.id === 'm-blue-eyes-alternative-white-dragon'
-                && !card.faceDown
-                && game.field.opp.mon.some(Boolean) ? (
-                  <span key={card.instance_id} className="hud__effect-prompt">
-                    Rồng Trắng Mắt Xanh Thay Thế:
-                    <button
-                      className="btn btn--sm"
-                      aria-label={`Phá hủy quái thú đối thủ bằng Rồng Trắng Mắt Xanh Thay Thế ${index + 1}`}
-                      onClick={() => handleAction({
-                        type: 'blueEyesAlternativeEffect',
-                        index
-                      })}
-                    >
-                      Phá hủy quái thú đối thủ
-                    </button>
-                  </span>
-                ) : null
-            ))}
           <div className="hand">
-            {game?.selected != null
-              && game?.hand.me[game.selected]?.id === 'm-blue-eyes-alternative-white-dragon'
-              && game.hand.me.some((card) =>
-                card.id === 'm-blue-eyes-white-dragon'
-                && card.instance_id !== game.hand.me[game.selected].instance_id
-              )
-              && game.field.me.mon.some((card) => !card)
-              && game.turn === 'me'
-              && !game.busy
-              && !game.over
-              && isMainPhase(game.phaseIndex)
-              && game.chain?.status === 'closed'
-              && !game.pendingEffect
-              && (
-                <button
-                  className="btn btn--sm"
-                  onClick={() => handleAction({
-                    type: 'blueEyesAlternativeSummon',
-                    index: game.selected
-                  })}
-                >
-                  Triệu hồi Đặc biệt (lộ Rồng Trắng Mắt Xanh)
-                </button>
-              )}
             {game?.selected != null
               && canSummonChaosMonsterFromHand(
                 game,
@@ -5138,27 +6005,6 @@ function DuelPage() {
                   })}
                 >
                   Triệu hồi Đặc biệt (loại bỏ 1 ÁNH SÁNG và 1 BÓNG TỐI trong Mộ)
-                </button>
-              )}
-            {game?.selected != null
-              && canEquipUnionMonster(game, game?.hand.me[game.selected])
-              && game.turn === 'me'
-              && !game.busy
-              && !game.over
-              && isMainPhase(game.phaseIndex)
-              && game.chain?.status === 'closed'
-              && !game.pendingEffect
-              && (
-                <button
-                  className="btn btn--sm"
-                  onClick={() => handleAction({
-                    type: 'unionEquip',
-                    sourceInstanceId: game.hand.me[game.selected].instance_id
-                  })}
-                >
-                  {game.hand.me[game.selected].id === 'm-y-dragon-head'
-                    ? 'Trang bị Rồng Chữ Y cho ĐẠI BÁC Cannon X'
-                    : 'Trang bị Xe Tăng Bọc Thép Z cho Cannon X hoặc Rồng Chữ Y'}
                 </button>
               )}
             {game?.selected != null
@@ -5202,60 +6048,22 @@ function DuelPage() {
                     Triệu hồi Chiến Binh Kim Loại (Hiến tế Alpha, Beta, Gamma)
                   </button>
                 )}
-            {game?.turn === 'me'
-              && !game.busy
-              && !game.over
-              && game.chain?.status === 'closed'
-              && !game.pendingDecision
-              && game.field.me.mon.flatMap((card) =>
-                (card?.copy_effect_options || []).map((option) => {
-                  const target = option.target_instance_ids?.length
-                    ? [
-                      ...game.hand.me,
-                      ...game.field.me.mon,
-                      ...game.field.me.st,
-                      ...game.grave.me,
-                      ...game.banished.me,
-                      ...game.field.opp.mon,
-                      ...game.grave.opp,
-                      ...game.banished.opp
-                    ].find(
-                      (candidate) => candidate?.instance_id
-                        === option.target_instance_ids[0]
-                    )
-                    : null;
-                  return (
-                    <span
-                      key={`${option.source_instance_id}:${option.effect_id}:${option.target_instance_ids?.join(',') || ''}`}
-                      className="hud__effect-prompt"
-                    >
-                      {card.name}:
-                      <button
-                        className="btn btn--sm"
-                        disabled={game.busy}
-                        onClick={() => activateEffect(
-                          option.source_instance_id,
-                          option.effect_id,
-                          option.target_instance_ids || []
-                        )}
-                      >
-                        Kích hoạt hiệu ứng đã sao chép
-                        {target ? ` → ${target.name}` : ''}
-                      </button>
-                    </span>
-                  );
-                })
-              )}
             <div className="hand__list" data-js="hand-me">
               {game?.ready && !game.hand.me.length && <div className="hand__empty">Tay bài trống</div>}
               {game?.hand.me.map((card, index) => (
                 <DuelCard
                   key={card.instance_id || `${card.id}-${index}`}
-                  card={card?.faceDown ? { ...card, faceDown: false } : card}
+                  card={
+                    revealedHandBackId === card.instance_id
+                      ? { ...card, faceDown: true }
+                      : (card?.faceDown ? { ...card, faceDown: false } : card)
+                  }
+                  faceDown={revealedHandBackId === card.instance_id}
                   size="sm"
                   handIndex={index}
                   hidden={Boolean(
                     (['spell-trap-place', 'monster-place'].includes(attackDrag?.kind)
+                      && !attackDrag.showArrow
                       && attackDrag.sourceInstanceId === card.instance_id)
                     || spellDropChoice?.instanceId === card.instance_id
                     || pendingHandPlacementId === card.instance_id
@@ -5273,6 +6081,19 @@ function DuelPage() {
                       EQUIP_SPELL_CARD_IDS.has(card.id)
                       || HAND_TARGET_DRAG_SPELL_IDS.has(card.id)
                     ) return;
+                    if (
+                      card.id === 'm-blue-eyes-alternative-white-dragon'
+                      && game.turn === 'me'
+                      && !game.busy
+                      && !game.over
+                      && isMainPhase(game.phaseIndex)
+                      && game.chain?.status === 'closed'
+                      && !game.pendingEffect
+                    ) {
+                      dispatch({ type: 'uiClearSelection' });
+                      setBlueEyesAltSummonCard(card);
+                      return;
+                    }
                     if (
                       card.id === 's-lightning-storm'
                       && game.turn === 'me'

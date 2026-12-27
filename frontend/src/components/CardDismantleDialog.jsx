@@ -98,7 +98,7 @@ export default function CardDismantleDialog({ card, onCancel, onSuccess }) {
           <span>Tiêu hao <b>3 lá</b></span>
           <span aria-hidden="true">→</span>
           <span>
-            <img src={`/assets/images/items/${rewardItemId?.replace('_', '-')}.png`} alt="" />
+            <img src={`/assets/images/items/${rewardItemId?.replace('_', '-')}.webp`} alt="" />
             <b>1 {rewardName}</b>
           </span>
         </div>

@@ -13,6 +13,7 @@ import {
   playDuelMonsterFlipMotion,
   playDuelGraveTriggerRevealMotion,
   playDuelEffectActivationGlow,
+  playDuelFieldCardReturnToDeckMotion,
   playDuelDestructionMotion,
   playDuelDeckShuffleMotion,
   createDuelHandDiscardMotion
@@ -56,7 +57,9 @@ import {
   stageBlackLusterPreTriggerResolution,
   stageChaosEmperorPreTriggerResolution,
   stageRingOfDefensePreTriggerResolution,
-  buildCyberJarPresentationStages
+  buildCyberJarPresentationStages,
+  detectDeferredBondSetCards,
+  holdDeferredBondSetCards
 } from './duelApi.js';
 import {
   FLIP_ACTIVATION_MONSTER_IDS,
@@ -96,6 +99,15 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
     lastHandledLacoodaSeqRef,
     lastHandledMobiusSeqRef,
     lastHandledNibelungDrawSeqRef,
+    lastHandledDangerousMachineSeqRef,
+    lastHandledStandbyLpSeqRef,
+    lastHandledRykoAutoSeqRef,
+    lastHandledThousandKnivesSeqRef,
+    lastHandledDarkBurningMagicSeqRef,
+    lastHandledCloneDragonCopySeqRef,
+    lastHandledBurstStreamSeqRef,
+    lastHandledSolidDragonNegateSeqRef,
+    lastHandledSolidDragonReturnSeqRef,
     lastHandledRebornSeqRef,
     lastHandledRingOfDefenseSeqRef,
     lastHandledScarecrowSeqRef,
@@ -117,6 +129,7 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
     setDestroyedFieldIds,
     setKuribohFormationKey,
     setNibelungGlowingIds,
+    setRevealedHandBackId = () => {},
     setPendingHandPlacementId,
     setTransientAttackLockChains,
     setTransientKuribohShield,
@@ -458,6 +471,7 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
       playSevenToolsActivationSequence,
       applyBattleImpactLp,
       clearScarecrowChainsOnStageTurnChange,
+      waitForActiveDuelAnimations,
       runActionStages
     } = createDuelStageSession({
       getDisplayedGame: () => displayedGame,
@@ -476,7 +490,14 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
     const actionRebornSeqFloor = lastHandledRebornSeqRef.current;
     let latestServerMatch = null;
     try {
-      let result = await postDuelAction(matchId, action);
+      const outgoingAction = (
+        game?.mode !== 'pvp'
+        && action?.type === 'advance_phase'
+        && !action?.step_ai
+      )
+        ? { ...action, step_ai: true }
+        : action;
+      let result = await postDuelAction(matchId, outgoingAction);
       if (result?.match) {
         latestServerMatch = result.match;
       }
@@ -487,6 +508,81 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
         );
       }
       const mySeatForDiscard = result.match?.viewer_side === 'ai' ? 'ai' : 'player';
+      if (action.type === 'special_summon_blue_eyes_alternative') {
+        const revealEvents = Array.isArray(result.match?.last_hand_reveal_events)
+          ? result.match.last_hand_reveal_events
+          : [];
+        const latestReveal = revealEvents.length ? revealEvents[revealEvents.length - 1] : null;
+        const revealedId = latestReveal?.revealed_instance_id;
+        if (revealedId) {
+          const getHandEl = () => wrapRef.current?.querySelector(
+            `[data-js="hand-me"] [data-card-instance-id="${revealedId}"]`
+          );
+          const handElStart = getHandEl();
+          if (handElStart && typeof handElStart.animate === 'function') {
+            const activeAnims = [];
+            try {
+              const a1 = handElStart.animate(
+                [
+                  { transform: 'perspective(700px) rotateY(0deg)' },
+                  { transform: 'perspective(700px) rotateY(90deg)' }
+                ],
+                { duration: 150, easing: 'ease-in', fill: 'forwards' }
+              );
+              activeAnims.push(a1);
+              await a1.finished;
+              setRevealedHandBackId(revealedId);
+              await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+              const backEl = getHandEl();
+              if (backEl && typeof backEl.animate === 'function') {
+                const a2 = backEl.animate(
+                  [
+                    { transform: 'perspective(700px) rotateY(-90deg)' },
+                    { transform: 'perspective(700px) rotateY(0deg)' }
+                  ],
+                  { duration: 150, easing: 'ease-out', fill: 'forwards' }
+                );
+                activeAnims.push(a2);
+                await a2.finished;
+              }
+              await new Promise((resolve) => window.setTimeout(resolve, 1000));
+              const backElEnd = getHandEl();
+              if (backElEnd && typeof backElEnd.animate === 'function') {
+                const a3 = backElEnd.animate(
+                  [
+                    { transform: 'perspective(700px) rotateY(0deg)' },
+                    { transform: 'perspective(700px) rotateY(90deg)' }
+                  ],
+                  { duration: 140, easing: 'ease-in', fill: 'forwards' }
+                );
+                activeAnims.push(a3);
+                await a3.finished;
+              }
+              setRevealedHandBackId(null);
+              await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+              const frontElEnd = getHandEl();
+              if (frontElEnd && typeof frontElEnd.animate === 'function') {
+                const a4 = frontElEnd.animate(
+                  [
+                    { transform: 'perspective(700px) rotateY(-90deg)' },
+                    { transform: 'perspective(700px) rotateY(0deg)' }
+                  ],
+                  { duration: 140, easing: 'ease-out', fill: 'none' }
+                );
+                activeAnims.push(a4);
+                await a4.finished;
+              }
+            } catch {
+              // bỏ qua nếu animation bị hủy
+            } finally {
+              activeAnims.forEach((anim) => {
+                try { anim.cancel(); } catch {}
+              });
+              setRevealedHandBackId(null);
+            }
+          }
+        }
+      }
       let handledCompleteDiscardFlight = false;
       if (
         (action.type === 'complete_discard' || action.type === 'special_summon_valkyrion')
@@ -552,8 +648,167 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
           );
         });
       }
+      if (action.type === 'union_effect' && result?.match) {
+        const unionMappedGame = mapDuelMatch(result.match, displayedGame);
+        const unionSourceId = action.source_instance_id;
+        if (action.mode === 'equip') {
+          const preBuffEquipGame = holdPreDestructionMonsterStats(unionMappedGame, displayedGame)
+            || unionMappedGame;
+          const eqSyncGame = { ...preBuffEquipGame, busy: true };
+          dispatch({ type: 'serverSync', game: eqSyncGame });
+          displayedGame = eqSyncGame;
+          await new Promise((resolve) => {
+            window.requestAnimationFrame(() => {
+              window.requestAnimationFrame(resolve);
+            });
+          });
+          await new Promise((resolve) => {
+            window.setTimeout(resolve, DUEL_PLACEMENT_DURATION_MS + 100);
+          });
+          const eqStIdx = (unionMappedGame?.field?.me?.st || []).findIndex(
+            (card) => card?.instance_id === unionSourceId
+          );
+          const eqStZone = eqStIdx >= 0
+            ? boardRef.current?.querySelector(`[data-zone="me-st-${eqStIdx}"]`)
+            : null;
+          if (eqStZone) {
+            try {
+              await playDuelEffectActivationGlow(eqStZone, 620);
+            } catch (error) {
+              console.error('Không thể phát sáng trang bị Rồng Y / Xe Tăng Z:', error);
+            }
+          }
+          const boostedUnionGame = { ...unionMappedGame, busy: true };
+          dispatch({ type: 'serverSync', game: boostedUnionGame });
+          displayedGame = boostedUnionGame;
+          await new Promise((resolve) => window.setTimeout(resolve, 680));
+        } else if (action.mode === 'detach') {
+          const preDropDetachBase = holdPreDestructionMonsterStats(unionMappedGame, displayedGame)
+            || unionMappedGame;
+          const detachSummonGame = {
+            ...preDropDetachBase,
+            busy: true,
+            field: {
+              ...preDropDetachBase.field,
+              me: {
+                ...preDropDetachBase.field.me,
+                mon: (preDropDetachBase.field.me?.mon || []).map((card) => (
+                  card?.instance_id === unionSourceId
+                    ? { ...card, _motion: `${card.instance_id}-${Date.now()}-summon` }
+                    : card
+                ))
+              }
+            }
+          };
+          dispatch({ type: 'serverSync', game: detachSummonGame });
+          displayedGame = detachSummonGame;
+          await new Promise((resolve) => window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 100));
+          const droppedUnionGame = {
+            ...unionMappedGame,
+            busy: true,
+            field: {
+              ...unionMappedGame.field,
+              me: {
+                ...unionMappedGame.field.me,
+                mon: (unionMappedGame.field.me?.mon || []).map((card) => (
+                  card?.instance_id === unionSourceId
+                    ? { ...card, _motion: undefined }
+                    : card
+                ))
+              }
+            }
+          };
+          dispatch({ type: 'serverSync', game: droppedUnionGame });
+          displayedGame = droppedUnionGame;
+          await new Promise((resolve) => window.setTimeout(resolve, 680));
+        }
+      }
       const hasPendingAiStages = Array.isArray(result.ai_stages) && result.ai_stages.length > 0;
-      if (!(result.match?.chain?.status === 'open' && result.match?.pending_battle?.attacker_instance_id)) {
+      const isPendingBattleDecision = (pendingType) => (
+        pendingType === 'blue_flame_swordsman_attack'
+        || pendingType === 'blue_flame_swordsman_select'
+        || pendingType === 'maiden_attack'
+      );
+      const shouldKeepAiAttackArrow = (matchObj) => Boolean(
+        matchObj?.pending_battle?.attacker_instance_id
+        && (
+          matchObj?.chain?.status === 'open'
+          || isPendingBattleDecision(matchObj?.pending_decision?.type)
+        )
+      );
+      const isBlueFlameBattleSelectResolve = Boolean(
+        action.type === 'complete_card_selection'
+        && game.pendingDecision?.type === 'blue_flame_swordsman_select'
+        && Array.isArray(action.instance_ids)
+        && action.instance_ids.length === 1
+      );
+      if (isBlueFlameBattleSelectResolve) {
+        const bfsSourceId = game.pendingDecision.source_instance_id;
+        const bfsTargetId = action.instance_ids[0];
+        const prevSource = (displayedGame?.field?.me?.mon || []).find(
+          (c) => c?.instance_id === bfsSourceId
+        );
+        const prevTarget = (displayedGame?.field?.me?.mon || []).find(
+          (c) => c?.instance_id === bfsTargetId
+        );
+        // Step 1: close popup immediately while keeping attack arrow frozen
+        const closedPopupGame = {
+          ...displayedGame,
+          busy: true,
+          pendingDecision: null,
+          pendingEffect: null,
+          effectMode: null
+        };
+        dispatch({ type: 'serverSync', game: closedPopupGame });
+        displayedGame = closedPopupGame;
+        await new Promise((resolve) => {
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(resolve);
+          });
+        });
+        if (prevSource && prevTarget) {
+          // Step 2: -600 ATK on Tay Kiếm Lửa Xanh
+          const dropAtkGame = {
+            ...displayedGame,
+            busy: true,
+            pendingDecision: null,
+            field: {
+              ...displayedGame.field,
+              me: {
+                ...displayedGame.field.me,
+                mon: displayedGame.field.me.mon.map((c) =>
+                  c?.instance_id === bfsSourceId
+                    ? { ...c, atk: Math.max(0, Number(prevSource.atk || 0) - 600) }
+                    : c
+                )
+              }
+            }
+          };
+          dispatch({ type: 'serverSync', game: dropAtkGame });
+          displayedGame = dropAtkGame;
+          await new Promise((resolve) => window.setTimeout(resolve, 680));
+          // Step 3: +600 ATK on chosen monster
+          const boostAtkGame = {
+            ...dropAtkGame,
+            field: {
+              ...dropAtkGame.field,
+              me: {
+                ...dropAtkGame.field.me,
+                mon: dropAtkGame.field.me.mon.map((c) =>
+                  c?.instance_id === bfsTargetId
+                    ? { ...c, atk: Number(prevTarget.atk || 0) + 600 }
+                    : c
+                )
+              }
+            }
+          };
+          dispatch({ type: 'serverSync', game: boostAtkGame });
+          displayedGame = boostAtkGame;
+          await new Promise((resolve) => window.setTimeout(resolve, 680));
+        }
+        // Step 4: clear arrow right before the single lunge continues
+        setAiAttackArrow(null);
+      } else if (!shouldKeepAiAttackArrow(result.match)) {
         setAiAttackArrow(null);
       }
       const skipRepeatActivationGlow = Boolean(
@@ -622,11 +877,11 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
           && (
             game?.hand?.me?.some(
               (c) => c?.instance_id === spellSourceIdForGlow
-                && ['s-diffusion-wave-motion', 's-dimension-fusion'].includes(c?.id)
+                && ['s-diffusion-wave-motion', 's-dimension-fusion', 's-the-melody-of-awakening-dragon', 's-summon-dice'].includes(c?.id)
             )
             || rawSpellTrapActivationStage?.field?.me?.st?.some(
               (c) => c?.instance_id === spellSourceIdForGlow
-                && ['s-diffusion-wave-motion', 's-dimension-fusion'].includes(c?.id)
+                && ['s-diffusion-wave-motion', 's-dimension-fusion', 's-the-melody-of-awakening-dragon', 's-summon-dice'].includes(c?.id)
             )
           )
         );
@@ -634,10 +889,10 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
           typeof spellSourceIdForGlow === 'string'
           && (
             game?.hand?.me?.some(
-              (c) => c?.instance_id === spellSourceIdForGlow && c?.id === 's-dimension-fusion'
+              (c) => c?.instance_id === spellSourceIdForGlow && ['s-dimension-fusion', 's-the-melody-of-awakening-dragon', 's-summon-dice'].includes(c?.id)
             )
             || rawSpellTrapActivationStage?.field?.me?.st?.some(
-              (c) => c?.instance_id === spellSourceIdForGlow && c?.id === 's-dimension-fusion'
+              (c) => c?.instance_id === spellSourceIdForGlow && ['s-dimension-fusion', 's-the-melody-of-awakening-dragon', 's-summon-dice'].includes(c?.id)
             )
           )
         );
@@ -934,7 +1189,7 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
           !isPvpMatch
           && hasAiChainLink
           && latestLinkPlayer === oppSeat
-          && !['m-kuriboh', 'm-electromagnetic-turtle', 's-mystical-space-typhoon', 't-heavy-storm-duster'].includes(
+          && !['m-kuriboh', 'm-electromagnetic-turtle', 's-mystical-space-typhoon', 't-heavy-storm-duster', 'm-blue-eyes-solid-dragon'].includes(
             getPlayerChainCardId(effectiveChainOptions[0])
           )
           && (
@@ -975,7 +1230,7 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
         if (!accumulatedAiStages.length) {
           await revealNewChainLinks(result.match, revealedChainLinks);
         }
-        if (!(result.match?.chain?.status === 'open' && result.match?.pending_battle?.attacker_instance_id)) {
+        if (!shouldKeepAiAttackArrow(result.match)) {
           setAiAttackArrow(null);
         }
         if (result.match.chain?.status === 'closed') break;
@@ -1020,6 +1275,275 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
           }
         }
       }
+      // Xử lý trình tự Rồng Trắng Mắt Xanh Thể Rắn ngay từ đầu, đúng 1 nơi duy nhất (không để lọt sang cuối gây hiện lại lá bài):
+      // - Nếu after_destruction=true (Raigeki / Tia Sét Hủy Diệt / Gương Phản Chiếu / Trái Tim Hoán Đổi / Tẩy Não):
+      //   Bước 1: Lá phá hủy đối thủ (và quái thú khác bị ảnh hưởng nếu có) phát nổ vào Mộ TRƯỚC
+      //   Bước 2: Thể Rắn phát sáng -> bay thẳng về nút Bộ bài -> xáo Bộ bài
+      //   Bước 3: Triệu hồi Đặc biệt Rồng Trắng Mắt Xanh lên sân (rồi Hầm Bẫy nếu có mới kích hoạt sau đó)
+      const rawReturnEvents = result.match?.chain?.status === 'open'
+        ? []
+        : (result.match?.last_solid_dragon_return_events || [])
+            .filter((entry) => Number(entry?.seq || 0) > (lastHandledSolidDragonReturnSeqRef?.current || 0))
+            .sort((a, b) => Number(a.seq || 0) - Number(b.seq || 0));
+      if (rawReturnEvents.length) {
+        const viewerSeat = result.match?.viewer_side === 'ai' ? 'ai' : 'player';
+        if (lastHandledSolidDragonReturnSeqRef) {
+          lastHandledSolidDragonReturnSeqRef.current = Math.max(
+            lastHandledSolidDragonReturnSeqRef.current,
+            ...rawReturnEvents.map((e) => Number(e.seq || 0))
+          );
+        }
+        const mappedAfter = mapDuelMatch(result.match, displayedGame);
+        for (const ev of rawReturnEvents) {
+          const ownerSide = ev.player === viewerSeat ? 'me' : 'opp';
+          const oppSide = ownerSide === 'me' ? 'opp' : 'me';
+          const foundSlotIdx = (displayedGame?.field?.[ownerSide]?.mon || []).findIndex(
+            (c) => c?.instance_id && c.instance_id === ev.source_instance_id
+          );
+          const slotIdx = foundSlotIdx >= 0
+            ? foundSlotIdx
+            : (Number.isInteger(ev.source_zone_index) ? ev.source_zone_index : 0);
+
+          // Bước 1 (chỉ khi after_destruction=true): phát nổ lá bài phá hủy của đối thủ vào Mộ TRƯỚC
+          if (ev.after_destruction && displayedGame?.field) {
+            const chainLinkSourceIds = new Set(
+              (game?.chain?.links || [])
+                .map((link) => link?.source_instance_id)
+                .filter((id) => typeof id === 'string' && id && id !== ev.source_instance_id)
+            );
+            const afterOppGraveIds = new Set(
+              (mappedAfter?.grave?.[oppSide] || []).map((c) => c?.instance_id).filter(Boolean)
+            );
+            const afterOwnerGraveIds = new Set(
+              (mappedAfter?.grave?.[ownerSide] || []).map((c) => c?.instance_id).filter(Boolean)
+            );
+            const oppStDestroyedIdxs = [];
+            const oppStDestroyedCards = [];
+            (displayedGame.field[oppSide]?.st || []).forEach((c, idx) => {
+              if (!c?.instance_id) return;
+              if (chainLinkSourceIds.has(c.instance_id) && afterOppGraveIds.has(c.instance_id)) {
+                oppStDestroyedIdxs.push(idx);
+                oppStDestroyedCards.push(c);
+              }
+            });
+            const otherOwnerMonDestroyedIdxs = [];
+            const otherOwnerMonDestroyedCards = [];
+            (displayedGame.field[ownerSide]?.mon || []).forEach((c, idx) => {
+              if (!c?.instance_id || c.instance_id === ev.source_instance_id) return;
+              if (afterOwnerGraveIds.has(c.instance_id)) {
+                otherOwnerMonDestroyedIdxs.push(idx);
+                otherOwnerMonDestroyedCards.push(c);
+              }
+            });
+
+            const otherOwnerMonZones = otherOwnerMonDestroyedIdxs
+              .map((idx) => boardRef.current?.querySelector(`[data-zone="${ownerSide}-mon-${idx}"]`))
+              .filter(Boolean);
+            const oppStZones = oppStDestroyedIdxs
+              .map((idx) => boardRef.current?.querySelector(`[data-zone="${oppSide}-st-${idx}"]`))
+              .filter(Boolean);
+
+            // Bước 1a: Nếu có các quái thú khác bị lá phá hủy tiêu diệt, cho chúng phát nổ vào Mộ TRƯỚC
+            if (otherOwnerMonZones.length) {
+              setBurstingDestructionIds(otherOwnerMonDestroyedCards.map((c) => c.instance_id));
+              try {
+                await playDuelDestructionMotion({
+                  destroyedZones: otherOwnerMonZones,
+                  board: boardRef.current
+                });
+              } catch (error) {
+                console.error('Không thể phát nổ các quái thú bị phá hủy:', error);
+              }
+              setBurstingDestructionIds([]);
+              setDestroyedFieldIds([]);
+
+              const removedOwnerSet = new Set(otherOwnerMonDestroyedCards.map((c) => c.instance_id));
+              const existingOwnerGraveIds = new Set((displayedGame.grave?.[ownerSide] || []).map((c) => c?.instance_id));
+              const afterMonstersDestroyedGame = {
+                ...displayedGame,
+                busy: true,
+                field: {
+                  ...displayedGame.field,
+                  [ownerSide]: {
+                    ...displayedGame.field[ownerSide],
+                    mon: (displayedGame.field[ownerSide]?.mon || []).map((c) => (
+                      c && removedOwnerSet.has(c.instance_id) ? null : c
+                    ))
+                  }
+                },
+                grave: {
+                  ...displayedGame.grave,
+                  [ownerSide]: [
+                    ...(displayedGame.grave?.[ownerSide] || []),
+                    ...otherOwnerMonDestroyedCards.filter((c) => !existingOwnerGraveIds.has(c.instance_id))
+                  ]
+                }
+              };
+              dispatch({ type: 'serverSync', game: afterMonstersDestroyedGame });
+              displayedGame = afterMonstersDestroyedGame;
+              aiTurnBaseGame = afterMonstersDestroyedGame;
+              await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+            }
+
+            // Bước 1b: Sau khi hiệu ứng phá hủy đã xong, lá Phép/Bẫy phá hủy của đối thủ mới phát nổ vào Mộ
+            if (oppStZones.length) {
+              setBurstingDestructionIds(oppStDestroyedCards.map((c) => c.instance_id));
+              try {
+                await playDuelDestructionMotion({
+                  destroyedZones: oppStZones,
+                  board: boardRef.current
+                });
+              } catch (error) {
+                console.error('Không thể phát nổ lá phá hủy đối thủ vào Mộ:', error);
+              }
+              setBurstingDestructionIds([]);
+              setDestroyedFieldIds([]);
+
+              const removedOppSet = new Set(oppStDestroyedCards.map((c) => c.instance_id));
+              const existingOppGraveIds = new Set((displayedGame.grave?.[oppSide] || []).map((c) => c?.instance_id));
+              const afterDestructionGame = {
+                ...displayedGame,
+                busy: true,
+                chain: { status: 'closed', links: [], priority_player: null, consecutive_passes: 0 },
+                field: {
+                  ...displayedGame.field,
+                  [oppSide]: {
+                    ...displayedGame.field[oppSide],
+                    st: (displayedGame.field[oppSide]?.st || []).map((c) => (
+                      c && removedOppSet.has(c.instance_id) ? null : c
+                    ))
+                  }
+                },
+                grave: {
+                  ...displayedGame.grave,
+                  [oppSide]: [
+                    ...(displayedGame.grave?.[oppSide] || []),
+                    ...oppStDestroyedCards.filter((c) => !existingOppGraveIds.has(c.instance_id))
+                  ]
+                }
+              };
+              dispatch({ type: 'serverSync', game: afterDestructionGame });
+              displayedGame = afterDestructionGame;
+              aiTurnBaseGame = afterDestructionGame;
+              await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+            }
+          }
+
+          // Bước 2: Rồng Trắng Mắt Xanh Thể Rắn phát sáng -> bay thẳng về nút Bộ bài -> xáo Bộ bài
+          let clearedFromField = false;
+          const clearReturnedCardFromField = () => {
+            if (clearedFromField || !displayedGame?.field?.[ownerSide]) return;
+            clearedFromField = true;
+            const clearedMon = (displayedGame.field[ownerSide].mon || []).map((c, idx) => (
+              (c?.instance_id === ev.source_instance_id || idx === slotIdx) ? null : c
+            ));
+            const afterReturnGame = {
+              ...displayedGame,
+              busy: true,
+              field: {
+                ...displayedGame.field,
+                [ownerSide]: {
+                  ...displayedGame.field[ownerSide],
+                  mon: clearedMon
+                }
+              }
+            };
+            dispatch({ type: 'serverSync', game: afterReturnGame });
+            displayedGame = afterReturnGame;
+            aiTurnBaseGame = afterReturnGame;
+          };
+
+          const sourceZoneEl = boardRef.current?.querySelector(`[data-zone="${ownerSide}-mon-${slotIdx}"]`);
+          if (sourceZoneEl) {
+            try {
+              await playDuelEffectActivationGlow(sourceZoneEl, 420);
+            } catch (error) {
+              console.error('Không thể phát sáng Rồng Trắng Mắt Xanh Thể Rắn:', error);
+            }
+            try {
+              await playDuelFieldCardReturnToDeckMotion(sourceZoneEl, ownerSide, {
+                duration: 620,
+                onLift: clearReturnedCardFromField
+              });
+            } catch (error) {
+              console.error('Không thể phát animation bay về Bộ bài:', error);
+            }
+          }
+          clearReturnedCardFromField();
+          try {
+            await playDuelDeckShuffleMotion(ownerSide);
+          } catch {
+            // bỏ qua
+          }
+
+          // Bước 3: Triệu hồi Đặc biệt Rồng Trắng Mắt Xanh lên sân (kể cả trường hợp sau đó bị Hầm Bẫy phá hủy!)
+          const prevFieldIds = new Set(
+            (displayedGame?.field?.[ownerSide]?.mon || []).map((c) => c?.instance_id).filter(Boolean)
+          );
+          const prevGraveIds = new Set(
+            (displayedGame?.grave?.[ownerSide] || []).map((c) => c?.instance_id).filter(Boolean)
+          );
+          const onFieldBlueEyes = (mappedAfter?.field?.[ownerSide]?.mon || []).find(
+            (c) => c?.id === 'm-blue-eyes-white-dragon' && c?.instance_id && !prevFieldIds.has(c.instance_id)
+          );
+          const onFieldBlueEyesIdx = onFieldBlueEyes
+            ? (mappedAfter?.field?.[ownerSide]?.mon || []).findIndex((c) => c?.instance_id === onFieldBlueEyes.instance_id)
+            : -1;
+          const destroyedBlueEyes = !onFieldBlueEyes
+            ? (mappedAfter?.grave?.[ownerSide] || []).find(
+                (c) => c?.id === 'm-blue-eyes-white-dragon' && c?.instance_id && !prevGraveIds.has(c.instance_id)
+              )
+            : null;
+          const summonedBlueEyes = onFieldBlueEyes || destroyedBlueEyes;
+          if (summonedBlueEyes && displayedGame?.field?.[ownerSide]) {
+            const summonMon = (displayedGame.field[ownerSide].mon || []).slice();
+            const targetSlot = onFieldBlueEyesIdx >= 0
+              ? onFieldBlueEyesIdx
+              : (summonMon[slotIdx] === null ? slotIdx : summonMon.findIndex((c) => c === null));
+            if (targetSlot >= 0) {
+              summonMon[targetSlot] = {
+                ...summonedBlueEyes,
+                faceDown: false,
+                pos: 'atk',
+                _motion: `${summonedBlueEyes.instance_id}-${Date.now()}-summon`
+              };
+              const summonedBlueEyesGame = {
+                ...displayedGame,
+                busy: true,
+                field: {
+                  ...displayedGame.field,
+                  [ownerSide]: {
+                    ...displayedGame.field[ownerSide],
+                    mon: summonMon
+                  }
+                },
+                deck: mappedAfter?.deck || displayedGame.deck,
+                deckCount: mappedAfter?.deckCount || displayedGame.deckCount
+              };
+              dispatch({ type: 'serverSync', game: summonedBlueEyesGame });
+              displayedGame = summonedBlueEyesGame;
+              aiTurnBaseGame = summonedBlueEyesGame;
+              await new Promise((resolve) => window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 140));
+              // Gỡ _motion để các bước sync tiếp theo không phát lại animation triệu hồi lần 2
+              const settledBlueEyesGame = {
+                ...displayedGame,
+                field: {
+                  ...displayedGame.field,
+                  [ownerSide]: {
+                    ...displayedGame.field[ownerSide],
+                    mon: (displayedGame.field[ownerSide].mon || []).map((c) => (
+                      c?.instance_id === summonedBlueEyes.instance_id ? { ...c, _motion: undefined } : c
+                    ))
+                  }
+                }
+              };
+              displayedGame = settledBlueEyesGame;
+              aiTurnBaseGame = settledBlueEyesGame;
+            }
+          }
+        }
+      }
+
       const kuribohSeat = result.match?.viewer_side === 'ai' ? 'ai' : 'player';
       const kuribohOppSeat = kuribohSeat === 'player' ? 'ai' : 'player';
       const activatedPlayerKuribohCard = action.type === 'activate_effect'
@@ -1320,6 +1844,9 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
         : [];
       let aiStagePreviousGame = displayedGame;
       const hasHandledAiActionStages = Boolean(aiTurnStages?.actionStages?.length);
+      let pendingAiStep = Boolean(result.ai_step_pending);
+      let aiStepCount = 0;
+      const MAX_AI_STEPS = 80;
       if (hasHandledAiActionStages) {
         const aiStageActivatedSourceIds = new Set(
           [
@@ -1331,8 +1858,141 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
           ].filter((id) => typeof id === 'string' && id)
         );
         let lastRevealedBattleKey = '';
-        for (const [stageIndex, stage] of aiTurnStages.actionStages.entries()) {
+        let lastArrowShownBattleKey = '';
+        for (let stageIndex = 0; stageIndex < aiTurnStages.actionStages.length; stageIndex += 1) {
+          const stage = aiTurnStages.actionStages[stageIndex];
           const isLastAiStage = stageIndex === aiTurnStages.actionStages.length - 1;
+          const canPrefetchNextAiStep = Boolean(
+            isLastAiStage
+            && pendingAiStep
+            && aiStepCount < MAX_AI_STEPS
+            && !result.match?.over
+            && !result.match?.pending_decision
+            && result.match?.chain?.status === 'closed'
+          );
+          const prefetchedAiStepPromise = canPrefetchNextAiStep
+            ? postDuelAction(matchId, { type: 'ai_step' }).catch((error) => ({ __stepError: error }))
+            : null;
+          const unionIds = ['m-y-dragon-head', 'm-z-metal-tank'];
+          let unionEquipMatch = null;
+          let unionDetachMatch = null;
+          if (aiStagePreviousGame?.field && stage.game?.field) {
+            for (const side of ['me', 'opp']) {
+              const nextSt = stage.game.field[side]?.st || [];
+              const prevSt = aiStagePreviousGame.field[side]?.st || [];
+              const nextMon = stage.game.field[side]?.mon || [];
+              for (let i = 0; i < nextSt.length; i += 1) {
+                const card = nextSt[i];
+                if (
+                  card
+                  && !card.faceDown
+                  && unionIds.includes(card.id)
+                  && (card.union_equipped || card.unionEquipped)
+                  && !prevSt.some((p) => p?.instance_id === card.instance_id && (p.union_equipped || p.unionEquipped))
+                ) {
+                  unionEquipMatch = { side, stIndex: i, card };
+                  break;
+                }
+              }
+              if (unionEquipMatch) break;
+              for (let i = 0; i < prevSt.length; i += 1) {
+                const prevCard = prevSt[i];
+                if (
+                  prevCard
+                  && !prevCard.faceDown
+                  && unionIds.includes(prevCard.id)
+                  && (prevCard.union_equipped || prevCard.unionEquipped)
+                  && !nextSt.some((n) => n?.instance_id === prevCard.instance_id)
+                  && nextMon.some((m) => m?.instance_id === prevCard.instance_id)
+                ) {
+                  unionDetachMatch = { side, card: prevCard };
+                  break;
+                }
+              }
+              if (unionDetachMatch) break;
+            }
+          }
+          if (unionEquipMatch) {
+            const preBuffGame = holdPreDestructionMonsterStats(stage.game, aiStagePreviousGame) || stage.game;
+            const eqGame = { ...preBuffGame, busy: true };
+            dispatch({ type: 'serverSync', game: eqGame });
+            displayedGame = eqGame;
+            await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+            await new Promise((resolve) => window.setTimeout(resolve, DUEL_PLACEMENT_DURATION_MS + 100));
+            const stZone = boardRef.current?.querySelector(
+              `[data-zone="${unionEquipMatch.side}-st-${unionEquipMatch.stIndex}"]`
+            );
+            if (stZone) {
+              try {
+                await playDuelEffectActivationGlow(stZone, 620);
+              } catch (error) {
+                console.error('Không thể phát sáng trang bị Rồng Y / Xe Tăng Z của AI:', error);
+              }
+            }
+            const boostedGame = { ...stage.game, busy: true };
+            dispatch({ type: 'serverSync', game: boostedGame });
+            displayedGame = boostedGame;
+            aiStagePreviousGame = boostedGame;
+            await new Promise((resolve) => window.setTimeout(resolve, 680));
+            continue;
+          }
+          if (unionDetachMatch) {
+            const unionId = unionDetachMatch.card.instance_id;
+            const preDropBase = holdPreDestructionMonsterStats(stage.game, aiStagePreviousGame) || stage.game;
+            const detSummonGame = {
+              ...preDropBase,
+              busy: true,
+              field: {
+                ...preDropBase.field,
+                [unionDetachMatch.side]: {
+                  ...preDropBase.field[unionDetachMatch.side],
+                  mon: (preDropBase.field[unionDetachMatch.side]?.mon || []).map((c) => (
+                    c?.instance_id === unionId
+                      ? { ...c, _motion: `${c.instance_id}-${Date.now()}-summon` }
+                      : c
+                  ))
+                }
+              }
+            };
+            dispatch({ type: 'serverSync', game: detSummonGame });
+            displayedGame = detSummonGame;
+            await new Promise((resolve) => window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 100));
+            const settledDetach = {
+              ...stage.game,
+              busy: true,
+              field: {
+                ...stage.game.field,
+                [unionDetachMatch.side]: {
+                  ...stage.game.field[unionDetachMatch.side],
+                  mon: (stage.game.field[unionDetachMatch.side]?.mon || []).map((c) => (
+                    c?.instance_id === unionId ? { ...c, _motion: undefined } : c
+                  ))
+                }
+              }
+            };
+            dispatch({ type: 'serverSync', game: settledDetach });
+            displayedGame = settledDetach;
+            aiStagePreviousGame = settledDetach;
+            await new Promise((resolve) => window.setTimeout(resolve, 680));
+            continue;
+          }
+          if (
+            stage.type !== 'end'
+            && stage.game?.phaseIndex != null
+            && stage.game.turn === aiStagePreviousGame?.turn
+            && stage.game.turnCount === aiStagePreviousGame?.turnCount
+            && stage.game.phaseIndex !== aiStagePreviousGame?.phaseIndex
+          ) {
+            const phaseSyncedGame = {
+              ...aiStagePreviousGame,
+              busy: true,
+              phase: stage.game.phase,
+              phaseIndex: stage.game.phaseIndex
+            };
+            dispatch({ type: 'serverSync', game: phaseSyncedGame });
+            displayedGame = phaseSyncedGame;
+            aiStagePreviousGame = phaseSyncedGame;
+          }
           const stageBeforeTrapFlip = aiStagePreviousGame;
           const stageRebornSeqFloor = lastHandledRebornSeqRef.current;
           const isAiAttackReveal = stage.type === 'attack_reveal';
@@ -1345,20 +2005,31 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
             && !isAiAttackReveal
           );
           const isAiAttackStage = (stage.type === 'attack' || isAiAttackReveal) && !alreadyRevealedInStage;
+          const isAiAttackTrapStage = stage.type === 'trap' && Boolean(stage.attackerInstanceId);
           const isAiAttackResolution = (
             ['attack', 'attack_result'].includes(stage.type)
             && !alreadyRevealedInStage
           ) || isAiAttackReveal;
-          if (isAiAttackStage && stage.attackerInstanceId) {
+          if (
+            !isBlueFlameBattleSelectResolve
+            && (isAiAttackStage || isAiAttackTrapStage)
+            && stage.attackerInstanceId
+            && (!battleKey || lastArrowShownBattleKey !== battleKey)
+          ) {
+            if (battleKey) lastArrowShownBattleKey = battleKey;
             await showAttackDeclarationArrow({
               attackerSide: 'opp',
               attackerInstanceId: stage.attackerInstanceId,
               defenderInstanceId: stage.defenderInstanceId,
               sourceGame: stageBeforeTrapFlip,
-              durationMs: 420
+              durationMs: 680
             });
           }
-          if (isAiAttackStage && stage.game.chain?.status !== 'open') {
+          if (
+            (isAiAttackStage || isAiAttackTrapStage)
+            && stage.game.chain?.status !== 'open'
+            && !isPendingBattleDecision(stage.game.pendingDecision?.type)
+          ) {
             setAiAttackArrow(null);
           }
           const stageRingPreTrigger = stageRingOfDefensePreTriggerResolution(
@@ -1367,12 +2038,25 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
             lastHandledRingOfDefenseSeqRef.current
           );
           const stagePreRingGame = stageRingPreTrigger || stage.game;
+          const isAttackLikeStage = ['attack', 'attack_reveal', 'attack_result'].includes(stage.type);
+          const stageActivatedSourceIds = new Set(
+            [
+              ...aiStageActivatedSourceIds,
+              stage.sourceInstanceId,
+              stage.game?.lastDiceRoll?.seq > lastHandledDiceSeqRef.current
+                ? stage.game.lastDiceRoll.sourceInstanceId
+                : null,
+              stage.game?.lastCoinToss?.seq > lastHandledCoinSeqRef.current
+                ? stage.game.lastCoinToss.sourceInstanceId
+                : null
+            ].filter((id) => typeof id === 'string' && id)
+          );
           aiStagePreviousGame = await animateTrapFlipsBetweenGames(
             stageBeforeTrapFlip,
             stagePreRingGame,
             {
-              activatedSourceIds: aiStageActivatedSourceIds,
-              allowGraveTrapFlip: isAiAttackResolution
+              activatedSourceIds: stageActivatedSourceIds,
+              allowGraveTrapFlip: isAiAttackResolution || isAttackLikeStage
             }
           );
           const scarecrowSeqBeforeStage = lastHandledScarecrowSeqRef.current;
@@ -1727,6 +2411,7 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
             && !scarecrowNegatedInStage
             && stage.attackerInstanceId
             && stage.game.chain?.status !== 'open'
+            && !isPendingBattleDecision(stage.game.pendingDecision?.type)
           ) {
             await playTransientNegateAttackChain({
               previousGame: stageBeforeTrapFlip,
@@ -1826,7 +2511,22 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
                 const updatedOppAttacker = (stage.game.field?.opp?.mon || []).find(
                   (card) => card?.instance_id === stage.attackerInstanceId
                 );
-                if (updatedOppAttacker) {
+                const displayedOppAttacker = (aiStagePreviousGame.field?.opp?.mon || []).find(
+                  (card) => card?.instance_id === stage.attackerInstanceId
+                );
+                const resolvedShrinkStats = updatedOppAttacker
+                  ? { atk: updatedOppAttacker.atk, def: updatedOppAttacker.def }
+                  : displayedOppAttacker
+                    ? (() => {
+                        const baseAtk = Number(displayedOppAttacker.baseAtk ?? displayedOppAttacker.atk ?? 0);
+                        const currentAtk = Number(displayedOppAttacker.atk ?? baseAtk);
+                        return {
+                          atk: Math.max(0, Math.floor(baseAtk / 2) + (currentAtk - baseAtk)),
+                          def: displayedOppAttacker.def
+                        };
+                      })()
+                    : null;
+                if (resolvedShrinkStats) {
                   const shrinkStatGame = {
                     ...aiStagePreviousGame,
                     busy: true,
@@ -1836,7 +2536,7 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
                         ...aiStagePreviousGame.field.opp,
                         mon: aiStagePreviousGame.field.opp.mon.map((card) =>
                           card?.instance_id === stage.attackerInstanceId
-                            ? { ...card, atk: updatedOppAttacker.atk, def: updatedOppAttacker.def }
+                            ? { ...card, atk: resolvedShrinkStats.atk, def: resolvedShrinkStats.def }
                             : card
                         )
                       }
@@ -1926,6 +2626,7 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
             && !scarecrowNegatedInStage
             && stage.attackerInstanceId
             && stage.game.chain?.status !== 'open'
+            && !isPendingBattleDecision(stage.game.pendingDecision?.type)
           ) {
             setAiAttackArrow(null);
             const battleImpact = createBattleImpactHandlers(
@@ -2100,13 +2801,21 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
               ) || []
             ).slice(-aiDiscardedCards.length)
             : [];
+          const isAiTrickyDiscard = Boolean(
+            (stage.game?.field?.opp?.mon || []).some(
+              (card) => card?.id === 'm-the-tricky'
+                && !(aiStagePreviousGame?.field?.opp?.mon || []).some(
+                  (prev) => prev?.instance_id === card.instance_id
+                )
+            )
+          );
           const aiHandDiscardMotion = aiDiscardElements.length
             && aiDiscardElements.length === aiDiscardedCards.length
             ? createDuelHandDiscardMotion(
               aiDiscardElements,
               'opp',
               {
-                jumpDuration: DUEL_TRICKY_DISCARD_JUMP_DURATION_MS,
+                jumpDuration: isAiTrickyDiscard ? DUEL_TRICKY_DISCARD_JUMP_DURATION_MS : 0,
                 flightDuration: DUEL_TRICKY_DISCARD_FLIGHT_DURATION_MS,
                 direct: true
               }
@@ -2372,8 +3081,13 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
                   aiStagePreviousGame
                 )
                 : syncedStageWithDraws;
-              dispatch({ type: 'serverSync', game: syncedStageReady });
-              displayedGame = syncedStageReady;
+              const syncedStageStatHeld = (
+                destructionStage && !summonStage
+                  ? (holdPreDestructionMonsterStats(syncedStageReady, aiStagePreviousGame) || syncedStageReady)
+                  : syncedStageReady
+              );
+              dispatch({ type: 'serverSync', game: syncedStageStatHeld });
+              displayedGame = syncedStageStatHeld;
             }
           }
           const drawnCount = stageCyberJarPlan
@@ -2635,15 +3349,123 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
               await playSevenToolsActivationSequence(stageSevenToolsResolution, stage.game);
             }
             if (!stage.game?.exodiaWinner && activeStageDestructionZones.length) {
+              const hasDestroyingShrink = activeStageDestructionZones.some((zoneEl) => {
+                const match = zoneEl?.dataset?.zone?.match(/^(me|opp)-st-(\d+)$/);
+                if (!match) return false;
+                const [, s, idx] = match;
+                return displayedGame?.field?.[s]?.st?.[Number(idx)]?.id === 's-shrink';
+              });
+              if (hasDestroyingShrink && displayedGame?.field && stage.game?.field) {
+                const shrinkStatChanged = ['me', 'opp'].some((side) =>
+                  (displayedGame.field[side]?.mon || []).some((prevCard) => {
+                    if (!prevCard?.instance_id || prevCard.faceDown) return false;
+                    const nextCard = (stage.game.field[side]?.mon || []).find(
+                      (c) => c?.instance_id === prevCard.instance_id
+                    );
+                    return Boolean(nextCard && (nextCard.atk !== prevCard.atk || nextCard.def !== prevCard.def));
+                  })
+                );
+                if (shrinkStatChanged) {
+                  const shrinkPreExplodeGame = {
+                    ...displayedGame,
+                    busy: true,
+                    field: {
+                      ...displayedGame.field,
+                      me: {
+                        ...displayedGame.field.me,
+                        mon: (displayedGame.field.me?.mon || []).map((prevCard) => {
+                          const nextCard = prevCard?.instance_id
+                            ? (stage.game.field.me?.mon || []).find((c) => c?.instance_id === prevCard.instance_id)
+                            : null;
+                          return nextCard ? { ...prevCard, atk: nextCard.atk, def: nextCard.def } : prevCard;
+                        })
+                      },
+                      opp: {
+                        ...displayedGame.field.opp,
+                        mon: (displayedGame.field.opp?.mon || []).map((prevCard) => {
+                          const nextCard = prevCard?.instance_id
+                            ? (stage.game.field.opp?.mon || []).find((c) => c?.instance_id === prevCard.instance_id)
+                            : null;
+                          return nextCard ? { ...prevCard, atk: nextCard.atk, def: nextCard.def } : prevCard;
+                        })
+                      }
+                    }
+                  };
+                  dispatch({ type: 'serverSync', game: shrinkPreExplodeGame });
+                  displayedGame = shrinkPreExplodeGame;
+                  aiStagePreviousGame = shrinkPreExplodeGame;
+                  await new Promise((resolve) => window.setTimeout(resolve, 740));
+                }
+              }
+              const shouldSplitCyberJar = Boolean(
+                (stage.game?.lastGraveRevealEvents || []).some(
+                  (ev) => ev?.seq > (lastHandledGraveRevealSeqRef?.current || 0)
+                    && ev.operation !== 'banish'
+                    && (ev.card?.id === 'm-cyber-jar' || ev.card?.card_id === 'm-cyber-jar')
+                )
+              );
+              const cyberJarFirstZones = [];
+              const trapSourceZones = [];
+              const cyberJarEffectZones = [];
+              if (shouldSplitCyberJar) {
+                activeStageDestructionZones.forEach((zoneEl) => {
+                  const zoneKey = zoneEl?.dataset?.zone || zoneEl?.getAttribute?.('data-zone') || '';
+                  const match = /^(me|opp)-(mon|st)-(\d+)$/.exec(zoneKey);
+                  if (!match) {
+                    cyberJarEffectZones.push(zoneEl);
+                    return;
+                  }
+                  const [, s, kind, idx] = match;
+                  const zCard = displayedGame?.field?.[s]?.[kind]?.[Number(idx)];
+                  if (kind === 'mon' && zCard?.id === 'm-cyber-jar') {
+                    cyberJarFirstZones.push(zoneEl);
+                  } else if (kind === 'st') {
+                    trapSourceZones.push(zoneEl);
+                  } else {
+                    cyberJarEffectZones.push(zoneEl);
+                  }
+                });
+              }
               await new Promise((resolve) => {
                 window.requestAnimationFrame(resolve);
               });
               try {
-                await playDuelDestructionMotion({
-                  destroyedZones: activeStageDestructionZones,
-                  board: boardRef.current,
-                  onTargetStart: markBurstingTarget
-                });
+                if (shouldSplitCyberJar && cyberJarFirstZones.length && cyberJarEffectZones.length) {
+                  await playDuelDestructionMotion({
+                    destroyedZones: cyberJarFirstZones,
+                    board: boardRef.current,
+                    onTargetStart: markBurstingTarget
+                  });
+                  hideDestroyedZones(cyberJarFirstZones);
+                  if (trapSourceZones.length) {
+                    await playDuelDestructionMotion({
+                      destroyedZones: trapSourceZones,
+                      board: boardRef.current,
+                      onTargetStart: markBurstingTarget
+                    });
+                    hideDestroyedZones(trapSourceZones);
+                  }
+                  await playPendingGraveRevealEvents(
+                    stage.game,
+                    displayedGame,
+                    (g) => {
+                      dispatch({ type: 'serverSync', game: g });
+                      displayedGame = g;
+                    },
+                    { filter: 'grave' }
+                  );
+                  await playDuelDestructionMotion({
+                    destroyedZones: cyberJarEffectZones,
+                    board: boardRef.current,
+                    onTargetStart: markBurstingTarget
+                  });
+                } else {
+                  await playDuelDestructionMotion({
+                    destroyedZones: activeStageDestructionZones,
+                    board: boardRef.current,
+                    onTargetStart: markBurstingTarget
+                  });
+                }
               } catch (error) {
                 console.error('Không thể phát hiệu ứng phá hủy bài của AI:', error);
               } finally {
@@ -2926,6 +3748,9 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
             }
           }
           await playPendingRobbinGoblinEvents(stage.game, displayedGame);
+          if (stage.type !== 'abandon' && stage.type !== 'phase') {
+            await waitForActiveDuelAnimations(1200);
+          }
           aiStagePreviousGame = settledStageGame?.exodiaWinner
             ? {
                 ...settledStageGame,
@@ -2956,15 +3781,53 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
               }
             : settledStageGame;
           await clearScarecrowChainsOnStageTurnChange(stage, stageBeforeTrapFlip);
-          const waitingForPlayerInput = Boolean(
-            stage.game?.over
-            || stage.game?.pendingDecision
-            || (
-              stage.game?.chain?.status === 'open'
-              && stage.game?.chain?.priority_player === 'player'
+          const waitingForPlayerInput = isLastAiStage
+            ? Boolean(
+              result.match?.over
+              || result.match?.pending_decision
+              || (
+                result.match?.chain?.status === 'open'
+                && result.match?.chain?.priority_player === 'player'
+              )
             )
-          );
-          if (!isLastAiStage && !waitingForPlayerInput) {
+            : Boolean(
+              stage.game?.over
+              || stage.game?.pendingDecision
+              || (
+                stage.game?.chain?.status === 'open'
+                && stage.game?.chain?.priority_player === 'player'
+              )
+            );
+          if (prefetchedAiStepPromise && !waitingForPlayerInput) {
+            const nextStep = await prefetchedAiStepPromise;
+            if (nextStep?.__stepError) {
+              throw nextStep.__stepError;
+            }
+            if (nextStep?.match) {
+              aiStepCount += 1;
+              result = nextStep;
+              latestServerMatch = nextStep.match;
+              if (nextStep.match.version) {
+                lastSyncedVersionRef.current = Math.max(
+                  lastSyncedVersionRef.current,
+                  Number(nextStep.match.version)
+                );
+              }
+              pendingAiStep = Boolean(nextStep.ai_step_pending);
+              const nextStepStages = createAiTurnStages(
+                aiStagePreviousGame,
+                nextStep.match,
+                nextStep.ai_stages || []
+              );
+              if (nextStepStages?.actionStages?.length) {
+                aiTurnStages.actionStages.push(...nextStepStages.actionStages);
+              }
+            } else {
+              pendingAiStep = false;
+            }
+          }
+          const hasMoreStages = stageIndex < aiTurnStages.actionStages.length - 1;
+          if (hasMoreStages && !waitingForPlayerInput) {
             await new Promise((resolve) => {
               window.setTimeout(resolve, 420);
             });
@@ -2990,6 +3853,60 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
             (aiTurnStages.hasSummon ? DUEL_SUMMON_DURATION_MS : 480) + 200
           );
         });
+      }
+      // Fallback: if AI turn is still pending in step mode even when no stages were returned
+      // (e.g. after passing a chain or declining an optional prompt), keep stepping until done.
+      if (
+        !hasHandledAiActionStages
+        && pendingAiStep
+        && aiStepCount < MAX_AI_STEPS
+        && !result.match?.over
+        && !result.match?.pending_decision
+        && result.match?.chain?.status === 'closed'
+      ) {
+        let pumpPrev = displayedGame;
+        while (
+          pendingAiStep
+          && aiStepCount < MAX_AI_STEPS
+          && !result.match?.over
+          && !result.match?.pending_decision
+          && result.match?.chain?.status === 'closed'
+        ) {
+          const nextStep = await postDuelAction(matchId, { type: 'ai_step' });
+          if (!nextStep?.match) {
+            pendingAiStep = false;
+            break;
+          }
+          aiStepCount += 1;
+          result = nextStep;
+          latestServerMatch = nextStep.match;
+          if (nextStep.match.version) {
+            lastSyncedVersionRef.current = Math.max(
+              lastSyncedVersionRef.current,
+              Number(nextStep.match.version)
+            );
+          }
+          pendingAiStep = Boolean(nextStep.ai_step_pending);
+          const nextStages = createAiTurnStages(
+            pumpPrev,
+            nextStep.match,
+            nextStep.ai_stages || []
+          );
+          if (nextStages?.actionStages?.length) {
+            pumpPrev = await runActionStages(
+              nextStages.actionStages,
+              pumpPrev,
+              {
+                allowGraveTrapFlipForAllStages: true,
+                runDicePerStage: true
+              }
+            );
+            displayedGame = pumpPrev;
+          } else {
+            pumpPrev = mapDuelMatch(nextStep.match, pumpPrev);
+          }
+        }
+        aiStagePreviousGame = pumpPrev;
       }
       let updatedGame = mapDuelMatch(
         result.match,
@@ -3040,6 +3957,12 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
         [
           action.source_instance_id,
           game?.pendingDecision?.source_instance_id,
+          updatedGame?.lastDiceRoll?.seq > lastHandledDiceSeqRef.current
+            ? updatedGame.lastDiceRoll.sourceInstanceId
+            : null,
+          updatedGame?.lastCoinToss?.seq > lastHandledCoinSeqRef.current
+            ? updatedGame.lastCoinToss.sourceInstanceId
+            : null,
           ...(game?.chain?.links || []).map((link) => link?.source_instance_id),
           ...(result.match?.chain?.links || []).map((link) => link?.source_instance_id),
           ...Array.from(revealedChainLinks, (linkKey) => linkKey.split(':')[0])
@@ -3050,12 +3973,115 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
         updatedGame,
         lastHandledRingOfDefenseSeqRef.current
       );
+      const deferredBondSetEntries = detectDeferredBondSetCards(game, updatedGame);
+      const holdBondSets = (candidateGame) => (
+        deferredBondSetEntries.length
+          ? holdDeferredBondSetCards(candidateGame, deferredBondSetEntries)
+          : candidateGame
+      );
+      const oppHasNewCloneToken = (updatedGame?.field?.opp?.mon || []).some(
+        (card) => (
+          card?.instance_id
+          && (card.id === 'token-clone' || card.is_token)
+          && !(game?.field?.opp?.mon || []).some(
+            (prev) => prev?.instance_id === card.instance_id
+          )
+        )
+      );
+      const oppActivatedChainIds = new Set([
+        ...(updatedGame?.lastResolvedChain?.links || []).map((l) => l?.source_instance_id),
+        ...(updatedGame?.chain?.links || []).map((l) => l?.source_instance_id)
+      ].filter(Boolean));
+      const deferredOppCloningIds = (displayedGame?.field?.opp?.st || [])
+        .filter((prevCard) => {
+          if (!prevCard?.instance_id || !prevCard.faceDown) return false;
+          const faceUpOnField = (updatedGame?.field?.opp?.st || []).find(
+            (c) => c?.instance_id === prevCard.instance_id && !c.faceDown
+          );
+          if (faceUpOnField?.id === 't-cloning') return true;
+          const inGrave = (updatedGame?.grave?.opp || []).find(
+            (c) => c?.instance_id === prevCard.instance_id
+          );
+          if (inGrave?.id !== 't-cloning') return false;
+          // Chỉ coi là đã kích hoạt nếu thực sự có trong Chain hoặc đã tạo bản sao Clone Token (không phải bị phá hủy khi đang úp)
+          return oppHasNewCloneToken || oppActivatedChainIds.has(prevCard.instance_id);
+        })
+        .map((c) => c.instance_id);
+      const deferredOppCloneTokenIds = deferredOppCloningIds.length
+        ? (updatedGame?.field?.opp?.mon || [])
+          .filter((card) => (
+            card?.instance_id
+            && (card.id === 'token-clone' || card.is_token)
+            && !(game?.field?.opp?.mon || []).some(
+              (prev) => prev?.instance_id === card.instance_id
+            )
+          ))
+          .map((card) => card.instance_id)
+        : [];
+      const holdOppCloneTokensOnly = (candidateGame) => {
+        if (!deferredOppCloneTokenIds.length || !candidateGame?.field?.opp) {
+          return candidateGame;
+        }
+        const cloneTokenIdSet = new Set(deferredOppCloneTokenIds);
+        return {
+          ...candidateGame,
+          field: {
+            ...candidateGame.field,
+            opp: {
+              ...candidateGame.field.opp,
+              mon: (candidateGame.field.opp.mon || []).map((card) => (
+                card?.instance_id && cloneTokenIdSet.has(card.instance_id) ? null : card
+              ))
+            }
+          }
+        };
+      };
+      const holdDeferredOppCloning = (candidateGame) => {
+        if (!deferredOppCloningIds.length || !candidateGame?.field?.opp) {
+          return candidateGame;
+        }
+        const prevOppSt = game?.field?.opp?.st || [];
+        const cloningIdSet = new Set(deferredOppCloningIds);
+        const withHiddenTokens = holdOppCloneTokensOnly(candidateGame);
+        return {
+          ...withHiddenTokens,
+          field: {
+            ...withHiddenTokens.field,
+            opp: {
+              ...withHiddenTokens.field.opp,
+              st: (withHiddenTokens.field.opp.st || []).map((card, idx) => {
+                const prevCard = prevOppSt[idx];
+                if (
+                  prevCard?.instance_id
+                  && prevCard.faceDown
+                  && cloningIdSet.has(prevCard.instance_id)
+                ) {
+                  return prevCard;
+                }
+                return card;
+              })
+            }
+          },
+          grave: withHiddenTokens.grave
+            ? {
+                ...withHiddenTokens.grave,
+                opp: (withHiddenTokens.grave.opp || []).filter(
+                  (card) => !(card?.instance_id && cloningIdSet.has(card.instance_id))
+                )
+              }
+            : withHiddenTokens.grave
+        };
+      };
       displayedGame = await animateTrapFlipsBetweenGames(
         displayedGame,
         preFlipRingStage || updatedGame,
         {
           activatedSourceIds,
-          allowGraveTrapFlip: action.type === 'attack' || Boolean(preTrapSummonStage)
+          excludedSourceIds: deferredOppCloningIds,
+          allowGraveTrapFlip: (
+            ['attack', 'pass_chain', 'resolve_battle'].includes(action.type)
+            || Boolean(preTrapSummonStage)
+          )
         }
       );
       const unseenDiceRoll = (
@@ -3488,15 +4514,116 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
           ? destructionZones.filter((zone) => !preBattleDestroyedZones.includes(zone))
           : destructionZones;
         if (!remainingZones.length) return;
+        const hasDestroyingShrink = !shrinkStatAppliedPreBattle && remainingZones.some((zoneEl) => {
+          const match = (zoneEl?.dataset?.zone || zoneEl?.getAttribute?.('data-zone') || '')
+            .match(/^(me|opp)-st-(\d+)$/);
+          if (!match) return false;
+          const [, s, idx] = match;
+          return displayedGame?.field?.[s]?.st?.[Number(idx)]?.id === 's-shrink';
+        });
+        if (hasDestroyingShrink && displayedGame?.field && effectiveUpdatedGame?.field) {
+          const shrinkStatChanged = ['me', 'opp'].some((side) =>
+            (displayedGame.field[side]?.mon || []).some((prevCard) => {
+              if (!prevCard?.instance_id || prevCard.faceDown) return false;
+              const nextCard = (effectiveUpdatedGame.field[side]?.mon || []).find(
+                (c) => c?.instance_id === prevCard.instance_id
+              );
+              return Boolean(nextCard && (nextCard.atk !== prevCard.atk || nextCard.def !== prevCard.def));
+            })
+          );
+          if (shrinkStatChanged) {
+            const shrinkPreExplodeGame = maskExodiaOutcomeForVideo(
+              {
+                ...displayedGame,
+                busy: true,
+                field: {
+                  ...displayedGame.field,
+                  me: {
+                    ...displayedGame.field.me,
+                    mon: (displayedGame.field.me?.mon || []).map((prevCard) => {
+                      const nextCard = prevCard?.instance_id
+                        ? (effectiveUpdatedGame.field.me?.mon || []).find((c) => c?.instance_id === prevCard.instance_id)
+                        : null;
+                      return nextCard ? { ...prevCard, atk: nextCard.atk, def: nextCard.def } : prevCard;
+                    })
+                  },
+                  opp: {
+                    ...displayedGame.field.opp,
+                    mon: (displayedGame.field.opp?.mon || []).map((prevCard) => {
+                      const nextCard = prevCard?.instance_id
+                        ? (effectiveUpdatedGame.field.opp?.mon || []).find((c) => c?.instance_id === prevCard.instance_id)
+                        : null;
+                      return nextCard ? { ...prevCard, atk: nextCard.atk, def: nextCard.def } : prevCard;
+                    })
+                  }
+                }
+              },
+              game
+            );
+            dispatch({ type: 'serverSync', game: shrinkPreExplodeGame });
+            displayedGame = shrinkPreExplodeGame;
+            shrinkStatAppliedPreBattle = true;
+            await new Promise((resolve) => window.setTimeout(resolve, 740));
+          }
+        }
+        const shouldSplitCyberJar = Boolean(
+          triggerFirstDestroyedZones.length > 0
+          && effectDestroyedZones.length > 0
+          && (updatedGame?.lastGraveRevealEvents || []).some(
+            (ev) => ev?.seq > (lastHandledGraveRevealSeqRef?.current || 0)
+              && ev.operation !== 'banish'
+              && (ev.card?.id === 'm-cyber-jar' || ev.card?.card_id === 'm-cyber-jar')
+          )
+        );
+        const remainingTriggerZones = preBattleDestroyedZones.length
+          ? triggerFirstDestroyedZones.filter((zone) => !preBattleDestroyedZones.includes(zone))
+          : triggerFirstDestroyedZones;
+        const remainingTrapZones = preBattleDestroyedZones.length
+          ? sourceSpellTrapDestroyedZones.filter((zone) => !preBattleDestroyedZones.includes(zone))
+          : sourceSpellTrapDestroyedZones;
+        const remainingEffectZones = preBattleDestroyedZones.length
+          ? effectDestroyedZones.filter((zone) => !preBattleDestroyedZones.includes(zone))
+          : effectDestroyedZones;
         await new Promise((resolve) => {
           window.requestAnimationFrame(resolve);
         });
         try {
-          await playDuelDestructionMotion({
-            destroyedZones: remainingZones,
-            board: boardRef.current,
-            onTargetStart: markBurstingTarget
-          });
+          if (shouldSplitCyberJar && remainingTriggerZones.length && remainingEffectZones.length) {
+            await playDuelDestructionMotion({
+              destroyedZones: remainingTriggerZones,
+              board: boardRef.current,
+              onTargetStart: markBurstingTarget
+            });
+            hideDestroyedZones(remainingTriggerZones);
+            if (remainingTrapZones.length) {
+              await playDuelDestructionMotion({
+                destroyedZones: remainingTrapZones,
+                board: boardRef.current,
+                onTargetStart: markBurstingTarget
+              });
+              hideDestroyedZones(remainingTrapZones);
+            }
+            await playPendingGraveRevealEvents(
+              updatedGame,
+              displayedGame,
+              (g) => {
+                dispatch({ type: 'serverSync', game: g });
+                displayedGame = g;
+              },
+              { filter: 'grave' }
+            );
+            await playDuelDestructionMotion({
+              destroyedZones: remainingEffectZones,
+              board: boardRef.current,
+              onTargetStart: markBurstingTarget
+            });
+          } else {
+            await playDuelDestructionMotion({
+              destroyedZones: remainingZones,
+              board: boardRef.current,
+              onTargetStart: markBurstingTarget
+            });
+          }
         } catch (error) {
           console.error('Không thể phát hiệu ứng phá hủy bài:', error);
         } finally {
@@ -3565,11 +4692,16 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
       const resolvedChainBattle = Boolean(
         !handledAiAttackResult
         && action.type !== 'maiden_attack_effect'
+        && action.type !== 'blue_flame_swordsman_attack_accept'
         && game?.pendingBattle?.attackerInstanceId
         && updatedGame.chain?.status === 'closed'
         && !updatedGame.pendingBattle?.awaitingResolution
         && updatedGame.pendingDecision?.type !== 'select_blue_eyes_summon'
+        && updatedGame.pendingDecision?.type !== 'maiden_attack'
+        && updatedGame.pendingDecision?.type !== 'blue_flame_swordsman_attack'
+        && updatedGame.pendingDecision?.type !== 'blue_flame_swordsman_select'
       );
+      const isBlueFlameBattleTransfer = isBlueFlameBattleSelectResolve;
       if (
         action.type === 'attack'
         || action.type === 'resolve_battle'
@@ -3581,7 +4713,8 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
           't-dark-bribe',
           't-seven-tools-of-the-bandit',
           't-solemn-judgment',
-          't-heavy-storm-duster'
+          't-heavy-storm-duster',
+          's-shrink'
         ]);
         const resolvedAttackCounterChain = Boolean(
           !handledAiAttackResult
@@ -3698,6 +4831,10 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
             );
             if (shrinkTargets.length) {
               for (const { side, index } of shrinkTargets) {
+                const shrinkCard = displayedGame?.field?.[side]?.st?.[index];
+                if (shrinkCard?.instance_id && animatedTrapFlipIds.has(shrinkCard.instance_id)) {
+                  continue;
+                }
                 const shrinkZone = boardRef.current?.querySelector(`[data-zone="${side}-st-${index}"]`);
                 if (shrinkZone) {
                   try {
@@ -3710,41 +4847,78 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
               const atkId = action.type === 'attack'
                 ? action.attacker_instance_id
                 : game?.pendingBattle?.attackerInstanceId;
-              if (atkId) {
-                const updatedAtkCard = [...(updatedGame.field?.me?.mon || []), ...(updatedGame.field?.opp?.mon || [])]
-                  .find((card) => card?.instance_id === atkId);
-                if (updatedAtkCard) {
-                  const shrinkStatGame = maskExodiaOutcomeForVideo(
-                    {
-                      ...displayedGame,
-                      busy: true,
-                      field: {
-                        ...displayedGame.field,
-                        me: {
-                          ...displayedGame.field.me,
-                          mon: displayedGame.field.me.mon.map((card) =>
-                            card?.instance_id === atkId
-                              ? { ...card, atk: updatedAtkCard.atk, def: updatedAtkCard.def }
-                              : card
-                          )
-                        },
-                        opp: {
-                          ...displayedGame.field.opp,
-                          mon: displayedGame.field.opp.mon.map((card) =>
-                            card?.instance_id === atkId
-                              ? { ...card, atk: updatedAtkCard.atk, def: updatedAtkCard.def }
-                              : card
-                          )
-                        }
-                      }
-                    },
-                    game
+              const updatedAtkCard = atkId
+                ? [...(updatedGame.field?.me?.mon || []), ...(updatedGame.field?.opp?.mon || [])]
+                    .find((card) => card?.instance_id === atkId)
+                : null;
+              const displayedAtkCard = atkId
+                ? [...(displayedGame.field?.me?.mon || []), ...(displayedGame.field?.opp?.mon || [])]
+                    .find((card) => card?.instance_id === atkId)
+                : null;
+              const resolvedAtkShrinkStats = updatedAtkCard
+                ? { atk: updatedAtkCard.atk, def: updatedAtkCard.def }
+                : displayedAtkCard
+                  ? (() => {
+                      const baseAtk = Number(displayedAtkCard.baseAtk ?? displayedAtkCard.atk ?? 0);
+                      const currentAtk = Number(displayedAtkCard.atk ?? baseAtk);
+                      return {
+                        atk: Math.max(0, Math.floor(baseAtk / 2) + (currentAtk - baseAtk)),
+                        def: displayedAtkCard.def
+                      };
+                    })()
+                  : null;
+              const hasAnyShrinkStatDiff = !resolvedAtkShrinkStats && ['me', 'opp'].some((side) =>
+                (displayedGame.field?.[side]?.mon || []).some((prevCard) => {
+                  if (!prevCard?.instance_id || prevCard.faceDown) return false;
+                  const nextCard = (updatedGame.field?.[side]?.mon || []).find(
+                    (c) => c?.instance_id === prevCard.instance_id
                   );
-                  dispatch({ type: 'serverSync', game: shrinkStatGame });
-                  displayedGame = shrinkStatGame;
-                  shrinkStatAppliedPreBattle = true;
-                  await new Promise((resolve) => window.setTimeout(resolve, 740));
-                }
+                  return Boolean(nextCard && (nextCard.atk !== prevCard.atk || nextCard.def !== prevCard.def));
+                })
+              );
+              if (resolvedAtkShrinkStats || hasAnyShrinkStatDiff) {
+                const shrinkStatGame = maskExodiaOutcomeForVideo(
+                  {
+                    ...displayedGame,
+                    busy: true,
+                    field: {
+                      ...displayedGame.field,
+                      me: {
+                        ...displayedGame.field.me,
+                        mon: displayedGame.field.me.mon.map((card) => {
+                          if (resolvedAtkShrinkStats) {
+                            return card?.instance_id === atkId
+                              ? { ...card, atk: resolvedAtkShrinkStats.atk, def: resolvedAtkShrinkStats.def }
+                              : card;
+                          }
+                          const nextCard = card?.instance_id
+                            ? (updatedGame.field.me?.mon || []).find((c) => c?.instance_id === card.instance_id)
+                            : null;
+                          return nextCard ? { ...card, atk: nextCard.atk, def: nextCard.def } : card;
+                        })
+                      },
+                      opp: {
+                        ...displayedGame.field.opp,
+                        mon: displayedGame.field.opp.mon.map((card) => {
+                          if (resolvedAtkShrinkStats) {
+                            return card?.instance_id === atkId
+                              ? { ...card, atk: resolvedAtkShrinkStats.atk, def: resolvedAtkShrinkStats.def }
+                              : card;
+                          }
+                          const nextCard = card?.instance_id
+                            ? (updatedGame.field.opp?.mon || []).find((c) => c?.instance_id === card.instance_id)
+                            : null;
+                          return nextCard ? { ...card, atk: nextCard.atk, def: nextCard.def } : card;
+                        })
+                      }
+                    }
+                  },
+                  game
+                );
+                dispatch({ type: 'serverSync', game: shrinkStatGame });
+                displayedGame = shrinkStatGame;
+                shrinkStatAppliedPreBattle = true;
+                await new Promise((resolve) => window.setTimeout(resolve, 740));
               }
             }
             const activeStDestructionZones = stDestructionTargets
@@ -3809,8 +4983,21 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
               game
             );
             if (resolvedDisplayStage?.field) {
+              const appendResolvedStGrave = (side) => {
+                const existing = resolvedDisplayStage.grave?.[side] || [];
+                const existingIds = new Set(existing.map((c) => c?.instance_id).filter(Boolean));
+                const moved = (updatedGame.grave?.[side] || []).filter(
+                  (c) => c?.instance_id && stDestroyedIdSet.has(c.instance_id) && !existingIds.has(c.instance_id)
+                );
+                return moved.length ? [...existing, ...moved] : existing;
+              };
               resolvedDisplayStage = {
                 ...resolvedDisplayStage,
+                grave: {
+                  ...resolvedDisplayStage.grave,
+                  me: appendResolvedStGrave('me'),
+                  opp: appendResolvedStGrave('opp')
+                },
                 field: {
                   ...resolvedDisplayStage.field,
                   me: {
@@ -4185,8 +5372,10 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
             ? holdMilledCardsForStaging(playerMillBaseline, candidate).stagedGame
             : candidate
         );
-        const baseNextVisible = holdPlayerMills(
-          resolvedDisplayStage || effectiveUpdatedGame
+        const baseNextVisible = holdBondSets(
+          holdDeferredOppCloning(
+            holdPlayerMills(resolvedDisplayStage || effectiveUpdatedGame)
+          )
         );
         const nextVisibleGame = maskExodiaOutcomeForVideo(
           sevenToolsResolution && !sevenToolsPlayedPreBattle
@@ -4279,14 +5468,42 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
         const gracefulDrawnCount = waitForGracefulDraw
           ? Math.max(0, updatedGame.hand.me.length - destructionBaseline.hand.me.length)
           : 0;
+        const summonPendingTargetGame = resolvedDisplayStage && summonStage
+          ? effectiveUpdatedGame
+          : nextVisibleGame;
+        const isCaiusSummonPending = Boolean(
+          (
+            (
+              summonPendingTargetGame?.pendingDecision?.type === 'select_field_cards'
+              && ['m-caius-the-shadow-monarch', 'm-blue-eyes-solid-dragon', 'm-ryko-lightsworn-hunter', 'm-clone-dragon'].includes(
+                summonPendingTargetGame.pendingDecision.effect_card_id
+              )
+            )
+            || ['kings_knight_prompt', 'berfomet_prompt', 'burning_dragon_discard'].includes(
+              summonPendingTargetGame?.pendingDecision?.type
+            )
+          )
+          && hasNewlySummonedMonster(destructionBaseline, summonPendingTargetGame)
+        );
         const shouldWaitSummonBeforeNightAssailant = Boolean(
-          !resolvedDisplayStage
-          && !waitedOrichalcosSummon
+          (
+            (!resolvedDisplayStage && !waitedOrichalcosSummon)
+            || isCaiusSummonPending
+          )
           && !hasUnseenPlayerReborn
-          && nextVisibleGame?.pendingDecision?.type === 'select_field_cards'
-          && ['m-night-assailant', 'm-crass-clown', 'm-caius-the-shadow-monarch'].includes(nextVisibleGame.pendingDecision.effect_card_id)
           && (
-            hasNewlySummonedMonster(destructionBaseline, nextVisibleGame)
+            (
+              summonPendingTargetGame?.pendingDecision?.type === 'select_field_cards'
+              && ['m-night-assailant', 'm-crass-clown', 'm-caius-the-shadow-monarch', 'm-blue-eyes-solid-dragon', 'm-ryko-lightsworn-hunter', 'm-clone-dragon'].includes(
+                summonPendingTargetGame.pendingDecision.effect_card_id
+              )
+            )
+            || ['kings_knight_prompt', 'berfomet_prompt', 'burning_dragon_discard'].includes(
+              summonPendingTargetGame?.pendingDecision?.type
+            )
+          )
+          && (
+            hasNewlySummonedMonster(destructionBaseline, summonPendingTargetGame)
             || action.type === 'flip_summon'
           )
         );
@@ -4350,9 +5567,18 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
             || (updatedGame?.lastRingOfDefenseEvents || []).some((e) => e?.seq > lastHandledRingOfDefenseSeqRef.current)
             || (updatedGame?.lastLacoodaEvents || []).some((e) => e?.kind !== 'battle' && e?.seq > lastHandledLacoodaSeqRef.current)
             || (updatedGame?.lastNibelungDrawEvents || []).some((e) => e?.seq > lastHandledNibelungDrawSeqRef.current)
+            || (updatedGame?.lastDangerousMachineEvents || []).some((e) => e?.seq > (lastHandledDangerousMachineSeqRef?.current || 0))
+            || (updatedGame?.lastStandbyLpEvents || []).some((e) => e?.seq > (lastHandledStandbyLpSeqRef?.current || 0))
+            || (updatedGame?.lastRykoAutoEvents || []).some((e) => e?.seq > (lastHandledRykoAutoSeqRef?.current || 0))
+            || (updatedGame?.lastThousandKnivesEvents || []).some((e) => e?.seq > (lastHandledThousandKnivesSeqRef?.current || 0))
+            || (updatedGame?.lastDarkBurningMagicEvents || []).some((e) => e?.seq > (lastHandledDarkBurningMagicSeqRef?.current || 0))
+            || (updatedGame?.lastCloneDragonCopyEvents || []).some((e) => e?.seq > (lastHandledCloneDragonCopySeqRef?.current || 0))
+            || (updatedGame?.lastBurstStreamEvents || []).some((e) => e?.seq > (lastHandledBurstStreamSeqRef?.current || 0))
+            || (updatedGame?.lastSolidDragonNegateEvents || []).some((e) => e?.seq > (lastHandledSolidDragonNegateSeqRef?.current || 0))
+            || (updatedGame?.lastSolidDragonReturnEvents || []).some((e) => e?.seq > (lastHandledSolidDragonReturnSeqRef?.current || 0))
           );
-          if (shouldWaitSummonBeforeNightAssailant && !sliferPreStage) {
-            if (!waitedOrichalcosSummon) {
+          if (shouldWaitSummonBeforeNightAssailant && !sliferPreStage && !(resolvedDisplayStage && summonStage)) {
+            if (!waitedOrichalcosSummon && (!resolvedDisplayStage || isCaiusSummonPending)) {
               const summonOnlyGame = {
                 ...preDestructionDisplayNextVisible,
                 busy: true,
@@ -4366,7 +5592,7 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
               });
               displayedGame = summonOnlyGame;
               await new Promise((resolve) => {
-                window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 100);
+                window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 120);
               });
             }
             const effectIdx = (displayedGame?.field?.me?.mon || []).findIndex(
@@ -4377,7 +5603,7 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
               : null;
             if (effectZone) {
               try {
-                await playDuelEffectActivationGlow(effectZone, 520);
+                await playDuelEffectActivationGlow(effectZone, isCaiusSummonPending ? 620 : 520);
               } catch (error) {
                 console.error('Không thể phát sáng kích hoạt hiệu ứng quái thú:', error);
               }
@@ -4422,16 +5648,68 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
                 return card && card.faceDown && prevCard?.instance_id !== card.instance_id;
               })
             );
+            const waitDrawBeforeStandbyFx = Boolean(
+              !resolvedDisplayStage
+              && !hasHandledAiActionStages
+              && !aiTurnStages
+              && action.type === 'draw'
+              && hasUnseenNewFx
+            )
+              ? getDrawSequenceDuration(1) + 80
+              : 0;
             const waitPvpSummonDuration = hasFaceUpPlayerSummon
               ? DUEL_SUMMON_DURATION_MS + 140
               : hasFaceDownPlayerSet
                 ? DUEL_PLACEMENT_DURATION_MS + 140
-                : 0;
+                : waitDrawBeforeStandbyFx;
             const visibleStepGame = maskPendingDecisionWhileBusy(
               gracefulDrawnCount > 0 || sliferPreStage || mobiusPreStage || blackLusterPreStage || chaosEmperorPreStage || ringPreStage || catapultPreStage || hasUnseenNewFx || waitPvpSummonDuration > 0
                 ? { ...preDestructionDisplayNextVisible, busy: true }
                 : preDestructionDisplayNextVisible
             );
+            const isBlueFlameTransfer = Boolean(
+              !isBlueFlameBattleTransfer
+              && action.type === 'complete_card_selection'
+              && game.pendingDecision?.type === 'blue_flame_swordsman_select'
+              && Array.isArray(action.instance_ids)
+              && action.instance_ids.length === 1
+            );
+            if (isBlueFlameTransfer) {
+              const bfsSourceId = game.pendingDecision.source_instance_id;
+              const bfsTargetId = action.instance_ids[0];
+              const prevTarget = (game.field?.me?.mon || []).find(
+                (c) => c?.instance_id === bfsTargetId
+              );
+              const nextSource = (visibleStepGame.field?.me?.mon || []).find(
+                (c) => c?.instance_id === bfsSourceId
+              );
+              if (prevTarget && nextSource) {
+                // Step 1: animate ATK -600 on Tay Kiếm Lửa Xanh first
+                const decreaseFirstGame = {
+                  ...visibleStepGame,
+                  busy: true,
+                  field: {
+                    ...visibleStepGame.field,
+                    me: {
+                      ...visibleStepGame.field.me,
+                      mon: (visibleStepGame.field.me.mon || []).map((c) =>
+                        c?.instance_id === bfsTargetId
+                          ? { ...c, atk: prevTarget.atk }
+                          : c
+                      )
+                    }
+                  }
+                };
+                dispatch({
+                  type: 'serverSync',
+                  game: decreaseFirstGame
+                });
+                displayedGame = decreaseFirstGame;
+                await new Promise((resolve) => {
+                  window.setTimeout(resolve, 760);
+                });
+              }
+            }
             dispatch({
               type: 'serverSync',
               game: visibleStepGame
@@ -4467,7 +5745,13 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
           setDestroyedFieldIds([]);
           setTransientAttackLockChains([]);
           if (
-            (sliferPreStage || mobiusPreStage || hasUnseenKuribohGrant)
+            (
+              sliferPreStage
+              || mobiusPreStage
+              || hasUnseenKuribohGrant
+              || deferredBondSetEntries.length > 0
+              || (deferredOppCloningIds.length > 0 && !hasUnseenPlayerReborn)
+            )
             && !waitedOrichalcosSummon
             && (
               hasNewlySummonedMonster(destructionBaseline, effectiveUpdatedGame)
@@ -4507,12 +5791,21 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
               return prevMon.atk !== nextMon.atk || prevMon.def !== nextMon.def;
             })
           );
+          const hasLpChange = Boolean(
+            preDestructionDisplayNextVisible?.lp
+            && destructionBaseline?.lp
+            && (
+              preDestructionDisplayNextVisible.lp.me !== destructionBaseline.lp.me
+              || preDestructionDisplayNextVisible.lp.opp !== destructionBaseline.lp.opp
+            )
+          );
           const effectAnimationDuration = Math.max(
             getDrawSequenceDuration(drawnCount),
             hasSummonedMonster && !summonStage
               ? DUEL_SUMMON_DURATION_MS + 450
               : 0,
-            hasStatChange ? 740 : 0
+            hasStatChange ? 740 : 0,
+            hasLpChange && action.type === 'complete_card_selection' ? 760 : 0
           );
           if (effectAnimationDuration) {
             await new Promise((resolve) => {
@@ -4547,10 +5840,17 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
               action.type === 'maiden_attack_effect'
               && updatedGame?.pendingDecision?.type === 'select_blue_eyes_summon'
             );
+            const deferTributeSummonPendingGlow = Boolean(
+              summonStage
+              && shouldWaitSummonBeforeNightAssailant
+              && !sliferPreStage
+              && rawMaskedResolvedUpdated?.pendingDecision
+            );
             const maskedResolvedUpdated = (
               hasUnseenPlayerReborn
               || higherChainLinkMayDestroy
               || hasMaidenPositionChange
+              || deferTributeSummonPendingGlow
             )
               ? {
                   ...rawMaskedResolvedUpdated,
@@ -4570,7 +5870,11 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
               setDestroyedFieldIds([]);
               await new Promise((resolve) => window.setTimeout(resolve, 260));
             }
-            const resolvedWithMills = holdUnseenRebornForFx(holdPlayerMills(maskedResolvedUpdated));
+            const resolvedWithMills = holdBondSets(
+              holdDeferredOppCloning(
+                holdUnseenRebornForFx(holdPlayerMills(maskedResolvedUpdated))
+              )
+            );
             const preBuffResolved = summonStage
               ? holdPreBuffNewMonsters(resolvedWithMills, displayedGame)
               : null;
@@ -4599,6 +5903,24 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
                 await new Promise((resolve) => {
                   window.setTimeout(resolve, 740);
                 });
+              }
+              if (deferTributeSummonPendingGlow) {
+                const tributeSourceId = rawMaskedResolvedUpdated.pendingDecision?.source_instance_id;
+                const tributeEffectIdx = (displayedGame?.field?.me?.mon || []).findIndex(
+                  (card) => card?.instance_id === tributeSourceId
+                );
+                const tributeEffectZone = tributeEffectIdx >= 0
+                  ? boardRef.current?.querySelector(`[data-zone="me-mon-${tributeEffectIdx}"]`)
+                  : null;
+                if (tributeEffectZone) {
+                  try {
+                    await playDuelEffectActivationGlow(tributeEffectZone, 620);
+                  } catch (error) {
+                    console.error('Không thể phát sáng kích hoạt hiệu ứng quái thú sau Hiến tế:', error);
+                  }
+                }
+                dispatch({ type: 'serverSync', game: rawMaskedResolvedUpdated });
+                displayedGame = rawMaskedResolvedUpdated;
               }
             } else if (postDestructionStatHold) {
               dispatch({ type: 'serverSync', game: resolvedWithMills });
@@ -4696,9 +6018,13 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
         (entry) => entry?.seq > lastHandledRebornSeqRef.current
       );
       const hadUnseenRebornBeforePostFx = unseenRebornBeforePostFx.length > 0;
-      const postFxTargetGame = deferCoinUntilAfterReborn && preCoinLp
-        ? { ...settledPlayerTurnGame, lp: preCoinLp }
-        : settledPlayerTurnGame;
+      const postFxTargetGame = holdBondSets(
+        holdDeferredOppCloning(
+          deferCoinUntilAfterReborn && preCoinLp
+            ? { ...settledPlayerTurnGame, lp: preCoinLp }
+            : settledPlayerTurnGame
+        )
+      );
       displayedGame = await playPostResolutionNewEffects(
         postFxTargetGame,
         displayedGame
@@ -4745,7 +6071,11 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
         if (deferCoinUntilAfterReborn) {
           await playCoinTossAndSequentialDestruction(settledPlayerTurnGame, displayedGame);
         }
-        const postRebornBaseGame = preTriggerStage || settledPlayerTurnGame;
+        const postRebornBaseGame = holdBondSets(
+          holdDeferredOppCloning(
+            preTriggerStage || settledPlayerTurnGame
+          )
+        );
         const postRebornCleanupGame = preservePendingRobbinGoblinDiscards(
           postRebornBaseGame?.pendingDecision
             ? {
@@ -4834,6 +6164,68 @@ export async function sendDuelServerAction(action, targetFallback = null, deps) 
         );
       }
       await playPendingRobbinGoblinEvents(updatedGame, displayedGame);
+      if (deferredBondSetEntries.length) {
+        const revealedBondBase = holdDeferredOppCloning({
+          ...updatedGame,
+          busy: true
+        });
+        const bondSetField = { ...revealedBondBase.field };
+        deferredBondSetEntries.forEach(({ side, stInstanceIds }) => {
+          const idSet = new Set(stInstanceIds);
+          if (!bondSetField[side]?.st) return;
+          bondSetField[side] = {
+            ...bondSetField[side],
+            st: bondSetField[side].st.map((card) => (
+              card?.instance_id && idSet.has(card.instance_id)
+                ? { ...card, _motion: `${card.instance_id}-bond-set-${Date.now()}-place` }
+                : card
+            ))
+          };
+        });
+        const bondSetRevealGame = { ...revealedBondBase, field: bondSetField };
+        dispatch({ type: 'serverSync', game: bondSetRevealGame });
+        displayedGame = bondSetRevealGame;
+        await new Promise((resolve) => {
+          window.setTimeout(resolve, DUEL_PLACEMENT_DURATION_MS + 80);
+        });
+      }
+      if (deferredOppCloningIds.length) {
+        const oppCloningReadyGame = holdDeferredOppCloning({
+          ...displayedGame,
+          busy: true
+        });
+        displayedGame = await animateTrapFlipsBetweenGames(
+          oppCloningReadyGame,
+          holdOppCloneTokensOnly(updatedGame),
+          {
+            activatedSourceIds: new Set(deferredOppCloningIds),
+            allowGraveTrapFlip: true
+          }
+        );
+        if (deferredOppCloneTokenIds.length) {
+          const cloneTokenIdSet = new Set(deferredOppCloneTokenIds);
+          const cloneSummonGame = {
+            ...updatedGame,
+            busy: true,
+            field: {
+              ...updatedGame.field,
+              opp: {
+                ...updatedGame.field.opp,
+                mon: (updatedGame.field?.opp?.mon || []).map((card) => (
+                  card?.instance_id && cloneTokenIdSet.has(card.instance_id)
+                    ? { ...card, _motion: `${card.instance_id}-clone-${Date.now()}-summon` }
+                    : card
+                ))
+              }
+            }
+          };
+          dispatch({ type: 'serverSync', game: cloneSummonGame });
+          displayedGame = cloneSummonGame;
+          await new Promise((resolve) => {
+            window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 80);
+          });
+        }
+      }
       if (!battleShieldPlayedPreBattle && !handledAiAttackResult) {
         await playNewBattleShieldFormationIfNeeded(game, updatedGame);
       }

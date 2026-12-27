@@ -158,8 +158,10 @@ function CardBack() {
         && canvas.parentElement.classList.contains('card--defense');
       const fillsBackrowCard = canvas.parentElement?.classList.contains('card--back')
         && canvas.parentElement.parentElement?.classList.contains('zone--st');
+      const fillsHandCard = canvas.parentElement?.classList.contains('card--back')
+        && Boolean(canvas.parentElement.closest('.hand__list'));
       const fillsRailCard = canvas.parentElement?.classList.contains('slot__card--back');
-      if (fillsDefenseCard || fillsBackrowCard || fillsRailCard) {
+      if (fillsDefenseCard || fillsBackrowCard || fillsHandCard || fillsRailCard) {
         context.setTransform(pixelWidth / 265, 0, 0, pixelHeight / 357, 0, 0);
       } else {
         const scale = Math.min(pixelWidth / 265, pixelHeight / 357);
@@ -367,6 +369,10 @@ function DuelCard({
   onDoubleClick,
   onPointerDown,
   effectDragSource = false,
+  compactEquipFrame = false,
+  showUnionDetachButton = false,
+  unionDetachDisabled = false,
+  onUnionDetachClick,
   animation
 }) {
   const cardRef = useRef(null);
@@ -407,6 +413,100 @@ function DuelCard({
       >
         <CardBack />
         <div className="card__frame"></div>
+      </div>
+    );
+  }
+
+  if (compactEquipFrame) {
+    const normalizedType = String(monsterType || '').toLowerCase();
+    const frameBorderColor = normalizedType.includes('dung hợp') || category === 'fusion'
+      ? '#9b6ad6'
+      : normalizedType.includes('token')
+        ? '#cfd5dc'
+        : normalizedType.includes('thường')
+          ? '#d6b46c'
+          : '#c86f34';
+    const frameBgColor = normalizedType.includes('dung hợp') || category === 'fusion'
+      ? 'linear-gradient(155deg, rgba(114,70,176,0.92), rgba(52,26,88,0.96))'
+      : normalizedType.includes('token')
+        ? 'linear-gradient(155deg, rgba(206,214,222,0.92), rgba(112,120,130,0.96))'
+        : normalizedType.includes('thường')
+          ? 'linear-gradient(155deg, rgba(205,168,94,0.92), rgba(112,84,34,0.96))'
+          : 'linear-gradient(155deg, rgba(204,114,54,0.92), rgba(102,48,18,0.96))';
+    const artwork = getDuelCardArtwork(card);
+    return (
+      <div
+        ref={cardRef}
+        className={classNames}
+        data-hand={handIndex}
+        data-id={card?.id}
+        data-card-instance-id={card?.instance_id || undefined}
+        data-card-category={category}
+        data-card-monster-type={monsterType}
+        data-attribute={card?.attribute || card?.attr}
+        data-level={card?.level ?? card?.lv}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          maxWidth: 'none',
+          maxHeight: 'none',
+          padding: '6%',
+          borderRadius: 5,
+          border: `2px solid ${frameBorderColor}`,
+          background: frameBgColor,
+          boxShadow: '0 4px 12px rgba(0,0,0,0.62), inset 0 0 0 1px rgba(255,244,218,0.28)',
+          boxSizing: 'border-box',
+          overflow: 'visible',
+          ...(hidden ? { opacity: 0, visibility: 'hidden', pointerEvents: 'none' } : {})
+        }}
+        onClick={onClick}
+        onDoubleClick={onDoubleClick}
+        onPointerDown={onPointerDown}
+      >
+        <img
+          src={artwork.src || artwork.fallback}
+          alt={card?.name || ''}
+          draggable={false}
+          style={{
+            display: 'block',
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            borderRadius: 3,
+            border: '1px solid rgba(15,10,8,0.72)'
+          }}
+        />
+        {showUnionDetachButton && (
+          <button
+            type="button"
+            className="duel-field-monster__position"
+            disabled={unionDetachDisabled}
+            style={{
+              top: '-10px',
+              left: '50%',
+              right: 'auto',
+              bottom: 'auto',
+              transform: 'translateX(-50%)',
+              zIndex: 5,
+              ...(unionDetachDisabled ? {
+                opacity: 0.38,
+                filter: 'grayscale(1)',
+                cursor: 'not-allowed'
+              } : {})
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (!unionDetachDisabled) onUnionDetachClick?.(event);
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+            aria-label={unionDetachDisabled ? `Chưa thể tháo trang bị ${card?.name || ''}` : `Tháo trang bị ${card?.name || ''}`}
+            title={unionDetachDisabled ? 'Chưa thể tháo trang bị trong lúc này' : `Tháo trang bị ${card?.name || ''}`}
+          >
+            ✦
+          </button>
+        )}
       </div>
     );
   }

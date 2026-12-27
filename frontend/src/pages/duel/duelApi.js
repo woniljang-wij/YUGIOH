@@ -50,7 +50,8 @@ export const CHAIN_SPELL_TRAP_RESPONSE_IDS = new Set([
   't-heavy-storm-duster',
   's-mystical-space-typhoon',
   'm-kuriboh',
-  'm-electromagnetic-turtle'
+  'm-electromagnetic-turtle',
+  'm-blue-eyes-solid-dragon'
 ]);
 
 /**
@@ -106,7 +107,9 @@ function mapCard(card) {
     cannotAttackReason: card.cannot_attack_reason || null,
     spellCounters: Number(card.spell_counters || 0),
     summonSeq: Number(card.summon_seq || 0),
-    nibelungActivator: card.nibelung_activator || card.owner || null
+    nibelungActivator: card.nibelung_activator || card.owner || null,
+    cloneDragonCopied: Boolean(card.clone_dragon_copied),
+    cloneDragonOriginal: card.clone_dragon_original || null
   };
 }
 
@@ -359,7 +362,7 @@ export function mapDuelMatch(
             ? { diceRoll: pendingDecision.dice_roll }
             : {}),
           singleTarget: (
-            ['deck-own-spell', 'deck-or-hand-blue-eyes-summon', 'hand-deck-grave-blue-eyes', 'mana-dark-magician-girl-summon', 'hand-spellcaster', 'hand-monster', 'clone-dragon-field-monster'].includes(pendingDecision.target_mode)
+            ['deck-own-spell', 'deck-or-hand-blue-eyes-summon', 'hand-deck-grave-blue-eyes', 'mana-dark-magician-girl-summon', 'summon-dice-summon', 'hand-spellcaster', 'hand-monster', 'clone-dragon-field-monster'].includes(pendingDecision.target_mode)
             || (
               isGraveyardCardSelection
               && (pendingDecision.max_count ?? pendingDecision.count ?? 1) <= 1
@@ -395,6 +398,14 @@ export function mapDuelMatch(
       me: match.normal_summon_used[mySeat],
       opp: match.normal_summon_used[oppSeat]
     },
+    summonedMonsterThisTurn: {
+      me: Boolean(match.summoned_monster_this_turn?.[mySeat]),
+      opp: Boolean(match.summoned_monster_this_turn?.[oppSeat])
+    },
+    fluteDragonSummonsRemaining: {
+      me: Number(match.flute_dragon_summons_remaining?.[mySeat] || 0),
+      opp: Number(match.flute_dragon_summons_remaining?.[oppSeat] || 0)
+    },
     pendingBattleAttackerSide: toSide(match.pending_battle?.attacker_player),
     pendingBattle: match.pending_battle ? {
       attackerInstanceId: match.pending_battle.attacker_instance_id,
@@ -415,6 +426,17 @@ export function mapDuelMatch(
       cardId: match.last_coin_toss.card_id || '',
       player: toSide(match.last_coin_toss.player) || 'me',
       sourceInstanceId: match.last_coin_toss.source_instance_id || null
+    } : null,
+    lastResolvedChain: match.last_resolved_chain ? {
+      seq: Number(match.last_resolved_chain.seq || 0),
+      links: Array.isArray(match.last_resolved_chain.links)
+        ? match.last_resolved_chain.links.map((link) => ({
+          sourceInstanceId: link?.source_instance_id || null,
+          cardId: link?.card_id || '',
+          player: toSide(link?.player) || 'me',
+          negated: Boolean(link?.negated)
+        }))
+        : []
     } : null,
     lastSliferTriggers: Array.isArray(match.last_slifer_triggers)
       ? match.last_slifer_triggers.map((entry) => ({
@@ -459,7 +481,17 @@ export function mapDuelMatch(
         targetSide: toSide(entry.target_player) || 'opp',
         targetZoneIndex: Number.isInteger(entry.target_zone_index) ? entry.target_zone_index : -1,
         targetInstanceId: entry.target_instance_id || null,
-        banished: Boolean(entry.banished)
+        banished: Boolean(entry.banished),
+        destination: entry.destination === 'graveyard' ? 'graveyard' : 'banished'
+      }))
+      : [],
+    lastHandRevealEvents: Array.isArray(match.last_hand_reveal_events)
+      ? match.last_hand_reveal_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        revealedInstanceId: entry.revealed_instance_id || null,
+        sourceInstanceId: entry.source_instance_id || null,
+        card: entry.card ? mapCard(entry.card) : null
       }))
       : [],
     lastChaosEmperorTriggers: Array.isArray(match.last_chaos_emperor_triggers)
@@ -514,6 +546,118 @@ export function mapDuelMatch(
         drawnCount: Number(entry.drawn_count || 0),
         discardedInstanceId: entry.discarded_instance_id || null,
         discardedCard: entry.discarded_card ? mapCard(entry.discarded_card) : null
+      }))
+      : [],
+    lastDangerousMachineEvents: Array.isArray(match.last_dangerous_machine_events)
+      ? match.last_dangerous_machine_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        zoneIndex: Number.isInteger(entry.zone_index) ? entry.zone_index : 0,
+        roll: Number(entry.roll || 1),
+        outcome: entry.outcome || 'noop',
+        affectedInstanceIds: Array.isArray(entry.affected_instance_ids)
+          ? entry.affected_instance_ids.filter(Boolean)
+          : [],
+        affectedZoneKind: entry.affected_zone_kind || null,
+        affectedZoneIndex: Number.isInteger(entry.affected_zone_index)
+          ? entry.affected_zone_index
+          : null
+      }))
+      : [],
+    lastSolidDragonNegateEvents: Array.isArray(match.last_solid_dragon_negate_events)
+      ? match.last_solid_dragon_negate_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        sourceZoneIndex: Number.isInteger(entry.source_zone_index) ? entry.source_zone_index : null,
+        autoTriggered: Boolean(entry.auto_triggered),
+        targetSide: toSide(entry.target_player) || 'opp',
+        targetInstanceId: entry.target_instance_id || null,
+        targetZoneIndex: Number.isInteger(entry.target_zone_index) ? entry.target_zone_index : null
+      }))
+      : [],
+    lastSolidDragonReturnEvents: Array.isArray(match.last_solid_dragon_return_events)
+      ? match.last_solid_dragon_return_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        sourceZoneIndex: Number.isInteger(entry.source_zone_index) ? entry.source_zone_index : null,
+        afterDestruction: Boolean(entry.after_destruction),
+        card: entry.card ? mapCard(entry.card) : null
+      }))
+      : [],
+    lastStandbyLpEvents: Array.isArray(match.last_standby_lp_events)
+      ? match.last_standby_lp_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        cardId: entry.card_id || '',
+        sourceInstanceId: entry.source_instance_id || null,
+        zoneKind: entry.zone_kind === 'mon' ? 'mon' : 'st',
+        zoneIndex: Number.isInteger(entry.zone_index) ? entry.zone_index : 0,
+        lpDelta: Number(entry.lp_delta || 0),
+        lpBefore: entry.lp_before != null ? Number(entry.lp_before) : null,
+        lpAfter: entry.lp_after != null ? Number(entry.lp_after) : null
+      }))
+      : [],
+    lastRykoAutoEvents: Array.isArray(match.last_ryko_auto_events)
+      ? match.last_ryko_auto_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        sourceZoneIndex: Number.isInteger(entry.source_zone_index) ? entry.source_zone_index : 0,
+        targetSide: toSide(entry.target_player) || 'opp',
+        targetInstanceId: entry.target_instance_id || null,
+        targetZoneKind: entry.target_zone_kind || 'mon',
+        targetZoneIndex: Number.isInteger(entry.target_zone_index) ? entry.target_zone_index : 0
+      }))
+      : [],
+    lastThousandKnivesEvents: Array.isArray(match.last_thousand_knives_events)
+      ? match.last_thousand_knives_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        targetSide: toSide(entry.target_player) || 'opp',
+        targetInstanceId: entry.target_instance_id || null,
+        targetZoneIndex: Number.isInteger(entry.target_zone_index) ? entry.target_zone_index : 0
+      }))
+      : [],
+    lastDarkBurningMagicEvents: Array.isArray(match.last_dark_burning_magic_events)
+      ? match.last_dark_burning_magic_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        dmInstanceId: entry.dm_instance_id || null,
+        dmZoneIndex: Number.isInteger(entry.dm_zone_index) ? entry.dm_zone_index : -1,
+        dmgInstanceId: entry.dmg_instance_id || null,
+        dmgZoneIndex: Number.isInteger(entry.dmg_zone_index) ? entry.dmg_zone_index : -1,
+        targetSide: toSide(entry.target_player) || 'opp',
+        destroyedMonsterIds: Array.isArray(entry.destroyed_monster_ids) ? entry.destroyed_monster_ids : [],
+        destroyedStIds: Array.isArray(entry.destroyed_st_ids) ? entry.destroyed_st_ids : [],
+        destroyedFieldIds: Array.isArray(entry.destroyed_field_ids) ? entry.destroyed_field_ids : []
+      }))
+      : [],
+    lastCloneDragonCopyEvents: Array.isArray(match.last_clone_dragon_copy_events)
+      ? match.last_clone_dragon_copy_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        sourceZoneIndex: Number.isInteger(entry.source_zone_index) ? entry.source_zone_index : -1,
+        targetSide: toSide(entry.target_player) || 'opp',
+        targetInstanceId: entry.target_instance_id || null,
+        targetZoneIndex: Number.isInteger(entry.target_zone_index) ? entry.target_zone_index : -1,
+        copiedCardId: entry.copied_card_id || null
+      }))
+      : [],
+    lastBurstStreamEvents: Array.isArray(match.last_burst_stream_events)
+      ? match.last_burst_stream_events.map((entry) => ({
+        seq: Number(entry.seq || 0),
+        side: toSide(entry.player) || 'me',
+        sourceInstanceId: entry.source_instance_id || null,
+        blueEyesInstanceId: entry.blue_eyes_instance_id || null,
+        blueEyesZoneIndex: Number.isInteger(entry.blue_eyes_zone_index) ? entry.blue_eyes_zone_index : -1,
+        targetSide: toSide(entry.target_player) || 'opp',
+        destroyedMonsterIds: Array.isArray(entry.destroyed_monster_ids) ? entry.destroyed_monster_ids : []
       }))
       : [],
     lastCyberJarEvents: Array.isArray(match.last_cyber_jar_events)
@@ -783,7 +927,7 @@ export function isMonsterAttackLockedBySpellTrap(game, side, monster) {
     && monster.cannot_attack_until_turn >= game.turnCount
   ) return true;
   if (
-    monster.id === 'm-black-luster-soldier-envoy-of-the-beginning'
+    ['m-black-luster-soldier-envoy-of-the-beginning', 'm-blue-eyes-alternative-white-dragon'].includes(monster.id)
     && Number.isInteger(monster.cannot_attack_turn)
     && Number.isInteger(game?.turnCount)
     && monster.cannot_attack_turn === game.turnCount
@@ -3151,15 +3295,16 @@ export function stageBlackLusterPreTriggerResolution(
     const prevCard = (previousGame?.field?.[side]?.mon || []).find(
       (card) => card?.instance_id === trigger.targetInstanceId
     );
+    const removedPool = trigger.destination === 'graveyard' ? grave : banished;
     const removedCard = ['me', 'opp']
-      .flatMap((checkSide) => banished[checkSide] || [])
+      .flatMap((checkSide) => removedPool[checkSide] || [])
       .find((card) => card?.instance_id === trigger.targetInstanceId);
     const restoredCard = prevCard || removedCard;
     if (!restoredCard) return;
 
     zoneList[idx] = { ...restoredCard, _motion: undefined };
     ['me', 'opp'].forEach((checkSide) => {
-      banished[checkSide] = banished[checkSide].filter(
+      removedPool[checkSide] = removedPool[checkSide].filter(
         (card) => card?.instance_id !== trigger.targetInstanceId
       );
     });
@@ -3728,6 +3873,8 @@ export function createPvpPollStages(
           'activate_effect',
           'maiden_attack_effect',
           'skip_maiden_attack_effect',
+          'blue_flame_swordsman_attack_accept',
+          'blue_flame_swordsman_attack_decline',
           'complete_card_selection',
           'complete_ordeal_traveler_guess'
         ].includes(actionType)
@@ -3793,7 +3940,16 @@ export function createPvpPollStages(
             && !actorFieldMonIds.has(card.instance_id)
             && ['monster', 'fusion'].includes(card.type || card.category)
         );
-        const freeActorSlot = (nextGame.field?.[actorSide]?.mon || []).findIndex((card) => !card);
+        const eventZoneIndex = (
+          Number.isInteger(ev.zone_index) && ev.zone_index >= 0 && ev.zone_index < 5
+        )
+          ? ev.zone_index
+          : null;
+        const freeActorSlot = (
+          eventZoneIndex !== null && !nextGame.field?.[actorSide]?.mon?.[eventZoneIndex]
+        )
+          ? eventZoneIndex
+          : (nextGame.field?.[actorSide]?.mon || []).findIndex((card) => !card);
         if (actorSummonedToGrave && freeActorSlot >= 0) {
           const preTrapActorMon = nextGame.field[actorSide].mon.slice();
           preTrapActorMon[freeActorSlot] = {
@@ -3831,9 +3987,10 @@ export function createPvpPollStages(
             defenderInstanceId: null,
             sourceInstanceId: null,
             targetInstanceIds: [],
+            zoneIndex: eventZoneIndex,
             game: preTrapActorSummonGame
           });
-          cursorGame = preTrapOppSummonGame;
+          cursorGame = preTrapActorSummonGame;
           stageType = 'effect';
         }
       }
@@ -3852,6 +4009,11 @@ export function createPvpPollStages(
       defenderInstanceId,
       sourceInstanceId: ev.source_instance_id || null,
       targetInstanceIds: Array.isArray(ev.target_instance_ids) ? ev.target_instance_ids : [],
+      zoneIndex: (
+        Number.isInteger(ev.zone_index) && ev.zone_index >= 0 && ev.zone_index < 5
+      )
+        ? ev.zone_index
+        : null,
       game: nextGame
     });
     cursorGame = nextGame;
@@ -3863,4 +4025,69 @@ export function createPvpPollStages(
     actionStages,
     finalGame: mapDuelMatch(finalMatch, cursorGame)
   };
+}
+
+export function detectDeferredBondSetCards(previousGame, resolvedGame) {
+  if (!previousGame?.field || !resolvedGame?.field) return [];
+  const entries = [];
+  ['me', 'opp'].forEach((side) => {
+    const prevGraveIds = new Set(
+      (previousGame.grave?.[side] || []).map((c) => c?.instance_id).filter(Boolean)
+    );
+    const prevBanishedIds = new Set(
+      (previousGame.banished?.[side] || []).map((c) => c?.instance_id).filter(Boolean)
+    );
+    const bondResolved = (
+      (resolvedGame.grave?.[side] || []).some(
+        (c) => c?.id === 's-bond-between-teacher-and-student' && !prevGraveIds.has(c.instance_id)
+      )
+      || (resolvedGame.banished?.[side] || []).some(
+        (c) => c?.id === 's-bond-between-teacher-and-student' && !prevBanishedIds.has(c.instance_id)
+      )
+    );
+    if (!bondResolved) return;
+    const prevMonIds = new Set(
+      (previousGame.field?.[side]?.mon || []).map((c) => c?.instance_id).filter(Boolean)
+    );
+    const summonedDmg = (resolvedGame.field?.[side]?.mon || []).some(
+      (c) => c?.id === 'm-dark-magician-girl' && !prevMonIds.has(c.instance_id)
+    );
+    if (!summonedDmg) return;
+    const prevStIds = new Set(
+      (previousGame.field?.[side]?.st || []).map((c) => c?.instance_id).filter(Boolean)
+    );
+    const newFaceDownStIds = (resolvedGame.field?.[side]?.st || [])
+      .filter((c) => c?.instance_id && c.faceDown && !prevStIds.has(c.instance_id))
+      .map((c) => c.instance_id);
+    if (newFaceDownStIds.length) {
+      entries.push({ side, stInstanceIds: newFaceDownStIds });
+    }
+  });
+  return entries;
+}
+
+export function holdDeferredBondSetCards(candidateGame, deferredEntries) {
+  if (!Array.isArray(deferredEntries) || !deferredEntries.length || !candidateGame?.field) {
+    return candidateGame;
+  }
+  const nextField = { ...candidateGame.field };
+  let changed = false;
+  deferredEntries.forEach(({ side, stInstanceIds }) => {
+    const idSet = new Set(stInstanceIds);
+    const curSt = nextField[side]?.st;
+    if (!Array.isArray(curSt)) return;
+    let sideChanged = false;
+    const heldSt = curSt.map((card) => {
+      if (card?.instance_id && idSet.has(card.instance_id)) {
+        sideChanged = true;
+        return null;
+      }
+      return card;
+    });
+    if (sideChanged) {
+      changed = true;
+      nextField[side] = { ...nextField[side], st: heldSt };
+    }
+  });
+  return changed ? { ...candidateGame, field: nextField } : candidateGame;
 }

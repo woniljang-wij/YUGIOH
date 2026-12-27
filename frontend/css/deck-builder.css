@@ -655,9 +655,26 @@
 }
 
 .deck-filter__choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px 12px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 12px;
+  align-items: center;
+}
+
+.deck-filter__choices--rarity {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.deck-filter__choices--level {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.deck-filter__choices--attribute {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.deck-filter__choices--race {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .deck-filter__choices label {
@@ -668,11 +685,14 @@
   color: #edf2ff;
   font-size: 11px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .deck-filter__choices input {
   width: 15px;
   height: 15px;
+  flex: 0 0 15px;
+  margin: 0;
   accent-color: #53dafa;
 }
 

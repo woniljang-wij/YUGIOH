@@ -225,7 +225,14 @@ export default function DuelTargetFieldPopups({
               && !isCaiusPopup
               && game?.pendingEffect?.targetMode === 'field-bls-opponent-monster'
             );
-            if (!isNightAssailantPopup && !isCrassClownPopup && !isCaiusPopup && !isBlsPopup) return null;
+            const isBlueEyesAltPopup = Boolean(
+              !isNightAssailantPopup
+              && !isCrassClownPopup
+              && !isCaiusPopup
+              && !isBlsPopup
+              && game?.pendingEffect?.targetMode === 'field-blue-eyes-alt-opponent-monster'
+            );
+            if (!isNightAssailantPopup && !isCrassClownPopup && !isCaiusPopup && !isBlsPopup && !isBlueEyesAltPopup) return null;
             const popupTargets = isCaiusPopup
               ? [
                   ...(game.field.opp.mon || []).map((card, index) => ({ card, index, zoneKind: 'mon' })),
@@ -241,7 +248,9 @@ export default function DuelTargetFieldPopups({
                   className="duel-night-assailant-popup"
                 >
                   <span className="duel-night-assailant-popup__eyebrow">
-                    {isBlsPopup
+                    {isBlueEyesAltPopup
+                      ? 'RỒNG TRẮNG MẮT XANH THAY THẾ'
+                      : isBlsPopup
                       ? 'CHIẾN BINH GIÁP ĐEN'
                       : isCaiusPopup
                         ? 'MONARCH BÓNG TỐI'
@@ -250,7 +259,9 @@ export default function DuelTargetFieldPopups({
                           : 'KẺ TẤN CÔNG BÓNG ĐÊM'}
                   </span>
                   <h2 id="night-assailant-title" className="duel-night-assailant-popup__title">
-                    {isBlsPopup
+                    {isBlueEyesAltPopup
+                      ? 'Chọn 1 quái thú trên sân đối thủ để phá hủy'
+                      : isBlsPopup
                       ? 'Chọn 1 quái thú trên sân đối thủ để loại bỏ'
                       : isCaiusPopup
                         ? 'Chọn 1 lá bài trên sân đối thủ để loại bỏ'
@@ -307,7 +318,7 @@ export default function DuelTargetFieldPopups({
                     })}
                   </div>
                   <div className="duel-night-assailant-popup__actions">
-                    {isBlsPopup && (
+                    {(isBlsPopup || isBlueEyesAltPopup) && (
                       <button
                         type="button"
                         className="btn btn--sm"

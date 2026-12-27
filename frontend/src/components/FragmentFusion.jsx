@@ -10,10 +10,10 @@ const FRAGMENT_ROWS = [
 ];
 
 const ITEM_IMAGES = {
-  r_fragment: '/assets/images/items/r-fragment.png',
-  sr_fragment: '/assets/images/items/sr-fragment.png',
-  ur_fragment: '/assets/images/items/ur-fragment.png',
-  gr_fragment: '/assets/images/items/gr-fragment.png'
+  r_fragment: '/assets/images/items/r-fragment.webp',
+  sr_fragment: '/assets/images/items/sr-fragment.webp',
+  ur_fragment: '/assets/images/items/ur-fragment.webp',
+  gr_fragment: '/assets/images/items/gr-fragment.webp'
 };
 
 const formatNumber = (value) => new Intl.NumberFormat('vi-VN').format(value ?? 0);
@@ -169,7 +169,7 @@ export default function FragmentFusion({
                         <span><strong>{row.name}</strong><small>{formatNumber(row.owned)} / {row.quantity} mảnh</small></span>
                       </div>
                       <div className="fragment-row__cost">
-                        <img src="/assets/images/currency/gold.png" alt="" />
+                        <img src="/assets/images/currency/gold.webp" alt="" />
                         <span>{formatNumber(row.gold)} Gold</span>
                       </div>
                       <button
@@ -191,7 +191,7 @@ export default function FragmentFusion({
 
           {snapshotLoaded && error && <p className="fragment-modal__error" role="alert">{error}</p>}
           <footer className="fragment-modal__footer">
-            <span><img src="/assets/images/currency/gold.png" alt="" />Gold hiện có: <b>{formatNumber(wallet?.gold)}</b></span>
+            <span><img src="/assets/images/currency/gold.webp" alt="" />Gold hiện có: <b>{formatNumber(wallet?.gold)}</b></span>
           </footer>
         </div>
       </section>

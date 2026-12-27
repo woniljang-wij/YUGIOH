@@ -5,13 +5,13 @@ import { CardFace } from './CardFace.jsx';
 
 export default function CardDetailDialog({
   card,
+  previewCardOverride = null,
   onClose,
   showInventoryDetails = false,
   quantity = 0,
   availableQuantity = 0,
   showDismantle = false,
-  onDismantle,
-  showCollectionAction = false
+  onDismantle
 }) {
   useEffect(() => {
     if (!card) return undefined;
@@ -127,32 +127,24 @@ export default function CardDetailDialog({
           )}
         </div>
         <aside className="card-detail__preview">
-          <CardFace card={card} />
+          <CardFace card={previewCardOverride || card} />
           {showInventoryDetails && (
             <>
               <p>Số lượng: <b data-card-detail-quantity>{quantity}</b></p>
               <p>Bản sao chưa dùng trong bộ bài: <b>{availableQuantity}</b></p>
-              <p>Phiên bản: bản thử nghiệm</p>
             </>
           )}
-          {(showDismantle || showCollectionAction) && (
+          {showDismantle && (
             <div className="card-detail__actions">
-              {showDismantle && (
-                <button
-                  type="button"
-                  className="card-detail__action card-detail__action--dismantle"
-                  disabled={Number(availableQuantity) < 3}
-                  title={Number(availableQuantity) < 3 ? 'Cần ít nhất 3 lá chưa dùng trong bộ bài để tách' : undefined}
-                  onClick={onDismantle}
-                >
-                  Tách bài
-                </button>
-              )}
-              {showCollectionAction && (
-                <button type="button" className="card-detail__action card-detail__action--collect" disabled>
-                  Bộ sưu tập
-                </button>
-              )}
+              <button
+                type="button"
+                className="card-detail__action card-detail__action--dismantle"
+                disabled={Number(availableQuantity) < 3}
+                title={Number(availableQuantity) < 3 ? 'Cần ít nhất 3 lá chưa dùng trong bộ bài để tách' : undefined}
+                onClick={onDismantle}
+              >
+                Tách bài
+              </button>
             </div>
           )}
         </aside>

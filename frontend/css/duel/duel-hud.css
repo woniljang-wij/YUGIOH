@@ -324,7 +324,7 @@
 .duel-tricky-overlay{
   position:fixed;
   inset:0;
-  z-index:1150;
+  z-index:2000;
   display:grid;
   place-items:center;
   padding:16px;
@@ -1045,7 +1045,7 @@
 .duel-surrender-overlay{
   position:fixed;
   inset:0;
-  z-index:1200;
+  z-index:2050;
   display:flex;
   align-items:center;
   justify-content:center;
@@ -1237,7 +1237,7 @@
 .result.is-open.duel-result-v2{
   position:fixed;
   inset:0;
-  z-index:1250;
+  z-index:2300;
   display:flex;
   align-items:center;
   justify-content:center;
@@ -1398,7 +1398,7 @@
 .duel-hand-hold-overlay{
   position:fixed;
   inset:0;
-  z-index:1180;
+  z-index:2200;
   display:grid;
   place-items:center;
   background:rgba(3,10,24,.36);
@@ -1816,6 +1816,10 @@
   }
   .duel .hand__list .card{
     --cw:calc(96 * var(--duel-unit));
+  }
+  .duel .hand__opponent-list .card{
+    --cw:calc(96 * var(--duel-unit));
+    width:var(--cw);
   }
   .duel .wrap>header.hud>.pinfo.pinfo--canvas-hud{
     --hud-h:calc(100 * var(--duel-unit));

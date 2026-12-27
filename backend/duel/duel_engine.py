@@ -36,6 +36,7 @@ QUICK_SPELL_IDS = frozenset(
         "s-twin-twisters",
         "s-graceful-dice",
         "s-dicephoon",
+        "s-dark-burning-magic",
     }
 )
 PHASES = ("draw", "standby", "main1", "battle", "main2", "end")
@@ -139,11 +140,17 @@ def is_ai_controlled(state: Mapping[str, Any], side: str) -> bool:
     return state.get("mode", "ai") != "pvp" and side == "ai"
 
 
+def effective_card_id(card: Mapping[str, Any] | None) -> str:
+    if not card:
+        return ""
+    return str(card.get("clone_dragon_copied_card_id") or card.get("card_id") or "")
+
+
 # Bậc Thầy Hủy Diệt Jinzo: khóa kích hoạt Bẫy khi có Jinzo ngửa trên sân.
 def has_face_up_jinzo(state: Mapping[str, Any]) -> bool:
     return any(
         monster
-        and monster.get("card_id") == "m-jinzo"
+        and effective_card_id(monster) == "m-jinzo"
         and not monster.get("face_down", False)
         and not monster.get("monster_effects_negated", False)
         for player in PLAYER_IDS
@@ -155,7 +162,7 @@ def trap_effect_is_negated(state: Mapping[str, Any], trap_owner: str) -> bool:
     jinzo_controller = opponent_of(trap_owner)
     return any(
         monster
-        and monster.get("card_id") == "m-jinzo"
+        and effective_card_id(monster) == "m-jinzo"
         and not monster.get("face_down", False)
         and not monster.get("monster_effects_negated", False)
         for monster in state["players"][jinzo_controller]["monster_zone"]
@@ -276,6 +283,10 @@ def create_duel_state(
         "phase": "draw",
         "drawn_this_turn": False,
         "normal_summon_used": {"player": False, "ai": False},
+        "flute_dragon_summons": {
+            "player": {"turn": 0, "remaining": 0},
+            "ai": {"turn": 0, "remaining": 0},
+        },
         "attacked": {"player": [], "ai": []},
         "pending_battle": None,
         "battle": {},
@@ -785,12 +796,12 @@ def is_protected_from_harmful_effect(
             and is_spellcaster_card(card)
             and any(
                 monster
-                and monster.get("card_id") == "m-palladium-oracle-mana"
+                and effective_card_id(monster) == "m-palladium-oracle-mana"
                 and not monster.get("face_down", False)
                 and not monster.get("monster_effects_negated", False)
                 and monster.get("instance_id") != instance_id
                 and (
-                    card.get("card_id") != "m-palladium-oracle-mana"
+                    effective_card_id(card) != "m-palladium-oracle-mana"
                     or int(monster.get("summon_seq") or 0) > int(card.get("summon_seq") or 0)
                 )
                 for monster in state["players"][controller]["monster_zone"]
@@ -914,7 +925,7 @@ def destroy_card(
             "def": 200,
             "base_atk": 300,
             "base_def": 200,
-            "image": "assets/images/artwork/Kuriboh.png",
+            "image": "assets/images/artwork/Kuriboh.webp",
             "position": "defense",
             "face_down": False,
             "is_token": True,
@@ -1314,10 +1325,9 @@ def current_stats(state: Mapping[str, Any], instance_id: str) -> dict[str, int]:
     if not found:
         raise DuelRuleError("Không tìm thấy quái thú.")
     card = found[3]
-    if isinstance(card.get("clone_dragon_original_values"), Mapping):
-        stats = {"atk": card["base_atk"], "def": card["base_def"]}
-    elif (
-        card.get("card_id") == "m-slifer-the-sky-dragon"
+    eff_id = effective_card_id(card)
+    if (
+        eff_id == "m-slifer-the-sky-dragon"
         and not monster_effects_are_negated(state, card["instance_id"])
     ):
         controller = card.get("controller", found[0])
@@ -1327,7 +1337,7 @@ def current_stats(state: Mapping[str, Any], instance_id: str) -> dict[str, int]:
         stats = {"atk": card["base_atk"], "def": card["base_def"]}
     # Hiệp Sĩ Khiên Xanh: tăng 400 ATK khi người điều khiển có tối đa 1 lá trên tay.
     if (
-        card.get("card_id") == "m-blade-knight"
+        eff_id == "m-blade-knight"
         and found[1] == "monster_zone"
         and not card.get("face_down")
         and not card.get("monster_effects_negated", False)
@@ -1335,7 +1345,7 @@ def current_stats(state: Mapping[str, Any], instance_id: str) -> dict[str, int]:
     ):
         stats["atk"] += 400
     if (
-        card.get("card_id") == "m-buster-blader"
+        eff_id == "m-buster-blader"
         and found[1] == "monster_zone"
         and not card.get("face_down")
         and not card.get("monster_effects_negated", False)
@@ -1353,7 +1363,7 @@ def current_stats(state: Mapping[str, Any], instance_id: str) -> dict[str, int]:
         stats["atk"] += dragon_count * 500
     # Nữ Phù Thủy Bóng Đêm: mỗi Phù Thủy Áo Đen trong hai Mộ tăng 300 ATK.
     if (
-        card.get("card_id") == "m-dark-magician-girl"
+        eff_id == "m-dark-magician-girl"
         and found[1] == "monster_zone"
         and not card.get("face_down")
         and not card.get("monster_effects_negated", False)
@@ -1583,6 +1593,28 @@ class EffectRegistry:
         return any(registered_card_id == card_id for registered_card_id, _ in self._effects)
 
 
+def has_duplicate_spell_trap_on_field(
+    state: Mapping[str, Any],
+    player: str,
+    card_id: str | None,
+    *,
+    exclude_instance_id: str | None = None,
+) -> bool:
+    """Return True if player already controls a Spell/Trap with the same card_id on their field."""
+    if not card_id or player not in PLAYER_IDS:
+        return False
+    player_state = state.get("players", {}).get(player, {})
+    for zone_name in ("spell_trap_zone", "field_zone"):
+        for slot in player_state.get(zone_name, []):
+            if not slot:
+                continue
+            if exclude_instance_id and slot.get("instance_id") == exclude_instance_id:
+                continue
+            if slot.get("category") in {"spell", "trap"} and slot.get("card_id") == card_id:
+                return True
+    return False
+
+
 class DuelEffectEngine:
     """Validate activations, manage response priority, and resolve chains."""
 
@@ -1606,7 +1638,7 @@ class DuelEffectEngine:
         )
 
     def clone_dragon_target_ids(
-        self, state: Mapping[str, Any]
+        self, state: Mapping[str, Any], *, exclude_instance_id: str | None = None
     ) -> list[str]:
         target_ids = []
         for player in PLAYER_IDS:
@@ -1614,14 +1646,10 @@ class DuelEffectEngine:
                 if (
                     not target
                     or target.get("face_down", False)
-                    or target.get("monster_effects_negated", False)
                     or target.get("category") not in {"monster", "fusion"}
-                    or not self.clone_dragon_copyable_effects(
-                        str(
-                            target.get("clone_dragon_copied_card_id")
-                            or target.get("card_id")
-                            or ""
-                        )
+                    or (
+                        exclude_instance_id
+                        and target.get("instance_id") == exclude_instance_id
                     )
                 ):
                     continue
@@ -1644,17 +1672,10 @@ class DuelEffectEngine:
             or not target
             or target[1] != "monster_zone"
             or target[3].get("face_down", False)
-            or target[3].get("monster_effects_negated", False)
             or target[3].get("category") not in {"monster", "fusion"}
-            or not self.clone_dragon_copyable_effects(
-                str(
-                    target[3].get("clone_dragon_copied_card_id")
-                    or target[3].get("card_id")
-                    or ""
-                )
-            )
+            or target_instance_id == source_instance_id
         ):
-            raise DuelRuleError("Mục tiêu không có hiệu ứng trên sân được Rồng Vô Tính sao chép.")
+            raise DuelRuleError("Mục tiêu không hợp lệ để Rồng Vô Tính sao chép.")
 
         target_stats = current_stats(state, target_instance_id)
         next_state = deepcopy(dict(state))
@@ -1673,6 +1694,13 @@ class DuelEffectEngine:
             "base_def",
             "atk",
             "def",
+            "image",
+            "level",
+            "attribute",
+            "race",
+            "rarity",
+            "monster_type",
+            "keyword",
         )
         copied_source[3]["clone_dragon_original_values"] = {
             "values": {
@@ -1691,15 +1719,52 @@ class DuelEffectEngine:
             copied_target[3].get("name_alias") or copied_target[3].get("name")
         )
         copied_source[3].pop("name_alias", None)
-        for key in ("description", "skills"):
+        for key in (
+            "description",
+            "skills",
+            "image",
+            "level",
+            "attribute",
+            "race",
+            "rarity",
+            "monster_type",
+            "keyword",
+        ):
             if key in copied_target[3]:
                 copied_source[3][key] = deepcopy(copied_target[3][key])
             else:
                 copied_source[3].pop(key, None)
-        copied_source[3]["base_atk"] = target_stats["atk"]
-        copied_source[3]["base_def"] = target_stats["def"]
+        copied_id = copied_source[3]["clone_dragon_copied_card_id"]
+        if copied_id in {
+            "m-dark-magician-girl",
+            "m-buster-blader",
+            "m-blade-knight",
+            "m-slifer-the-sky-dragon",
+        }:
+            copied_source[3]["base_atk"] = copied_target[3].get("base_atk", target_stats["atk"])
+            copied_source[3]["base_def"] = copied_target[3].get("base_def", target_stats["def"])
+        else:
+            copied_source[3]["base_atk"] = target_stats["atk"]
+            copied_source[3]["base_def"] = target_stats["def"]
         copied_source[3]["atk"] = target_stats["atk"]
         copied_source[3]["def"] = target_stats["def"]
+        seq = int(next_state.get("clone_dragon_copy_seq") or 0) + 1
+        next_state["clone_dragon_copy_seq"] = seq
+        copy_events = next_state.setdefault("last_clone_dragon_copy_events", [])
+        copy_events.append(
+            {
+                "seq": seq,
+                "player": copied_source[0],
+                "source_instance_id": source_instance_id,
+                "source_zone_index": copied_source[2],
+                "target_player": copied_target[0],
+                "target_instance_id": target_instance_id,
+                "target_zone_index": copied_target[2],
+                "copied_card_id": copied_source[3]["clone_dragon_copied_card_id"],
+            }
+        )
+        if len(copy_events) > 8:
+            del copy_events[:-8]
         return next_state
 
     def copied_monster_effect_options(
@@ -1809,7 +1874,7 @@ class DuelEffectEngine:
     ) -> bool:
         return any(
             monster
-            and monster.get("card_id") == "m-naturia-rosewhip"
+            and effective_card_id(monster) == "m-naturia-rosewhip"
             and not monster.get("face_down", False)
             and not monster.get("monster_effects_negated", False)
             for monster in state["players"][opponent_of(player)]["monster_zone"]
@@ -1950,6 +2015,19 @@ class DuelEffectEngine:
             source_instance_id=source_instance_id,
         ):
             raise DuelRuleError("Đối thủ đang giới hạn kích hoạt một Lá Phép/Bẫy mỗi lượt.")
+        if (
+            source[3].get("category") in {"spell", "trap"}
+            and source[1] == "hand"
+            and effect.move_source_on_activation
+        ):
+            dest_player = opponent_of(player) if card_id == NIBELUNGS_RING_ID else player
+            if has_duplicate_spell_trap_on_field(
+                state,
+                dest_player,
+                source_card_id,
+                exclude_instance_id=source_instance_id,
+            ):
+                raise DuelRuleError("Bạn chỉ có thể đặt tối đa 1 lá Phép/Bẫy cùng tên trên sân.")
 
         targets = tuple(target_instance_ids)
         if len(set(targets)) != len(targets):
@@ -2134,7 +2212,7 @@ class DuelEffectEngine:
         # Kycoo không thể bị chọn làm mục tiêu bởi hiệu ứng quái thú Bóng Ma.
         if (
             found[1] == "monster_zone"
-            and card.get("card_id") == "m-kycoo-the-ghost-destroyer"
+            and effective_card_id(card) == "m-kycoo-the-ghost-destroyer"
             and not card.get("face_down")
             and not card.get("monster_effects_negated", False)
             and source
@@ -2148,7 +2226,7 @@ class DuelEffectEngine:
             and is_dragon_card(card)
             and any(
                 monster
-                and monster.get("card_id") == "m-lord-of-d"
+                and effective_card_id(monster) == "m-lord-of-d"
                 and not monster.get("face_down")
                 and not monster.get("monster_effects_negated", False)
                 for player in PLAYER_IDS
@@ -2315,12 +2393,36 @@ class DuelEffectEngine:
                     and not st_card.get("face_down", False)
                 ):
                     st_card["face_down"] = True
+        resolved_links = [
+            {
+                "source_instance_id": link.get("source_instance_id"),
+                "card_id": link.get("card_id"),
+                "player": link.get("player"),
+                "negated": bool(link.get("negated")),
+            }
+            for link in chain.get("links", [])
+            if link.get("source_instance_id")
+        ]
+        if resolved_links:
+            prev_seq = int((state.get("last_resolved_chain") or {}).get("seq") or 0)
+            state["last_resolved_chain"] = {
+                "seq": prev_seq + 1,
+                "links": resolved_links,
+            }
         state["chain"] = {
             "status": "closed",
             "links": [],
             "priority_player": None,
             "consecutive_passes": 0,
         }
+        post_solid_summon = state.pop("_solid_dragon_post_chain_summon", None)
+        if isinstance(post_solid_summon, Mapping):
+            from .duel_effects import complete_post_chain_solid_dragon_summon
+            complete_post_chain_solid_dragon_summon(state, post_solid_summon)
+            state["_just_resolved_solid_dragon_summon"] = True
+        elif resolved_links:
+            from .duel_effects import queue_post_chain_solid_dragon_prompt
+            queue_post_chain_solid_dragon_prompt(state, resolved_links)
         return state
 
     def _resolve_chain_link(
@@ -2673,7 +2775,7 @@ def apply_slifer_thunderforce(
             card
             for card in state["players"][slifer_player]["monster_zone"]
             if card
-            and card.get("card_id") == "m-slifer-the-sky-dragon"
+            and effective_card_id(card) == "m-slifer-the-sky-dragon"
             and not card.get("face_down", False)
             and not monster_effects_are_negated(state, card["instance_id"])
         ),

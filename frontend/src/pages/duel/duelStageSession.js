@@ -3,6 +3,13 @@ import { playCatapultTurtleFireball } from '../../renderers/catapultFireballRend
 import { playSpellCounterStream } from '../../renderers/spellCounterRenderer.js';
 import { playKuribohLifeShieldBeam, playKuribohLifeShieldBreak } from '../../renderers/kuribohLifeShieldRenderer.js';
 import { playMonsterRebornRevival } from '../../renderers/monsterRebornRenderer.js';
+import { prepareDangerousMachineType6Motion } from '../../renderers/dangerousMachineRenderer.js';
+import { playSolidDragonBlueBeamMotion } from '../../renderers/solidDragonBeamRenderer.js';
+import { playThousandKnivesMotion } from '../../renderers/thousandKnivesRenderer.js';
+import { playDarkBurningMagicMotion } from '../../renderers/darkBurningMagicRenderer.js';
+import { playCloneDragonMorphMotion } from '../../renderers/cloneDragonRenderer.js';
+import { playBurstStreamMotion } from '../../renderers/burstStreamRenderer.js';
+import { warmupCardShatter3dRenderer } from '../../renderers/cardShatter3dRenderer.js';
 import { getDuelCardArtwork } from './duelCardArt.js';
 import { EQUIP_SPELL_CARD_IDS } from './duelTargetDrag.js';
 import {
@@ -17,6 +24,7 @@ import {
   getDrawSequenceDuration,
   createDuelHandReturnMotion,
   playDuelFieldToHandReturnMotion,
+  playDuelFieldCardReturnToDeckMotion,
   playDuelGraveToHandMotion,
   playDuelControlTransferMotion,
   playDuelCounterbalanceMotion,
@@ -66,7 +74,9 @@ import {
   stageChaosEmperorPreTriggerResolution,
   stageRingOfDefensePreTriggerResolution,
   applySliferTriggerStatReduction,
-  buildCyberJarPresentationStages
+  buildCyberJarPresentationStages,
+  detectDeferredBondSetCards,
+  holdDeferredBondSetCards
 } from './duelApi.js';
 import { FLIP_ACTIVATION_MONSTER_IDS } from './duelConstantsAndReducer.js';
 
@@ -89,6 +99,7 @@ export function createDuelStageSession({
     holdUnseenRebornEntities,
     isOrichalcosActiveInGame,
     lastHandledBlackLusterSeqRef,
+    lastHandledHandRevealSeqRef,
     lastHandledCatapultSeqRef,
     lastHandledGiantGermSeqRef,
     lastHandledKunaiChainSeqRef,
@@ -105,6 +116,15 @@ export function createDuelStageSession({
     lastHandledLifeShieldBreakSeqRef,
     lastHandledMobiusSeqRef,
     lastHandledNibelungDrawSeqRef,
+    lastHandledDangerousMachineSeqRef,
+    lastHandledStandbyLpSeqRef,
+    lastHandledRykoAutoSeqRef,
+    lastHandledThousandKnivesSeqRef,
+    lastHandledDarkBurningMagicSeqRef,
+    lastHandledCloneDragonCopySeqRef,
+    lastHandledBurstStreamSeqRef,
+    lastHandledSolidDragonNegateSeqRef,
+    lastHandledSolidDragonReturnSeqRef,
     lastHandledRebornSeqRef,
     lastHandledRingOfDefenseSeqRef,
     lastHandledRobbinGoblinSeqRef,
@@ -132,6 +152,7 @@ export function createDuelStageSession({
     setKuribohLifeShieldImpactKey,
     setKuribohLifeShieldLayerActive,
     setNibelungGlowingIds = () => {},
+    setRevealedOppHandCard = () => {},
     setScarecrowAttackLockChains,
     setTransientAttackLockChains,
     setTransientKuribohShield,
@@ -176,7 +197,8 @@ export function createDuelStageSession({
           's-card-of-sanctity',
           's-card-destruction',
           's-graceful-charity',
-          's-dice-of-destiny'
+          's-dice-of-destiny',
+          's-soul-release'
         ].includes(cardId);
     };
     const findTrapZoneElement = (side, index) => boardRef.current
@@ -395,11 +417,25 @@ export function createDuelStageSession({
       } = {}
     ) => {
       if (!previousGame?.field || !nextGame?.field) return previousGame;
+      const resolvedChainLinks = (
+        nextGame?.lastResolvedChain?.seq
+        && nextGame.lastResolvedChain.seq > Number(previousGame?.lastResolvedChain?.seq || 0)
+        && Array.isArray(nextGame.lastResolvedChain.links)
+      )
+        ? nextGame.lastResolvedChain.links
+        : [];
+      const chainOrderById = new Map();
+      resolvedChainLinks.forEach((link, idx) => {
+        if (link?.sourceInstanceId && !chainOrderById.has(link.sourceInstanceId)) {
+          chainOrderById.set(link.sourceInstanceId, idx);
+        }
+      });
       const effectiveActivatedIds = new Set(
         [
           ...(activatedSourceIds || []),
           ...(previousGame.chain?.links || []).map((link) => link?.source_instance_id),
-          ...(nextGame.chain?.links || []).map((link) => link?.source_instance_id)
+          ...(nextGame.chain?.links || []).map((link) => link?.source_instance_id),
+          ...resolvedChainLinks.map((link) => link?.sourceInstanceId)
         ].filter((id) => typeof id === 'string' && id)
       );
       const excludedIds = new Set(
@@ -430,7 +466,7 @@ export function createDuelStageSession({
               || allowGraveTrapFlip
             )
           );
-          const resolvedCard = currentFieldCard && !currentFieldCard.faceDown
+          const resolvedCard = currentFieldCard && !currentFieldCard.faceDown && !excludedIds.has(previousCard.instance_id)
             ? currentFieldCard
             : graveOrBanishedCard && canFlipFromGrave
               ? graveOrBanishedCard
@@ -451,6 +487,17 @@ export function createDuelStageSession({
         });
       }
       if (!trapTransitions.length) return previousGame;
+      if (chainOrderById.size > 0) {
+        trapTransitions.sort((a, b) => {
+          const orderA = chainOrderById.has(a.card.instance_id)
+            ? chainOrderById.get(a.card.instance_id)
+            : Number.MAX_SAFE_INTEGER;
+          const orderB = chainOrderById.has(b.card.instance_id)
+            ? chainOrderById.get(b.card.instance_id)
+            : Number.MAX_SAFE_INTEGER;
+          return orderA - orderB;
+        });
+      }
 
       let currentStageGame = previousGame;
       for (const { side, index, card, shouldAnimate } of trapTransitions) {
@@ -700,10 +747,14 @@ export function createDuelStageSession({
         }
         if (card && sourceZone) {
           const liveDisplayed = getDisplayedGame();
+          const isDomFaceDown = Boolean(sourceZone?.classList?.contains('card--back'));
           const wasFaceDownSpellTrap = matchedKind === 'st'
             && matchedIndex >= 0
             && isSpellOrTrapCard(card)
-            && Boolean(liveDisplayed?.field?.[matchedSide]?.st?.[matchedIndex]?.faceDown);
+            && (
+              Boolean(liveDisplayed?.field?.[matchedSide]?.st?.[matchedIndex]?.faceDown)
+              || isDomFaceDown
+            );
           if (wasFaceDownSpellTrap && !animatedTrapFlipIds.has(sourceId)) {
             animatedTrapFlipIds.add(sourceId);
             let committed = false;
@@ -742,7 +793,7 @@ export function createDuelStageSession({
               commitRevealedTrap();
               setTrapFlippingIds((prev) => prev.filter((id) => id !== sourceId));
             }
-          } else if (link.player === 'ai') {
+          } else if (link.player === 'ai' && !animatedTrapFlipIds.has(sourceId) && !isDomFaceDown) {
             dispatch({
               type: 'serverLog',
               message: `Đối thủ kích hoạt <b>${card.name || link.card_id}</b> nối vào Chain.`
@@ -1405,6 +1456,7 @@ export function createDuelStageSession({
               ? { ...card, cannot_attack_turn: targetGame?.turnCount ?? workingGame?.turnCount }
               : card
           ));
+          const isGraveDest = trigger.destination === 'graveyard';
           const afterBanish = {
             ...workingGame,
             busy: true,
@@ -1415,14 +1467,27 @@ export function createDuelStageSession({
                 ? { [srcSide]: { ...workingGame.field[srcSide], mon: nextSrcMon } }
                 : {})
             },
-            banished: {
-              ...workingGame.banished,
-              [side]: appendRemovedCardFromFinal(
-                workingGame.banished?.[side] || [],
-                targetGame?.banished?.[side],
-                trigger.targetInstanceId
-              )
-            }
+            ...(isGraveDest
+              ? {
+                  grave: {
+                    ...workingGame.grave,
+                    [side]: appendRemovedCardFromFinal(
+                      workingGame.grave?.[side] || [],
+                      targetGame?.grave?.[side],
+                      trigger.targetInstanceId
+                    )
+                  }
+                }
+              : {
+                  banished: {
+                    ...workingGame.banished,
+                    [side]: appendRemovedCardFromFinal(
+                      workingGame.banished?.[side] || [],
+                      targetGame?.banished?.[side],
+                      trigger.targetInstanceId
+                    )
+                  }
+                })
           };
           syncDisplayedGame(afterBanish);
           workingGame = afterBanish;
@@ -2358,8 +2423,9 @@ export function createDuelStageSession({
       });
     };
 
-    const stagePreNewEffects = (targetGame, currentDisplayedGame) => {
-      if (!targetGame?.field) return targetGame;
+    const stagePreNewEffects = (rawTargetGame, currentDisplayedGame) => {
+      if (!rawTargetGame?.field) return rawTargetGame;
+      const targetGame = preservePendingRobbinGoblinDiscards(rawTargetGame);
       const unseenReborn = (targetGame.lastRebornEvents || [])
         .filter((entry) => entry?.seq > lastHandledRebornSeqRef.current)
         .sort((a, b) => a.seq - b.seq);
@@ -2372,10 +2438,61 @@ export function createDuelStageSession({
       const unseenKunaiChains = (targetGame.lastKunaiChainEvents || [])
         .filter((entry) => entry?.seq > (lastHandledKunaiChainSeqRef?.current || 0))
         .sort((a, b) => a.seq - b.seq);
-      if (!unseenReborn.length && !unseenCounters.length && !unseenGiantGerms.length && !unseenKunaiChains.length) return targetGame;
+      const unseenDangerousMachines = (targetGame.lastDangerousMachineEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledDangerousMachineSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      const unseenStandbyLps = (targetGame.lastStandbyLpEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledStandbyLpSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      const unseenRykoAutos = (targetGame.lastRykoAutoEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledRykoAutoSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      const unseenThousandKnives = (targetGame.lastThousandKnivesEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledThousandKnivesSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      const unseenDarkBurningMagic = (targetGame.lastDarkBurningMagicEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledDarkBurningMagicSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      const unseenCloneDragonCopies = (targetGame.lastCloneDragonCopyEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledCloneDragonCopySeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      const unseenBurstStreams = (targetGame.lastBurstStreamEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledBurstStreamSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      const unseenSolidDragonReturns = (targetGame.lastSolidDragonReturnEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledSolidDragonReturnSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      if (
+        !unseenReborn.length
+        && !unseenCounters.length
+        && !unseenGiantGerms.length
+        && !unseenKunaiChains.length
+        && !unseenDangerousMachines.length
+        && !unseenStandbyLps.length
+        && !unseenRykoAutos.length
+        && !unseenThousandKnives.length
+        && !unseenDarkBurningMagic.length
+        && !unseenCloneDragonCopies.length
+        && !unseenBurstStreams.length
+        && !unseenSolidDragonReturns.length
+      ) return targetGame;
 
       const nextLp = targetGame.lp ? { ...targetGame.lp } : undefined;
       const nextDeckCount = targetGame.deckCount ? { ...targetGame.deckCount } : undefined;
+      const nextHand = targetGame.hand
+        ? {
+            ...targetGame.hand,
+            me: (targetGame.hand.me || []).slice(),
+            opp: (targetGame.hand.opp || []).slice()
+          }
+        : undefined;
+      const nextDeck = targetGame.deck
+        ? {
+            ...targetGame.deck,
+            me: (targetGame.deck.me || []).slice(),
+            opp: (targetGame.deck.opp || []).slice()
+          }
+        : undefined;
       let holdOverForGiantGerm = false;
 
       const nextField = {
@@ -2550,10 +2667,318 @@ export function createDuelStageSession({
         }
       });
 
+      unseenDangerousMachines.forEach((ev) => {
+        const oppSide = ev.side === 'me' ? 'opp' : 'me';
+        const affectedSet = new Set(ev.affectedInstanceIds || []);
+        if (ev.outcome === 'mill' && affectedSet.size) {
+          if (nextGrave?.[oppSide]) {
+            const removed = nextGrave[oppSide].filter((c) => c && affectedSet.has(c.instance_id));
+            nextGrave[oppSide] = nextGrave[oppSide].filter((c) => !c || !affectedSet.has(c.instance_id));
+            if (nextDeck?.[oppSide] && removed.length) {
+              nextDeck[oppSide].push(...removed);
+            }
+            if (nextDeckCount && typeof nextDeckCount[oppSide] === 'number') {
+              nextDeckCount[oppSide] += removed.length;
+            }
+          }
+        } else if (ev.outcome === 'discard' && affectedSet.size) {
+          if (nextGrave?.[oppSide]) {
+            const removed = nextGrave[oppSide].filter((c) => c && affectedSet.has(c.instance_id));
+            nextGrave[oppSide] = nextGrave[oppSide].filter((c) => !c || !affectedSet.has(c.instance_id));
+            if (nextHand?.[oppSide] && removed.length) {
+              if (oppSide === 'me') {
+                nextHand.me.push(...removed);
+              } else {
+                for (let k = 0; k < removed.length; k += 1) {
+                  nextHand.opp.push({ id: `opp-hand-hold-${ev.seq}-${k}`, faceDown: true });
+                }
+              }
+            }
+          }
+        } else if (ev.outcome === 'draw_self') {
+          const drawSide = ev.side;
+          const count = Math.max(affectedSet.size, 2);
+          if (nextHand?.[drawSide]) {
+            if (drawSide === 'me' && affectedSet.size) {
+              nextHand.me = nextHand.me.filter((c) => !c || !affectedSet.has(c.instance_id));
+            } else {
+              nextHand[drawSide] = nextHand[drawSide].slice(0, Math.max(0, nextHand[drawSide].length - count));
+            }
+          }
+          if (nextDeck?.[drawSide]) {
+            for (let k = 0; k < count; k += 1) {
+              nextDeck[drawSide].push({ id: `${drawSide}-deck-hold-${ev.seq}-${k}`, faceDown: true });
+            }
+          }
+          if (nextDeckCount && typeof nextDeckCount[drawSide] === 'number') {
+            nextDeckCount[drawSide] += count;
+          }
+        } else if (ev.outcome === 'draw_opp') {
+          const count = Math.max(affectedSet.size, 1);
+          if (nextHand?.[oppSide]) {
+            if (oppSide === 'me' && affectedSet.size) {
+              nextHand.me = nextHand.me.filter((c) => !c || !affectedSet.has(c.instance_id));
+            } else {
+              nextHand[oppSide] = nextHand[oppSide].slice(0, Math.max(0, nextHand[oppSide].length - count));
+            }
+          }
+          if (nextDeck?.[oppSide]) {
+            for (let k = 0; k < count; k += 1) {
+              nextDeck[oppSide].push({ id: `${oppSide}-deck-hold-${ev.seq}-${k}`, faceDown: true });
+            }
+          }
+          if (nextDeckCount && typeof nextDeckCount[oppSide] === 'number') {
+            nextDeckCount[oppSide] += count;
+          }
+        } else if (
+          (ev.outcome === 'destroy_monster' || ev.outcome === 'destroy_spell_trap')
+          && ev.affectedZoneKind
+          && Number.isInteger(ev.affectedZoneIndex)
+          && affectedSet.size
+        ) {
+          const prevZoneList = currentDisplayedGame?.field?.[oppSide]?.[ev.affectedZoneKind];
+          const prevCard = prevZoneList?.[ev.affectedZoneIndex] || null;
+          if (prevCard && affectedSet.has(prevCard.instance_id)) {
+            if (ev.affectedZoneKind === 'fieldZone') {
+              nextField[oppSide] = {
+                ...nextField[oppSide],
+                fieldZone: [prevCard]
+              };
+            } else if (nextField[oppSide]?.[ev.affectedZoneKind]) {
+              nextField[oppSide][ev.affectedZoneKind][ev.affectedZoneIndex] = prevCard;
+            }
+            if (nextGrave?.[oppSide]) {
+              nextGrave[oppSide] = nextGrave[oppSide].filter((c) => !c || !affectedSet.has(c.instance_id));
+            }
+          }
+        }
+      });
+
+      // Giữ nguyên LP trước khi Người Đá Dung Nham / Mưa Ân Huệ phát sáng trong Giai đoạn Chờ
+      unseenStandbyLps.forEach((ev) => {
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        if (nextLp && ev.lpBefore != null) {
+          nextLp[ownerSide] = currentDisplayedGame?.lp?.[ownerSide] ?? ev.lpBefore;
+        }
+        if (targetGame.over && !currentDisplayedGame?.over && !targetGame.exodiaWinner) {
+          holdOverForGiantGerm = true;
+        }
+      });
+
+      // Giữ nguyên toàn bộ bài bị Năng Lượng Hủy Diệt phá hủy + lá Phép nguồn trên sân để bắn tia 3D trước khi nổ đồng loạt
+      unseenDarkBurningMagic.forEach((ev) => {
+        const oppSide = ev.targetSide === 'me' ? 'me' : 'opp';
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        const allDestroyedIds = new Set([
+          ...(ev.destroyedMonsterIds || []),
+          ...(ev.destroyedStIds || []),
+          ...(ev.destroyedFieldIds || [])
+        ]);
+        ['mon', 'st', 'fieldZone'].forEach((zoneKey) => {
+          const prevList = currentDisplayedGame?.field?.[oppSide]?.[zoneKey] || [];
+          const nextList = nextField[oppSide]?.[zoneKey];
+          if (!Array.isArray(nextList)) return;
+          prevList.forEach((prevCard, idx) => {
+            if (prevCard?.instance_id && allDestroyedIds.has(prevCard.instance_id) && !nextList[idx]) {
+              nextList[idx] = { ...prevCard, _motion: undefined };
+            }
+          });
+        });
+        if (nextGrave?.[oppSide] && allDestroyedIds.size) {
+          nextGrave[oppSide] = nextGrave[oppSide].filter((c) => !c || !allDestroyedIds.has(c.instance_id));
+        }
+        if (nextField[ownerSide]?.mon) {
+          const prevOwnerMon = currentDisplayedGame?.field?.[ownerSide]?.mon || [];
+          nextField[ownerSide].mon = nextField[ownerSide].mon.map((card) => {
+            if (!card?.instance_id) return card;
+            const prevMon = prevOwnerMon.find((c) => c?.instance_id === card.instance_id);
+            if (!prevMon) return card;
+            return { ...card, atk: prevMon.atk, def: prevMon.def };
+          });
+        }
+        if (nextField[ownerSide]?.st) {
+          const prevSt = currentDisplayedGame?.field?.[ownerSide]?.st || [];
+          prevSt.forEach((prevStCard, stIdx) => {
+            if (!prevStCard?.instance_id || nextField[ownerSide].st[stIdx]) return;
+            const attachedId = prevStCard.target_instance_id || prevStCard.equipped_to;
+            if (
+              prevStCard.instance_id === ev.sourceInstanceId
+              || (attachedId && allDestroyedIds.has(attachedId))
+            ) {
+              nextField[ownerSide].st[stIdx] = { ...prevStCard, _motion: undefined };
+              if (nextGrave?.[ownerSide]) {
+                nextGrave[ownerSide] = nextGrave[ownerSide].filter(
+                  (c) => !c || c.instance_id !== prevStCard.instance_id
+                );
+              }
+            }
+          });
+        }
+      });
+
+      // Giữ nguyên quái thú địch, lá Khóa gắn lên chúng và lá Đạn Pháo Rồng Trắng để bắn Tia Sáng Xanh Hủy Diệt 3D trước khi nổ
+      unseenBurstStreams.forEach((ev) => {
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        const oppSide = ev.targetSide === 'me' ? 'me' : 'opp';
+        const destroyedSet = new Set(ev.destroyedMonsterIds || []);
+        const prevOppMon = currentDisplayedGame?.field?.[oppSide]?.mon || [];
+        if (nextField[oppSide]?.mon) {
+          prevOppMon.forEach((prevCard, idx) => {
+            if (!prevCard?.instance_id || !destroyedSet.has(prevCard.instance_id)) return;
+            if (!nextField[oppSide].mon[idx]) {
+              nextField[oppSide].mon[idx] = { ...prevCard, _motion: undefined };
+              if (nextGrave?.[oppSide]) {
+                nextGrave[oppSide] = nextGrave[oppSide].filter((c) => !c || c.instance_id !== prevCard.instance_id);
+              }
+            }
+          });
+        }
+        // Giữ nguyên trạng thái chưa khóa tấn công của Rồng Trắng Mắt Xanh trước khi bắn
+        const prevOwnerMon = currentDisplayedGame?.field?.[ownerSide]?.mon || [];
+        if (nextField[ownerSide]?.mon) {
+          nextField[ownerSide].mon = nextField[ownerSide].mon.map((monCard) => {
+            if (!monCard?.instance_id) return monCard;
+            const prevMon = prevOwnerMon.find((c) => c?.instance_id === monCard.instance_id);
+            return prevMon ? { ...monCard, cannotAttackTurn: prevMon.cannotAttackTurn } : monCard;
+          });
+        }
+        if (nextField[ownerSide]?.st) {
+          const prevOwnerSt = currentDisplayedGame?.field?.[ownerSide]?.st || [];
+          prevOwnerSt.forEach((prevStCard, idx) => {
+            if (!prevStCard?.instance_id) return;
+            const attachedId = prevStCard.target_instance_id || prevStCard.equipped_to;
+            const shouldHold = prevStCard.instance_id === ev.sourceInstanceId
+              || (attachedId && destroyedSet.has(attachedId));
+            if (shouldHold && !nextField[ownerSide].st[idx]) {
+              nextField[ownerSide].st[idx] = { ...prevStCard, _motion: undefined };
+              if (nextGrave?.[ownerSide]) {
+                nextGrave[ownerSide] = nextGrave[ownerSide].filter((c) => !c || c.instance_id !== prevStCard.instance_id);
+              }
+            }
+          });
+        }
+      });
+
+      // Giữ nguyên hình dạng gốc của Rồng Vô Tính trước khi chiếu tia sáng và biến đổi 3D
+      unseenCloneDragonCopies.forEach((ev) => {
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        const prevMonList = currentDisplayedGame?.field?.[ownerSide]?.mon || [];
+        const prevClone = prevMonList.find((c) => c?.instance_id === ev.sourceInstanceId)
+          || (ev.sourceZoneIndex >= 0 ? prevMonList[ev.sourceZoneIndex] : null);
+        if (prevClone && nextField[ownerSide]?.mon) {
+          const targetIdx = nextField[ownerSide].mon.findIndex(
+            (c) => c?.instance_id === ev.sourceInstanceId
+          );
+          if (targetIdx >= 0) {
+            nextField[ownerSide].mon[targetIdx] = { ...prevClone, _motion: undefined };
+          }
+        }
+      });
+
+      // Giữ nguyên mục tiêu của Ngàn Lưỡi Dao Găm trên sân để phóng hàng ngàn lưỡi dao 3D trước khi nổ
+      unseenThousandKnives.forEach((ev) => {
+        const oppSide = ev.targetSide === 'me' ? 'me' : 'opp';
+        const zoneIdx = ev.targetZoneIndex;
+        const prevTarget = currentDisplayedGame?.field?.[oppSide]?.mon?.[zoneIdx]
+          || (currentDisplayedGame?.field?.[oppSide]?.mon || []).find(
+            (c) => c?.instance_id === ev.targetInstanceId
+          );
+        if (prevTarget && nextField[oppSide]?.mon && zoneIdx >= 0 && zoneIdx < nextField[oppSide].mon.length) {
+          nextField[oppSide].mon[zoneIdx] = { ...prevTarget, _motion: undefined };
+          if (nextGrave?.[oppSide]) {
+            nextGrave[oppSide] = nextGrave[oppSide].filter((c) => !c || c.instance_id !== ev.targetInstanceId);
+          }
+        }
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        if (ev.sourceInstanceId && nextField[ownerSide]?.st) {
+          const prevStList = currentDisplayedGame?.field?.[ownerSide]?.st || [];
+          const prevSpellIdx = prevStList.findIndex((c) => c?.instance_id === ev.sourceInstanceId);
+          if (prevSpellIdx >= 0 && !nextField[ownerSide].st[prevSpellIdx]) {
+            nextField[ownerSide].st[prevSpellIdx] = { ...prevStList[prevSpellIdx], _motion: undefined };
+            if (nextGrave?.[ownerSide]) {
+              nextGrave[ownerSide] = nextGrave[ownerSide].filter((c) => !c || c.instance_id !== ev.sourceInstanceId);
+            }
+          }
+        }
+      });
+
+      // Giữ nguyên mục tiêu duy nhất bị Ryko tự động phá hủy + 3 lá mill để chạy đúng trình tự:
+      // Ryko triệu hồi xong -> phát sáng -> phát nổ lá đối thủ -> gửi lần lượt 3 lá vào Mộ
+      unseenRykoAutos.forEach((ev) => {
+        const oppSide = ev.targetSide === 'me' ? 'me' : 'opp';
+        const zoneKind = ev.targetZoneKind === 'field' ? 'fieldZone' : (ev.targetZoneKind === 'st' ? 'st' : 'mon');
+        const zoneIdx = ev.targetZoneKind === 'field' ? 0 : ev.targetZoneIndex;
+        const prevTarget = currentDisplayedGame?.field?.[oppSide]?.[zoneKind]?.[zoneIdx];
+        if (prevTarget && prevTarget.instance_id === ev.targetInstanceId && nextField[oppSide]?.[zoneKind]) {
+          nextField[oppSide][zoneKind][zoneIdx] = { ...prevTarget, _motion: undefined };
+          if (nextGrave?.[oppSide]) {
+            nextGrave[oppSide] = nextGrave[oppSide].filter((c) => !c || c.instance_id !== ev.targetInstanceId);
+          }
+        }
+        const millEvents = getMillEventsBetweenStages(currentDisplayedGame, targetGame)
+          .filter((m) => m.side === oppSide);
+        if (millEvents.length && nextGrave?.[oppSide]) {
+          const heldMillIds = new Set(millEvents.map((m) => m.card?.instance_id).filter(Boolean));
+          nextGrave[oppSide] = nextGrave[oppSide].filter((c) => !c || !heldMillIds.has(c.instance_id));
+          if (nextDeckCount && Number.isFinite(currentDisplayedGame?.deckCount?.[oppSide])) {
+            nextDeckCount[oppSide] = currentDisplayedGame.deckCount[oppSide];
+          }
+          if (nextDeck?.[oppSide] && Array.isArray(currentDisplayedGame?.deck?.[oppSide])) {
+            nextDeck[oppSide] = currentDisplayedGame.deck[oppSide].slice();
+          }
+        }
+      });
+
+      // Giữ nguyên lá Rồng Trắng Mắt Xanh Thể Rắn (và các lá bị phá hủy trước đó nếu afterDestruction=true) trên sân
+      // cho tới khi animation theo đúng trình tự chạy xong (đồng bộ cả 2 màn hình PvP & AI)
+      if (targetGame?.chain?.status !== 'open') {
+        unseenSolidDragonReturns.forEach((ev) => {
+          const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+          const oppSide = ownerSide === 'me' ? 'opp' : 'me';
+          const slotIdx = Number.isInteger(ev.sourceZoneIndex) ? ev.sourceZoneIndex : 0;
+          const prevCard = currentDisplayedGame?.field?.[ownerSide]?.mon?.[slotIdx] || ev.card;
+          if (prevCard && nextField[ownerSide]?.mon) {
+            nextField[ownerSide].mon[slotIdx] = { ...prevCard, _motion: undefined };
+          }
+          if (ev.afterDestruction && currentDisplayedGame?.field) {
+            const targetOwnerGraveIds = new Set(
+              (targetGame?.grave?.[ownerSide] || []).map((c) => c?.instance_id).filter(Boolean)
+            );
+            const targetOppGraveIds = new Set(
+              (targetGame?.grave?.[oppSide] || []).map((c) => c?.instance_id).filter(Boolean)
+            );
+            const heldOwnerIds = new Set();
+            (currentDisplayedGame.field[ownerSide]?.mon || []).forEach((c, idx) => {
+              if (!c?.instance_id || c.instance_id === ev.sourceInstanceId) return;
+              if (targetOwnerGraveIds.has(c.instance_id) && nextField[ownerSide]?.mon) {
+                nextField[ownerSide].mon[idx] = { ...c, _motion: undefined };
+                heldOwnerIds.add(c.instance_id);
+              }
+            });
+            const heldOppIds = new Set();
+            (currentDisplayedGame.field[oppSide]?.st || []).forEach((c, idx) => {
+              if (!c?.instance_id) return;
+              if (targetOppGraveIds.has(c.instance_id) && nextField[oppSide]?.st) {
+                nextField[oppSide].st[idx] = { ...c, _motion: undefined };
+                heldOppIds.add(c.instance_id);
+              }
+            });
+            if (heldOwnerIds.size && nextGrave?.[ownerSide]) {
+              nextGrave[ownerSide] = nextGrave[ownerSide].filter((c) => !c || !heldOwnerIds.has(c.instance_id));
+            }
+            if (heldOppIds.size && nextGrave?.[oppSide]) {
+              nextGrave[oppSide] = nextGrave[oppSide].filter((c) => !c || !heldOppIds.has(c.instance_id));
+            }
+          }
+        });
+      }
+
       return {
         ...targetGame,
         busy: true,
         field: nextField,
+        ...(nextHand ? { hand: nextHand } : {}),
+        ...(nextDeck ? { deck: nextDeck } : {}),
         ...(nextLp ? { lp: nextLp } : {}),
         ...(nextDeckCount ? { deckCount: nextDeckCount } : {}),
         ...(holdOverForGiantGerm ? { over: false, winner: null } : {}),
@@ -3458,12 +3883,1392 @@ export function createDuelStageSession({
       return flipped;
     };
 
+    const playPendingStandbyLpEvents = async (targetGame, currentDisplayedGame) => {
+      const events = (targetGame?.lastStandbyLpEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledStandbyLpSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      if (!events.length) return currentDisplayedGame;
+
+      if (lastHandledStandbyLpSeqRef) {
+        lastHandledStandbyLpSeqRef.current = Math.max(
+          lastHandledStandbyLpSeqRef.current,
+          ...events.map((entry) => entry.seq)
+        );
+      }
+
+      let workingGame = currentDisplayedGame || targetGame;
+      for (const ev of events) {
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        const listKey = ev.zoneKind === 'mon' ? 'mon' : 'st';
+        const cards = workingGame?.field?.[ownerSide]?.[listKey] || [];
+        const foundIdx = ev.sourceInstanceId
+          ? cards.findIndex((c) => c?.instance_id === ev.sourceInstanceId)
+          : -1;
+        const zoneIdx = foundIdx >= 0 ? foundIdx : ev.zoneIndex;
+        const zoneEl = zoneIdx >= 0
+          ? boardRef.current?.querySelector(`[data-zone="${ownerSide}-${listKey}-${zoneIdx}"]`)
+          : null;
+        if (zoneEl) {
+          try {
+            await playDuelEffectActivationGlow(zoneEl, 520);
+          } catch (error) {
+            console.error('Không thể phát sáng hiệu ứng Giai đoạn Chờ:', error);
+          }
+        }
+        const nextLpVal = ev.lpAfter != null
+          ? ev.lpAfter
+          : Math.max(0, (workingGame?.lp?.[ownerSide] ?? 0) + (ev.lpDelta || 0));
+        const lpUpdatedGame = {
+          ...workingGame,
+          busy: true,
+          lp: {
+            ...(workingGame?.lp || targetGame?.lp || {}),
+            [ownerSide]: nextLpVal
+          },
+          ...(nextLpVal <= 0 && targetGame?.over ? { over: true, winner: targetGame.winner } : {})
+        };
+        syncDisplayedGame(lpUpdatedGame);
+        workingGame = lpUpdatedGame;
+        await new Promise((resolve) => window.setTimeout(resolve, 460));
+      }
+      return workingGame;
+    };
+
+    const playPendingRykoAutoEvents = async (targetGame, currentDisplayedGame) => {
+      const events = (targetGame?.lastRykoAutoEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledRykoAutoSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      if (!events.length) return currentDisplayedGame;
+
+      if (lastHandledRykoAutoSeqRef) {
+        lastHandledRykoAutoSeqRef.current = Math.max(
+          lastHandledRykoAutoSeqRef.current,
+          ...events.map((entry) => entry.seq)
+        );
+      }
+
+      let workingGame = currentDisplayedGame || targetGame;
+      for (const ev of events) {
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        const oppSide = ev.targetSide === 'me' ? 'me' : 'opp';
+        const ownerMon = workingGame?.field?.[ownerSide]?.mon || [];
+        const foundRykoIdx = ev.sourceInstanceId
+          ? ownerMon.findIndex((c) => c?.instance_id === ev.sourceInstanceId)
+          : -1;
+        const rykoSlot = foundRykoIdx >= 0 ? foundRykoIdx : ev.sourceZoneIndex;
+        // Chờ animation triệu hồi Ryko hoàn tất rồi mới phát sáng
+        await new Promise((resolve) => window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 120));
+
+        const rykoZoneEl = rykoSlot >= 0
+          ? boardRef.current?.querySelector(`[data-zone="${ownerSide}-mon-${rykoSlot}"]`)
+          : null;
+        if (rykoZoneEl) {
+          try {
+            await playDuelEffectActivationGlow(rykoZoneEl, 520);
+          } catch (error) {
+            console.error('Không thể phát sáng Ryko:', error);
+          }
+        }
+
+        // Phát nổ lá duy nhất trên sân đối thủ
+        const zoneKind = ev.targetZoneKind === 'field' ? 'fieldZone' : (ev.targetZoneKind === 'st' ? 'st' : 'mon');
+        const zoneAttr = ev.targetZoneKind === 'field' ? 'field' : (ev.targetZoneKind === 'st' ? 'st' : 'mon');
+        const zoneIdx = ev.targetZoneKind === 'field' ? 0 : ev.targetZoneIndex;
+        const targetZoneEl = boardRef.current?.querySelector(`[data-zone="${oppSide}-${zoneAttr}-${zoneIdx}"]`);
+        const targetCard = workingGame?.field?.[oppSide]?.[zoneKind]?.[zoneIdx];
+        if (targetZoneEl && targetCard) {
+          setBurstingDestructionIds([targetCard.instance_id]);
+          try {
+            await playDuelDestructionMotion({
+              destroyedZones: [targetZoneEl],
+              board: boardRef.current
+            });
+          } catch (error) {
+            console.error('Không thể phát nổ mục tiêu của Ryko:', error);
+          }
+          setBurstingDestructionIds([]);
+          setDestroyedFieldIds([]);
+
+          const updatedZoneList = (workingGame.field[oppSide][zoneKind] || []).map((c, idx) => (
+            (c?.instance_id === targetCard.instance_id || idx === zoneIdx) ? null : c
+          ));
+          const revealedRykoTarget = (targetGame?.grave?.[oppSide] || []).find(
+            (c) => c?.instance_id === targetCard.instance_id
+          ) || targetCard;
+          const existingOppGraveIds = new Set((workingGame.grave?.[oppSide] || []).map((c) => c?.instance_id));
+          const afterDestroyGame = {
+            ...workingGame,
+            busy: true,
+            field: {
+              ...workingGame.field,
+              [oppSide]: {
+                ...workingGame.field[oppSide],
+                [zoneKind]: updatedZoneList
+              }
+            },
+            grave: {
+              ...workingGame.grave,
+              [oppSide]: [
+                ...(workingGame.grave?.[oppSide] || []),
+                ...(!existingOppGraveIds.has(revealedRykoTarget.instance_id)
+                  ? [{ ...revealedRykoTarget, faceDown: false }]
+                  : [])
+              ]
+            }
+          };
+          syncDisplayedGame(afterDestroyGame);
+          workingGame = afterDestroyGame;
+          await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+        }
+
+        // Sau khi mục tiêu phát nổ vào Mộ, gửi lần lượt 3 lá trên cùng Bộ bài đối thủ vào Mộ (cập nhật ngay từng lá)
+        const millEvents = getMillEventsBetweenStages(workingGame, targetGame)
+          .filter((m) => m.side === oppSide && m.card?.instance_id !== ev.targetInstanceId);
+        for (const millEvent of millEvents) {
+          try {
+            await playDuelSingleMillCardMotion(oppSide, DUEL_MILL_DURATION_MS);
+          } catch {
+            // bỏ qua lỗi animation mill
+          }
+          workingGame = applySingleMilledCard(workingGame, millEvent);
+          syncDisplayedGame({ ...workingGame, busy: true });
+        }
+      }
+      return workingGame;
+    };
+
+    if (typeof window !== 'undefined' && !window.__duel3dShatterWarmupScheduled) {
+      window.__duel3dShatterWarmupScheduled = true;
+      // Chỉ pre-warm hiệu ứng nổ bài 3D (trận nào cũng dùng) sau khi rút xong 5 lá mở màn
+      window.setTimeout(() => {
+        const run = () => { warmupCardShatter3dRenderer().catch(() => {}); };
+        if (typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(run, { timeout: 2000 });
+        } else {
+          run();
+        }
+      }, 2500);
+    }
+    const playPendingThousandKnivesEvents = async (targetGame, currentDisplayedGame) => {
+      const events = (targetGame?.lastThousandKnivesEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledThousandKnivesSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      if (!events.length) return currentDisplayedGame;
+
+      if (lastHandledThousandKnivesSeqRef) {
+        lastHandledThousandKnivesSeqRef.current = Math.max(
+          lastHandledThousandKnivesSeqRef.current,
+          ...events.map((entry) => entry.seq)
+        );
+      }
+
+      let workingGame = currentDisplayedGame || targetGame;
+      for (const ev of events) {
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        const oppSide = ev.targetSide === 'me' ? 'me' : 'opp';
+        const oppMon = workingGame?.field?.[oppSide]?.mon || [];
+        const foundIdx = ev.targetInstanceId
+          ? oppMon.findIndex((c) => c?.instance_id === ev.targetInstanceId)
+          : -1;
+        const zoneIdx = foundIdx >= 0 ? foundIdx : ev.targetZoneIndex;
+        const targetCard = oppMon[zoneIdx] || null;
+        const targetZoneEl = zoneIdx >= 0
+          ? boardRef.current?.querySelector(`[data-zone="${oppSide}-mon-${zoneIdx}"]`)
+          : null;
+
+        const ownerSt = workingGame?.field?.[ownerSide]?.st || [];
+        const sourceStIdx = ev.sourceInstanceId
+          ? ownerSt.findIndex((c) => c?.instance_id === ev.sourceInstanceId)
+          : -1;
+        const sourceZoneEl = sourceStIdx >= 0
+          ? boardRef.current?.querySelector(`[data-zone="${ownerSide}-st-${sourceStIdx}"]`)
+          : null;
+
+        let destructionPromise = Promise.resolve();
+        const triggerImpactDestruction = () => {
+          if (!targetCard || !targetZoneEl) return;
+          setBurstingDestructionIds([targetCard.instance_id]);
+          destructionPromise = (async () => {
+            // Bước 1: Quái thú mục tiêu phát nổ vào Mộ ngay khi chạm lưỡi dao
+            try {
+              await playDuelDestructionMotion({
+                destroyedZones: [targetZoneEl],
+                board: boardRef.current
+              });
+            } catch (error) {
+              console.error('Không thể phát hiệu ứng phá hủy mục tiêu bởi Ngàn Lưỡi Dao Găm:', error);
+            } finally {
+              hideDestroyedZones([targetZoneEl]);
+            }
+            setBurstingDestructionIds([]);
+            setDestroyedFieldIds([]);
+
+            const nextOppMon = (workingGame.field?.[oppSide]?.mon || []).map((c, idx) => (
+              (c?.instance_id === targetCard.instance_id || idx === zoneIdx) ? null : c
+            ));
+            const revealedTargetInGrave = (targetGame?.grave?.[oppSide] || []).find(
+              (c) => c?.instance_id === targetCard.instance_id
+            ) || targetCard;
+            const existingOppGraveIds = new Set(
+              (workingGame.grave?.[oppSide] || []).map((c) => c?.instance_id)
+            );
+            const afterTargetDestroyedGame = {
+              ...workingGame,
+              busy: true,
+              field: {
+                ...workingGame.field,
+                [oppSide]: {
+                  ...workingGame.field[oppSide],
+                  mon: nextOppMon
+                }
+              },
+              grave: {
+                ...workingGame.grave,
+                [oppSide]: [
+                  ...(workingGame.grave?.[oppSide] || []),
+                  ...(!existingOppGraveIds.has(revealedTargetInGrave.instance_id)
+                    ? [{ ...revealedTargetInGrave, faceDown: false }]
+                    : [])
+                ]
+              }
+            };
+            syncDisplayedGame(afterTargetDestroyedGame);
+            workingGame = afterTargetDestroyedGame;
+          })();
+        };
+
+        try {
+          await playThousandKnivesMotion({
+            targetZoneEl,
+            sourceZoneEl,
+            onImpact: triggerImpactDestruction
+          });
+        } catch (error) {
+          console.error('Không thể phát hiệu ứng 3D Ngàn Lưỡi Dao Găm:', error);
+          triggerImpactDestruction();
+        }
+        await destructionPromise;
+
+        // Bước 2: Sau khi quái thú mục tiêu đã nổ vào Mộ, lá phép nguồn Ngàn Lưỡi Dao Găm mới phát nổ vào Mộ sau cùng
+        if (ev.sourceInstanceId) {
+          const curOwnerSt = workingGame?.field?.[ownerSide]?.st || [];
+          const curSpellIdx = curOwnerSt.findIndex((c) => c?.instance_id === ev.sourceInstanceId);
+          const curSourceZoneEl = curSpellIdx >= 0
+            ? boardRef.current?.querySelector(`[data-zone="${ownerSide}-st-${curSpellIdx}"]`)
+            : sourceZoneEl;
+          if (curSourceZoneEl) {
+            setBurstingDestructionIds([ev.sourceInstanceId]);
+            try {
+              await playDuelDestructionMotion({
+                destroyedZones: [curSourceZoneEl],
+                board: boardRef.current
+              });
+            } catch (error) {
+              console.error('Không thể phát hiệu ứng nổ lá Ngàn Lưỡi Dao Găm vào Mộ:', error);
+            } finally {
+              hideDestroyedZones([curSourceZoneEl]);
+            }
+            setBurstingDestructionIds([]);
+            setDestroyedFieldIds([]);
+          }
+          const nextOwnerSt = (workingGame.field?.[ownerSide]?.st || []).map((c) => (
+            c?.instance_id === ev.sourceInstanceId ? null : c
+          ));
+          const revealedSpellInGrave = (targetGame?.grave?.[ownerSide] || []).find(
+            (c) => c?.instance_id === ev.sourceInstanceId
+          ) || (curSpellIdx >= 0 ? curOwnerSt[curSpellIdx] : null);
+          const existingOwnerGraveIds = new Set(
+            (workingGame.grave?.[ownerSide] || []).map((c) => c?.instance_id)
+          );
+          const afterSpellDestroyedGame = {
+            ...workingGame,
+            busy: true,
+            field: {
+              ...workingGame.field,
+              [ownerSide]: {
+                ...workingGame.field[ownerSide],
+                st: nextOwnerSt
+              }
+            },
+            grave: {
+              ...workingGame.grave,
+              [ownerSide]: [
+                ...(workingGame.grave?.[ownerSide] || []),
+                ...(revealedSpellInGrave && !existingOwnerGraveIds.has(revealedSpellInGrave.instance_id)
+                  ? [{ ...revealedSpellInGrave, faceDown: false }]
+                  : [])
+              ]
+            }
+          };
+          syncDisplayedGame(afterSpellDestroyedGame);
+          workingGame = afterSpellDestroyedGame;
+        }
+        await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+      }
+      return workingGame;
+    };
+
+    const playPendingDarkBurningMagicEvents = async (targetGame, currentDisplayedGame) => {
+      const events = (targetGame?.lastDarkBurningMagicEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledDarkBurningMagicSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      if (!events.length) return currentDisplayedGame;
+
+      if (lastHandledDarkBurningMagicSeqRef) {
+        lastHandledDarkBurningMagicSeqRef.current = Math.max(
+          lastHandledDarkBurningMagicSeqRef.current,
+          ...events.map((entry) => entry.seq)
+        );
+      }
+
+      let workingGame = currentDisplayedGame || targetGame;
+      for (const ev of events) {
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        const oppSide = ev.targetSide === 'me' ? 'me' : 'opp';
+        const ownerMon = workingGame?.field?.[ownerSide]?.mon || [];
+        const dmIdx = ev.dmInstanceId
+          ? ownerMon.findIndex((c) => c?.instance_id === ev.dmInstanceId)
+          : ev.dmZoneIndex;
+        const dmgIdx = ev.dmgInstanceId
+          ? ownerMon.findIndex((c) => c?.instance_id === ev.dmgInstanceId)
+          : ev.dmgZoneIndex;
+        const dmZoneEl = dmIdx >= 0
+          ? boardRef.current?.querySelector(`[data-zone="${ownerSide}-mon-${dmIdx}"]`)
+          : null;
+        const dmgZoneEl = dmgIdx >= 0
+          ? boardRef.current?.querySelector(`[data-zone="${ownerSide}-mon-${dmgIdx}"]`)
+          : null;
+        const targetAreaEl = boardRef.current?.querySelector(`[data-zone="${oppSide}-mon-2"]`)
+          || boardRef.current?.querySelector(`[data-zone="${oppSide}-mon-0"]`)
+          || null;
+
+        const allDestroyedIds = new Set([
+          ...(ev.destroyedMonsterIds || []),
+          ...(ev.destroyedStIds || []),
+          ...(ev.destroyedFieldIds || [])
+        ]);
+
+        const destroyedZones = [];
+        const destroyedCardIds = [];
+        ['mon', 'st', 'fieldZone'].forEach((zoneKey) => {
+          (workingGame?.field?.[oppSide]?.[zoneKey] || []).forEach((card, idx) => {
+            if (!card?.instance_id || !allDestroyedIds.has(card.instance_id)) return;
+            const zoneEl = zoneKey === 'fieldZone'
+              ? boardRef.current?.querySelector(`[data-field-zone="${oppSide}"]`)
+              : boardRef.current?.querySelector(`[data-zone="${oppSide}-${zoneKey}-${idx}"]`);
+            if (zoneEl) destroyedZones.push(zoneEl);
+            destroyedCardIds.push(card.instance_id);
+          });
+        });
+
+        let destructionPromise = Promise.resolve();
+        const triggerBoardWipe = () => {
+          if (!destroyedZones.length) return;
+          setBurstingDestructionIds(destroyedCardIds);
+          destructionPromise = (async () => {
+            // Kiểu B: Toàn bộ quái thú + Phép/Bẫy đối thủ nổ CÙNG LÚC ngay khi tia chạm sân địch
+            try {
+              await playDuelDestructionMotion({
+                destroyedZones,
+                board: boardRef.current,
+                simultaneous: true
+              });
+            } catch (error) {
+              console.error('Không thể phát hiệu ứng nổ bởi Năng Lượng Hủy Diệt:', error);
+            } finally {
+              hideDestroyedZones(destroyedZones);
+            }
+            setBurstingDestructionIds([]);
+            setDestroyedFieldIds([]);
+
+            const existingOppGraveIds = new Set(
+              (workingGame.grave?.[oppSide] || []).map((c) => c?.instance_id)
+            );
+            const revealedDestroyed = (targetGame?.grave?.[oppSide] || []).filter(
+              (c) => c?.instance_id && allDestroyedIds.has(c.instance_id) && !existingOppGraveIds.has(c.instance_id)
+            );
+            const targetOwnerMon = targetGame?.field?.[ownerSide]?.mon || [];
+            const syncedOwnerMon = (workingGame.field?.[ownerSide]?.mon || []).map((c) => {
+              if (!c?.instance_id) return c;
+              const finalMon = targetOwnerMon.find((m) => m?.instance_id === c.instance_id);
+              return finalMon ? { ...c, atk: finalMon.atk, def: finalMon.def } : c;
+            });
+            const afterOppWipe = {
+              ...workingGame,
+              busy: true,
+              field: {
+                ...workingGame.field,
+                [ownerSide]: {
+                  ...workingGame.field[ownerSide],
+                  mon: syncedOwnerMon
+                },
+                [oppSide]: {
+                  ...workingGame.field[oppSide],
+                  mon: (workingGame.field?.[oppSide]?.mon || []).map((c) => (
+                    c?.instance_id && allDestroyedIds.has(c.instance_id) ? null : c
+                  )),
+                  st: (workingGame.field?.[oppSide]?.st || []).map((c) => (
+                    c?.instance_id && allDestroyedIds.has(c.instance_id) ? null : c
+                  )),
+                  fieldZone: (workingGame.field?.[oppSide]?.fieldZone || []).map((c) => (
+                    c?.instance_id && allDestroyedIds.has(c.instance_id) ? null : c
+                  ))
+                }
+              },
+              grave: {
+                ...workingGame.grave,
+                [oppSide]: [
+                  ...(workingGame.grave?.[oppSide] || []),
+                  ...revealedDestroyed.map((c) => ({ ...c, faceDown: false }))
+                ]
+              }
+            };
+            syncDisplayedGame(afterOppWipe);
+            workingGame = afterOppWipe;
+          })();
+        };
+
+        try {
+          await playDarkBurningMagicMotion({
+            dmZoneEl,
+            dmgZoneEl,
+            targetAreaEl,
+            targetSide: oppSide,
+            onImpact: triggerBoardWipe
+          });
+        } catch (error) {
+          console.error('Không thể phát hiệu ứng 3D Năng Lượng Hủy Diệt:', error);
+          triggerBoardWipe();
+        }
+        await destructionPromise;
+
+        // Bước 2: Các lá Khóa/Trang bị bên sân bạn gắn vào quái thú địch vừa bị phá hủy sẽ phát nổ vào Mộ TRƯỚC
+        const freedLockCards = [];
+        (workingGame?.field?.[ownerSide]?.st || []).forEach((stCard, stIdx) => {
+          if (!stCard?.instance_id || stCard.instance_id === ev.sourceInstanceId) return;
+          const attachedId = stCard.target_instance_id || stCard.equipped_to;
+          if (!attachedId || !allDestroyedIds.has(attachedId)) return;
+          const stillInTarget = (targetGame?.field?.[ownerSide]?.st || []).some(
+            (c) => c?.instance_id === stCard.instance_id
+          );
+          if (stillInTarget) return;
+          const zoneEl = boardRef.current?.querySelector(`[data-zone="${ownerSide}-st-${stIdx}"]`);
+          freedLockCards.push({ card: stCard, zoneEl });
+        });
+        if (freedLockCards.length) {
+          const freedIds = freedLockCards.map((entry) => entry.card.instance_id);
+          const freedIdSet = new Set(freedIds);
+          const freedZones = freedLockCards.map((entry) => entry.zoneEl).filter(Boolean);
+          if (freedZones.length) {
+            setBurstingDestructionIds(freedIds);
+            try {
+              await playDuelDestructionMotion({
+                destroyedZones: freedZones,
+                board: boardRef.current
+              });
+            } catch (error) {
+              console.error('Không thể phát hiệu ứng nổ lá Khóa sau Năng Lượng Hủy Diệt:', error);
+            } finally {
+              hideDestroyedZones(freedZones);
+            }
+            setBurstingDestructionIds([]);
+            setDestroyedFieldIds([]);
+          }
+          const existingOwnerGraveIds = new Set(
+            (workingGame.grave?.[ownerSide] || []).map((c) => c?.instance_id)
+          );
+          const revealedLocks = freedIds
+            .filter((id) => !existingOwnerGraveIds.has(id))
+            .map((id) => (
+              (targetGame?.grave?.[ownerSide] || []).find((c) => c?.instance_id === id)
+              || freedLockCards.find((entry) => entry.card.instance_id === id)?.card
+            ))
+            .filter(Boolean)
+            .map((c) => ({ ...c, faceDown: false }));
+          const afterLocks = {
+            ...workingGame,
+            busy: true,
+            field: {
+              ...workingGame.field,
+              [ownerSide]: {
+                ...workingGame.field[ownerSide],
+                st: (workingGame.field?.[ownerSide]?.st || []).map((c) => (
+                  c?.instance_id && freedIdSet.has(c.instance_id) ? null : c
+                ))
+              }
+            },
+            grave: {
+              ...workingGame.grave,
+              [ownerSide]: [
+                ...(workingGame.grave?.[ownerSide] || []),
+                ...revealedLocks
+              ]
+            }
+          };
+          syncDisplayedGame(afterLocks);
+          workingGame = afterLocks;
+        }
+
+        // Bước 3 (sau cùng): Lá phép nguồn Năng Lượng Hủy Diệt phát nổ vào Mộ sau cùng
+        if (ev.sourceInstanceId) {
+          const curOwnerSt = workingGame?.field?.[ownerSide]?.st || [];
+          const curSpellIdx = curOwnerSt.findIndex((c) => c?.instance_id === ev.sourceInstanceId);
+          const curSourceZoneEl = curSpellIdx >= 0
+            ? boardRef.current?.querySelector(`[data-zone="${ownerSide}-st-${curSpellIdx}"]`)
+            : null;
+          if (curSourceZoneEl) {
+            setBurstingDestructionIds([ev.sourceInstanceId]);
+            try {
+              await playDuelDestructionMotion({
+                destroyedZones: [curSourceZoneEl],
+                board: boardRef.current
+              });
+            } catch (error) {
+              console.error('Không thể phát hiệu ứng nổ lá Năng Lượng Hủy Diệt vào Mộ:', error);
+            } finally {
+              hideDestroyedZones([curSourceZoneEl]);
+            }
+            setBurstingDestructionIds([]);
+            setDestroyedFieldIds([]);
+          }
+          const revealedSpell = (targetGame?.grave?.[ownerSide] || []).find(
+            (c) => c?.instance_id === ev.sourceInstanceId
+          ) || (curSpellIdx >= 0 ? curOwnerSt[curSpellIdx] : null);
+          const existingOwnerGraveIds = new Set(
+            (workingGame.grave?.[ownerSide] || []).map((c) => c?.instance_id)
+          );
+          const afterSpell = {
+            ...workingGame,
+            busy: true,
+            field: {
+              ...workingGame.field,
+              [ownerSide]: {
+                ...workingGame.field[ownerSide],
+                st: (workingGame.field?.[ownerSide]?.st || []).map((c) => (
+                  c?.instance_id === ev.sourceInstanceId ? null : c
+                ))
+              }
+            },
+            grave: {
+              ...workingGame.grave,
+              [ownerSide]: [
+                ...(workingGame.grave?.[ownerSide] || []),
+                ...(revealedSpell && !existingOwnerGraveIds.has(revealedSpell.instance_id)
+                  ? [{ ...revealedSpell, faceDown: false }]
+                  : [])
+              ]
+            }
+          };
+          syncDisplayedGame(afterSpell);
+          workingGame = afterSpell;
+        }
+        await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+      }
+      return workingGame;
+    };
+
+    const playPendingCloneDragonCopyEvents = async (targetGame, currentDisplayedGame) => {
+      const events = (targetGame?.lastCloneDragonCopyEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledCloneDragonCopySeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      if (!events.length) return currentDisplayedGame;
+
+      if (lastHandledCloneDragonCopySeqRef) {
+        lastHandledCloneDragonCopySeqRef.current = Math.max(
+          lastHandledCloneDragonCopySeqRef.current,
+          ...events.map((entry) => entry.seq)
+        );
+      }
+
+      let workingGame = currentDisplayedGame || targetGame;
+      for (const ev of events) {
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        const targetSide = ev.targetSide === 'me' ? 'me' : 'opp';
+        const ownerMon = workingGame?.field?.[ownerSide]?.mon || [];
+        const targetMon = workingGame?.field?.[targetSide]?.mon || [];
+        const srcIdx = ev.sourceInstanceId
+          ? ownerMon.findIndex((c) => c?.instance_id === ev.sourceInstanceId)
+          : ev.sourceZoneIndex;
+        const dstIdx = ev.targetInstanceId
+          ? targetMon.findIndex((c) => c?.instance_id === ev.targetInstanceId)
+          : ev.targetZoneIndex;
+        const sourceEl = srcIdx >= 0
+          ? boardRef.current?.querySelector(`[data-zone="${ownerSide}-mon-${srcIdx}"]`)
+          : null;
+        const targetEl = dstIdx >= 0
+          ? boardRef.current?.querySelector(`[data-zone="${targetSide}-mon-${dstIdx}"]`)
+          : null;
+
+        const transformedCard = (targetGame?.field?.[ownerSide]?.mon || []).find(
+          (c) => c?.instance_id === ev.sourceInstanceId
+        );
+        const applyMorphCard = () => {
+          if (!transformedCard) return;
+          const morphedGame = {
+            ...workingGame,
+            busy: true,
+            field: {
+              ...workingGame.field,
+              [ownerSide]: {
+                ...workingGame.field[ownerSide],
+                mon: (workingGame.field?.[ownerSide]?.mon || []).map((c) => (
+                  c?.instance_id === ev.sourceInstanceId
+                    ? { ...transformedCard, _motion: undefined }
+                    : c
+                ))
+              }
+            }
+          };
+          syncDisplayedGame(morphedGame);
+          workingGame = morphedGame;
+        };
+
+        try {
+          await playCloneDragonMorphMotion({
+            sourceEl,
+            targetEl,
+            onMorphMidpoint: applyMorphCard
+          });
+        } catch (error) {
+          console.error('Không thể phát hiệu ứng biến hình Rồng Vô Tính:', error);
+          applyMorphCard();
+        }
+        await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+      }
+      return workingGame;
+    };
+
+    const playPendingBurstStreamEvents = async (targetGame, currentDisplayedGame) => {
+      const events = (targetGame?.lastBurstStreamEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledBurstStreamSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      if (!events.length) return currentDisplayedGame;
+
+      if (lastHandledBurstStreamSeqRef) {
+        lastHandledBurstStreamSeqRef.current = Math.max(
+          lastHandledBurstStreamSeqRef.current,
+          ...events.map((entry) => entry.seq)
+        );
+      }
+
+      let workingGame = currentDisplayedGame || targetGame;
+      for (const ev of events) {
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        const oppSide = ev.targetSide === 'me' ? 'me' : 'opp';
+        const ownerMon = workingGame?.field?.[ownerSide]?.mon || [];
+        const beIdx = ev.blueEyesInstanceId
+          ? ownerMon.findIndex((c) => c?.instance_id === ev.blueEyesInstanceId)
+          : ev.blueEyesZoneIndex;
+        const blueEyesZoneEl = beIdx >= 0
+          ? boardRef.current?.querySelector(`[data-zone="${ownerSide}-mon-${beIdx}"]`)
+          : null;
+        const targetAreaEl = boardRef.current?.querySelector(`[data-zone="${oppSide}-mon-2"]`)
+          || boardRef.current?.querySelector(`[data-zone="${oppSide}-mon-0"]`)
+          || null;
+
+        const destroyedSet = new Set(ev.destroyedMonsterIds || []);
+        const destroyedZones = [];
+        const destroyedCardIds = [];
+        (workingGame?.field?.[oppSide]?.mon || []).forEach((card, idx) => {
+          if (!card?.instance_id || !destroyedSet.has(card.instance_id)) return;
+          const zoneEl = boardRef.current?.querySelector(`[data-zone="${oppSide}-mon-${idx}"]`);
+          if (zoneEl) destroyedZones.push(zoneEl);
+          destroyedCardIds.push(card.instance_id);
+        });
+
+        let destructionPromise = Promise.resolve();
+        const triggerMonsterWipe = () => {
+          if (!destroyedZones.length) return;
+          setBurstingDestructionIds(destroyedCardIds);
+          destructionPromise = (async () => {
+            try {
+              await playDuelDestructionMotion({
+                destroyedZones,
+                board: boardRef.current,
+                simultaneous: true
+              });
+            } catch (error) {
+              console.error('Không thể phát hiệu ứng nổ bởi Đạn Pháo Rồng Trắng:', error);
+            } finally {
+              hideDestroyedZones(destroyedZones);
+            }
+            setBurstingDestructionIds([]);
+            setDestroyedFieldIds([]);
+
+            const existingOppGraveIds = new Set(
+              (workingGame.grave?.[oppSide] || []).map((c) => c?.instance_id)
+            );
+            const revealedDestroyed = (targetGame?.grave?.[oppSide] || []).filter(
+              (c) => c?.instance_id && destroyedSet.has(c.instance_id) && !existingOppGraveIds.has(c.instance_id)
+            );
+            const afterOppWipe = {
+              ...workingGame,
+              busy: true,
+              field: {
+                ...workingGame.field,
+                [oppSide]: {
+                  ...workingGame.field[oppSide],
+                  mon: (workingGame.field?.[oppSide]?.mon || []).map((c) => (
+                    c?.instance_id && destroyedSet.has(c.instance_id) ? null : c
+                  ))
+                }
+              },
+              grave: {
+                ...workingGame.grave,
+                [oppSide]: [
+                  ...(workingGame.grave?.[oppSide] || []),
+                  ...revealedDestroyed.map((c) => ({ ...c, faceDown: false }))
+                ]
+              }
+            };
+            syncDisplayedGame(afterOppWipe);
+            workingGame = afterOppWipe;
+          })();
+        };
+
+        try {
+          await playBurstStreamMotion({
+            blueEyesZoneEl,
+            targetAreaEl,
+            onImpact: triggerMonsterWipe
+          });
+        } catch (error) {
+          console.error('Không thể phát hiệu ứng 3D Đạn Pháo Rồng Trắng:', error);
+          triggerMonsterWipe();
+        }
+        await destructionPromise;
+
+        // Bước 2: Các lá Khóa/Trang bị bên sân bạn gắn vào quái thú địch vừa bị phá hủy sẽ nổ vào Mộ trước
+        const freedLockCards = [];
+        (workingGame?.field?.[ownerSide]?.st || []).forEach((stCard, stIdx) => {
+          if (!stCard?.instance_id || stCard.instance_id === ev.sourceInstanceId) return;
+          const attachedId = stCard.target_instance_id || stCard.equipped_to;
+          if (!attachedId || !destroyedSet.has(attachedId)) return;
+          const stillInTarget = (targetGame?.field?.[ownerSide]?.st || []).some(
+            (c) => c?.instance_id === stCard.instance_id
+          );
+          if (stillInTarget) return;
+          const zoneEl = boardRef.current?.querySelector(`[data-zone="${ownerSide}-st-${stIdx}"]`);
+          freedLockCards.push({ card: stCard, zoneEl });
+        });
+        if (freedLockCards.length) {
+          const freedIds = freedLockCards.map((entry) => entry.card.instance_id);
+          const freedIdSet = new Set(freedIds);
+          const freedZones = freedLockCards.map((entry) => entry.zoneEl).filter(Boolean);
+          if (freedZones.length) {
+            setBurstingDestructionIds(freedIds);
+            try {
+              await playDuelDestructionMotion({
+                destroyedZones: freedZones,
+                board: boardRef.current
+              });
+            } catch (error) {
+              console.error('Không thể phát hiệu ứng nổ lá Khóa sau Đạn Pháo Rồng Trắng:', error);
+            } finally {
+              hideDestroyedZones(freedZones);
+            }
+            setBurstingDestructionIds([]);
+            setDestroyedFieldIds([]);
+          }
+          const existingOwnerGraveIds = new Set(
+            (workingGame.grave?.[ownerSide] || []).map((c) => c?.instance_id)
+          );
+          const revealedLocks = freedIds
+            .filter((id) => !existingOwnerGraveIds.has(id))
+            .map((id) => (
+              (targetGame?.grave?.[ownerSide] || []).find((c) => c?.instance_id === id)
+              || freedLockCards.find((entry) => entry.card.instance_id === id)?.card
+            ))
+            .filter(Boolean)
+            .map((c) => ({ ...c, faceDown: false }));
+          const afterLocks = {
+            ...workingGame,
+            busy: true,
+            field: {
+              ...workingGame.field,
+              [ownerSide]: {
+                ...workingGame.field[ownerSide],
+                st: (workingGame.field?.[ownerSide]?.st || []).map((c) => (
+                  c?.instance_id && freedIdSet.has(c.instance_id) ? null : c
+                ))
+              }
+            },
+            grave: {
+              ...workingGame.grave,
+              [ownerSide]: [
+                ...(workingGame.grave?.[ownerSide] || []),
+                ...revealedLocks
+              ]
+            }
+          };
+          syncDisplayedGame(afterLocks);
+          workingGame = afterLocks;
+        }
+
+        // Bước 3 (sau cùng): Lá phép nguồn Đạn Pháo Rồng Trắng nổ vào Mộ sau cùng + cập nhật trạng thái Rồng Trắng Mắt Xanh
+        if (ev.sourceInstanceId) {
+          const curOwnerSt = workingGame?.field?.[ownerSide]?.st || [];
+          const curSpellIdx = curOwnerSt.findIndex((c) => c?.instance_id === ev.sourceInstanceId);
+          const curSourceZoneEl = curSpellIdx >= 0
+            ? boardRef.current?.querySelector(`[data-zone="${ownerSide}-st-${curSpellIdx}"]`)
+            : null;
+          if (curSourceZoneEl) {
+            setBurstingDestructionIds([ev.sourceInstanceId]);
+            try {
+              await playDuelDestructionMotion({
+                destroyedZones: [curSourceZoneEl],
+                board: boardRef.current
+              });
+            } catch (error) {
+              console.error('Không thể phát hiệu ứng nổ lá Đạn Pháo Rồng Trắng vào Mộ:', error);
+            } finally {
+              hideDestroyedZones([curSourceZoneEl]);
+            }
+            setBurstingDestructionIds([]);
+            setDestroyedFieldIds([]);
+          }
+          const revealedSpell = (targetGame?.grave?.[ownerSide] || []).find(
+            (c) => c?.instance_id === ev.sourceInstanceId
+          ) || (curSpellIdx >= 0 ? curOwnerSt[curSpellIdx] : null);
+          const existingOwnerGraveIds = new Set(
+            (workingGame.grave?.[ownerSide] || []).map((c) => c?.instance_id)
+          );
+          const targetOwnerMon = targetGame?.field?.[ownerSide]?.mon || [];
+          const syncedOwnerMon = (workingGame.field?.[ownerSide]?.mon || []).map((c) => {
+            if (!c?.instance_id) return c;
+            const finalMon = targetOwnerMon.find((m) => m?.instance_id === c.instance_id);
+            return finalMon ? { ...c, cannotAttackTurn: finalMon.cannotAttackTurn } : c;
+          });
+          const afterSpell = {
+            ...workingGame,
+            busy: true,
+            field: {
+              ...workingGame.field,
+              [ownerSide]: {
+                ...workingGame.field[ownerSide],
+                mon: syncedOwnerMon,
+                st: (workingGame.field?.[ownerSide]?.st || []).map((c) => (
+                  c?.instance_id === ev.sourceInstanceId ? null : c
+                ))
+              }
+            },
+            grave: {
+              ...workingGame.grave,
+              [ownerSide]: [
+                ...(workingGame.grave?.[ownerSide] || []),
+                ...(revealedSpell && !existingOwnerGraveIds.has(revealedSpell.instance_id)
+                  ? [{ ...revealedSpell, faceDown: false }]
+                  : [])
+              ]
+            }
+          };
+          syncDisplayedGame(afterSpell);
+          workingGame = afterSpell;
+        }
+        await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+      }
+      return workingGame;
+    };
+
+    const playPendingDangerousMachineEvents = async (targetGame, currentDisplayedGame) => {
+      const events = (targetGame?.lastDangerousMachineEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledDangerousMachineSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      if (!events.length) return currentDisplayedGame;
+
+      if (lastHandledDangerousMachineSeqRef) {
+        lastHandledDangerousMachineSeqRef.current = Math.max(
+          lastHandledDangerousMachineSeqRef.current,
+          ...events.map((entry) => entry.seq)
+        );
+      }
+
+      let workingGame = currentDisplayedGame || targetGame;
+      for (const ev of events) {
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        const oppSide = ownerSide === 'me' ? 'opp' : 'me';
+        const stList = workingGame?.field?.[ownerSide]?.st || [];
+        const machineIdx = ev.sourceInstanceId
+          ? stList.findIndex((c) => c?.instance_id === ev.sourceInstanceId)
+          : ev.zoneIndex;
+        const machineZoneEl = machineIdx >= 0
+          ? boardRef.current?.querySelector(`[data-zone="${ownerSide}-st-${machineIdx}"]`)
+          : null;
+
+        // Bước 1 + Pre-warm Bước 2 song song: trong lúc lá bài phát sáng 620ms,
+        // khởi tạo & compile WebGL model 3D ngầm sẵn để vừa tắt sáng là vụ nổ bùng ra ngay 0ms trễ!
+        const preparedPromise = prepareDangerousMachineType6Motion({
+          roll: ev.roll,
+          outcome: ev.outcome
+        }).catch((error) => {
+          console.error('Không thể chuẩn bị hiệu ứng 3D Cỗ Máy Nguy Hiểm Loại 6:', error);
+          return null;
+        });
+
+        if (machineZoneEl) {
+          try {
+            await playDuelEffectActivationGlow(machineZoneEl, 620);
+          } catch (error) {
+            console.error('Không thể phát sáng Cỗ Máy Nguy Hiểm Loại 6:', error);
+          }
+        }
+
+        // Bước 2: Phát ngay model 3D cỗ máy Type-6 (đã pre-warm sẵn trong lúc lá bài phát sáng)
+        const prepared = await preparedPromise;
+        if (prepared) {
+          try {
+            await prepared.play();
+          } catch (error) {
+            console.error('Không thể phát hiệu ứng 3D Cỗ Máy Nguy Hiểm Loại 6:', error);
+          }
+        }
+
+        // Chờ 0.5 giây sau khi cỗ máy nổ biến mất rồi mới kích hoạt hiệu ứng tiếp theo
+        await new Promise((resolve) => {
+          window.setTimeout(resolve, 500);
+        });
+
+        // Bước 3: Áp dụng hiệu ứng đúng theo số đã dừng
+        const affectedSet = new Set(ev.affectedInstanceIds || []);
+        if (ev.outcome === 'mill' && affectedSet.size) {
+          await animateMillTransition(workingGame, targetGame, [ownerSide], workingGame);
+          const nextState = {
+            ...workingGame,
+            busy: true,
+            deck: targetGame.deck,
+            deckCount: targetGame.deckCount,
+            grave: targetGame.grave
+          };
+          syncDisplayedGame(nextState);
+          workingGame = nextState;
+        } else if (ev.outcome === 'discard' && affectedSet.size) {
+          let discardEl = null;
+          if (oppSide === 'me') {
+            const handIdx = (workingGame?.hand?.me || []).findIndex((c) => c && affectedSet.has(c.instance_id));
+            if (handIdx >= 0) {
+              discardEl = wrapRef.current?.querySelector(`[data-js="hand-me"] [data-hand="${handIdx}"]`);
+            }
+          } else {
+            const oppCards = Array.from(
+              wrapRef.current?.querySelectorAll('[data-js="hand-opp"] .hand__opponent-list .card') || []
+            );
+            discardEl = oppCards.length ? oppCards[oppCards.length - 1] : null;
+          }
+          if (discardEl) {
+            try {
+              await createDuelHandDiscardMotion([discardEl], oppSide, { direct: true })();
+            } catch (error) {
+              console.error('Không thể phát hiệu ứng bỏ bài của Cỗ Máy Nguy Hiểm Loại 6:', error);
+            }
+          }
+          const nextState = {
+            ...workingGame,
+            busy: true,
+            hand: targetGame.hand,
+            grave: targetGame.grave
+          };
+          syncDisplayedGame(nextState);
+          workingGame = nextState;
+        } else if (ev.outcome === 'draw_self' || ev.outcome === 'draw_opp') {
+          const drawSide = ev.outcome === 'draw_self' ? ownerSide : oppSide;
+          const drawnCount = ev.outcome === 'draw_self' ? 2 : 1;
+          const prevLen = workingGame?.hand?.[drawSide]?.length || 0;
+          const nextHandForSide = (targetGame.hand?.[drawSide] || []).map((card, idx) => {
+            if (!card) return card;
+            const isNewlyDrawn = drawSide === 'me' && affectedSet.size
+              ? affectedSet.has(card.instance_id)
+              : idx >= prevLen;
+            if (!isNewlyDrawn) return card;
+            const drawOrder = Math.max(0, idx - prevLen);
+            return {
+              ...card,
+              _motion: `${card.instance_id || `${drawSide}-dm-${ev.seq}-${idx}`}-${Date.now()}-draw`,
+              _motionDelay: drawOrder * DUEL_DRAW_STAGGER_MS
+            };
+          });
+          const nextState = {
+            ...workingGame,
+            busy: true,
+            hand: {
+              ...workingGame.hand,
+              [drawSide]: nextHandForSide
+            },
+            deck: targetGame.deck,
+            deckCount: targetGame.deckCount
+          };
+          syncDisplayedGame(nextState);
+          workingGame = nextState;
+          await new Promise((resolve) => {
+            window.setTimeout(resolve, getDrawSequenceDuration(drawnCount) + 120);
+          });
+        } else if (
+          (ev.outcome === 'destroy_monster' || ev.outcome === 'destroy_spell_trap')
+          && ev.affectedZoneKind
+          && Number.isInteger(ev.affectedZoneIndex)
+          && affectedSet.size
+        ) {
+          const targetZoneEl = ev.affectedZoneKind === 'fieldZone'
+            ? boardRef.current?.querySelector(`[data-field-zone="${oppSide}"]`)
+            : boardRef.current?.querySelector(`[data-zone="${oppSide}-${ev.affectedZoneKind}-${ev.affectedZoneIndex}"]`);
+          if (targetZoneEl) {
+            setBurstingDestructionIds(Array.from(affectedSet));
+            try {
+              await playDuelDestructionMotion({
+                destroyedZones: [targetZoneEl],
+                board: boardRef.current
+              });
+            } catch (error) {
+              console.error('Không thể phát hiệu ứng phá hủy của Cỗ Máy Nguy Hiểm Loại 6:', error);
+            } finally {
+              hideDestroyedZones([targetZoneEl]);
+            }
+          }
+          const nextField = {
+            ...workingGame.field,
+            [oppSide]: {
+              ...workingGame.field[oppSide],
+              mon: (targetGame.field?.[oppSide]?.mon || []).slice(),
+              st: (targetGame.field?.[oppSide]?.st || []).slice(),
+              fieldZone: (targetGame.field?.[oppSide]?.fieldZone || []).slice()
+            }
+          };
+          const nextState = {
+            ...workingGame,
+            busy: true,
+            field: nextField,
+            grave: targetGame.grave
+          };
+          syncDisplayedGame(nextState);
+          workingGame = nextState;
+          setBurstingDestructionIds([]);
+          setDestroyedFieldIds([]);
+        }
+      }
+      return workingGame;
+    };
+
+    const playPendingSolidDragonNegateEvents = async (targetGame, currentDisplayedGame) => {
+      const events = (targetGame?.lastSolidDragonNegateEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledSolidDragonNegateSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      if (!events.length) return currentDisplayedGame;
+
+      if (lastHandledSolidDragonNegateSeqRef) {
+        lastHandledSolidDragonNegateSeqRef.current = Math.max(
+          lastHandledSolidDragonNegateSeqRef.current,
+          ...events.map((entry) => entry.seq)
+        );
+      }
+
+      const workingGame = currentDisplayedGame || targetGame;
+      for (const ev of events) {
+        if (ev.autoTriggered) {
+          // Trường hợp 1 quái thú đối thủ (tự động không mở popup) hoặc AI:
+          // chờ hoàn tất animation triệu hồi rồi phát sáng Rồng Trắng Mắt Xanh Thể Rắn trước khi giật tia sáng xanh
+          const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+          const ownerMon = workingGame?.field?.[ownerSide]?.mon || [];
+          let srcIdx = ev.sourceInstanceId
+            ? ownerMon.findIndex((c) => c?.instance_id === ev.sourceInstanceId)
+            : -1;
+          if (srcIdx < 0 && Number.isInteger(ev.sourceZoneIndex)) {
+            srcIdx = ev.sourceZoneIndex;
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 100));
+          const sourceZoneEl = srcIdx >= 0
+            ? boardRef.current?.querySelector(`[data-zone="${ownerSide}-mon-${srcIdx}"]`)
+            : null;
+          if (sourceZoneEl) {
+            try {
+              await playDuelEffectActivationGlow(sourceZoneEl, 620);
+            } catch (error) {
+              console.error('Không thể phát sáng Rồng Trắng Mắt Xanh Thể Rắn:', error);
+            }
+          }
+        }
+        const targetSide = ev.targetSide === 'me' ? 'me' : 'opp';
+        const monList = workingGame?.field?.[targetSide]?.mon || [];
+        let targetIdx = ev.targetInstanceId
+          ? monList.findIndex((c) => c?.instance_id === ev.targetInstanceId)
+          : -1;
+        if (targetIdx < 0 && Number.isInteger(ev.targetZoneIndex)) {
+          targetIdx = ev.targetZoneIndex;
+        }
+        const targetZoneEl = targetIdx >= 0
+          ? boardRef.current?.querySelector(`[data-zone="${targetSide}-mon-${targetIdx}"]`)
+          : null;
+        if (targetZoneEl) {
+          try {
+            await playSolidDragonBlueBeamMotion(targetZoneEl);
+          } catch (error) {
+            console.error('Không thể phát tia sáng xanh Rồng Trắng Mắt Xanh Thể Rắn:', error);
+          }
+        }
+      }
+      return workingGame;
+    };
+
+    const playPendingSolidDragonReturnEvents = async (targetGame, currentDisplayedGame) => {
+      if (targetGame?.chain?.status === 'open') return currentDisplayedGame;
+      const events = (targetGame?.lastSolidDragonReturnEvents || [])
+        .filter((entry) => entry?.seq > (lastHandledSolidDragonReturnSeqRef?.current || 0))
+        .sort((a, b) => a.seq - b.seq);
+      if (!events.length) return currentDisplayedGame;
+
+      if (lastHandledSolidDragonReturnSeqRef) {
+        lastHandledSolidDragonReturnSeqRef.current = Math.max(
+          lastHandledSolidDragonReturnSeqRef.current,
+          ...events.map((entry) => entry.seq)
+        );
+      }
+
+      let workingGame = currentDisplayedGame || targetGame;
+      for (const ev of events) {
+        const ownerSide = ev.side === 'opp' ? 'opp' : 'me';
+        const oppSide = ownerSide === 'me' ? 'opp' : 'me';
+        const currentMon = workingGame?.field?.[ownerSide]?.mon || [];
+        const foundSlotIdx = currentMon.findIndex(
+          (c) => c?.instance_id && c.instance_id === ev.sourceInstanceId
+        );
+        const slotIdx = foundSlotIdx >= 0
+          ? foundSlotIdx
+          : (Number.isInteger(ev.sourceZoneIndex) ? ev.sourceZoneIndex : 0);
+        const hasSourceOnField = foundSlotIdx >= 0;
+        if (!hasSourceOnField && ev.card && workingGame?.field?.[ownerSide]) {
+          // Tạm đặt lại lá Rồng Trắng Mắt Xanh Thể Rắn vào đúng ô trên sân để phát animation bay về Bộ bài
+          const restoredMon = currentMon.slice();
+          while (restoredMon.length <= slotIdx) restoredMon.push(null);
+          restoredMon[slotIdx] = { ...ev.card, _motion: undefined };
+          const restoreState = {
+            ...workingGame,
+            busy: true,
+            field: {
+              ...workingGame.field,
+              [ownerSide]: {
+                ...workingGame.field[ownerSide],
+                mon: restoredMon
+              }
+            }
+          };
+          syncDisplayedGame(restoreState);
+          workingGame = restoreState;
+          await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+        }
+
+        // Bước 1 (chỉ khi afterDestruction=true): đồng bộ 2 nhịp phát nổ trên cả màn hình đối thủ (PvP/AI)
+        // Bước 1a: Các quái thú khác bị phá hủy nổ vào Mộ TRƯỚC -> Bước 1b: Lá Phép/Bẫy đối thủ nổ vào Mộ SAU
+        if (ev.afterDestruction && workingGame?.field) {
+          const targetOwnerGraveIds = new Set(
+            (targetGame?.grave?.[ownerSide] || []).map((c) => c?.instance_id).filter(Boolean)
+          );
+          const targetOppGraveIds = new Set(
+            (targetGame?.grave?.[oppSide] || []).map((c) => c?.instance_id).filter(Boolean)
+          );
+          const otherOwnerMonDestroyedIdxs = [];
+          const otherOwnerMonDestroyedCards = [];
+          (workingGame.field[ownerSide]?.mon || []).forEach((c, idx) => {
+            if (!c?.instance_id || c.instance_id === ev.sourceInstanceId) return;
+            if (targetOwnerGraveIds.has(c.instance_id)) {
+              otherOwnerMonDestroyedIdxs.push(idx);
+              otherOwnerMonDestroyedCards.push(c);
+            }
+          });
+          const oppStDestroyedIdxs = [];
+          const oppStDestroyedCards = [];
+          (workingGame.field[oppSide]?.st || []).forEach((c, idx) => {
+            if (!c?.instance_id) return;
+            if (targetOppGraveIds.has(c.instance_id)) {
+              oppStDestroyedIdxs.push(idx);
+              oppStDestroyedCards.push(c);
+            }
+          });
+          const otherOwnerMonZones = otherOwnerMonDestroyedIdxs
+            .map((idx) => boardRef.current?.querySelector(`[data-zone="${ownerSide}-mon-${idx}"]`))
+            .filter(Boolean);
+          const oppStZones = oppStDestroyedIdxs
+            .map((idx) => boardRef.current?.querySelector(`[data-zone="${oppSide}-st-${idx}"]`))
+            .filter(Boolean);
+
+          if (otherOwnerMonZones.length) {
+            setBurstingDestructionIds(otherOwnerMonDestroyedCards.map((c) => c.instance_id));
+            try {
+              await playDuelDestructionMotion({
+                destroyedZones: otherOwnerMonZones,
+                board: boardRef.current
+              });
+            } catch (error) {
+              console.error('Không thể phát nổ các quái thú bị phá hủy trước Thể Rắn:', error);
+            }
+            setBurstingDestructionIds([]);
+            setDestroyedFieldIds([]);
+            const removedOwnerSet = new Set(otherOwnerMonDestroyedCards.map((c) => c.instance_id));
+            const existingOwnerGraveIds = new Set((workingGame.grave?.[ownerSide] || []).map((c) => c?.instance_id));
+            const afterMonstersState = {
+              ...workingGame,
+              busy: true,
+              field: {
+                ...workingGame.field,
+                [ownerSide]: {
+                  ...workingGame.field[ownerSide],
+                  mon: (workingGame.field[ownerSide]?.mon || []).map((c) => (
+                    c && removedOwnerSet.has(c.instance_id) ? null : c
+                  ))
+                }
+              },
+              grave: {
+                ...workingGame.grave,
+                [ownerSide]: [
+                  ...(workingGame.grave?.[ownerSide] || []),
+                  ...otherOwnerMonDestroyedCards.filter((c) => !existingOwnerGraveIds.has(c.instance_id))
+                ]
+              }
+            };
+            syncDisplayedGame(afterMonstersState);
+            workingGame = afterMonstersState;
+            await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+          }
+
+          if (oppStZones.length) {
+            setBurstingDestructionIds(oppStDestroyedCards.map((c) => c.instance_id));
+            try {
+              await playDuelDestructionMotion({
+                destroyedZones: oppStZones,
+                board: boardRef.current
+              });
+            } catch (error) {
+              console.error('Không thể phát nổ lá phá hủy đối thủ trước Thể Rắn:', error);
+            }
+            setBurstingDestructionIds([]);
+            setDestroyedFieldIds([]);
+            const removedOppSet = new Set(oppStDestroyedCards.map((c) => c.instance_id));
+            const existingOppGraveIds = new Set((workingGame.grave?.[oppSide] || []).map((c) => c?.instance_id));
+            const afterOppStState = {
+              ...workingGame,
+              busy: true,
+              chain: { status: 'closed', links: [], priority_player: null, consecutive_passes: 0 },
+              field: {
+                ...workingGame.field,
+                [oppSide]: {
+                  ...workingGame.field[oppSide],
+                  st: (workingGame.field[oppSide]?.st || []).map((c) => (
+                    c && removedOppSet.has(c.instance_id) ? null : c
+                  ))
+                }
+              },
+              grave: {
+                ...workingGame.grave,
+                [oppSide]: [
+                  ...(workingGame.grave?.[oppSide] || []),
+                  ...oppStDestroyedCards.filter((c) => !existingOppGraveIds.has(c.instance_id))
+                ]
+              }
+            };
+            syncDisplayedGame(afterOppStState);
+            workingGame = afterOppStState;
+            await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+          }
+        }
+
+        let clearedFromField = false;
+        const clearReturnedCardFromField = () => {
+          if (clearedFromField || !workingGame?.field?.[ownerSide]) return;
+          clearedFromField = true;
+          const clearedMon = (workingGame.field[ownerSide].mon || []).map((c, idx) => (
+            (c?.instance_id === ev.sourceInstanceId || idx === slotIdx) ? null : c
+          ));
+          const afterReturnState = {
+            ...workingGame,
+            busy: true,
+            field: {
+              ...workingGame.field,
+              [ownerSide]: {
+                ...workingGame.field[ownerSide],
+                mon: clearedMon
+              }
+            }
+          };
+          syncDisplayedGame(afterReturnState);
+          workingGame = afterReturnState;
+        };
+
+        const sourceZoneEl = boardRef.current?.querySelector(`[data-zone="${ownerSide}-mon-${slotIdx}"]`);
+        if (sourceZoneEl) {
+          try {
+            await playDuelEffectActivationGlow(sourceZoneEl, 420);
+          } catch (error) {
+            console.error('Không thể phát sáng Rồng Trắng Mắt Xanh Thể Rắn:', error);
+          }
+          try {
+            await playDuelFieldCardReturnToDeckMotion(sourceZoneEl, ownerSide, {
+              duration: 620,
+              onLift: clearReturnedCardFromField
+            });
+          } catch (error) {
+            console.error('Không thể phát animation bay về Bộ bài của Rồng Trắng Mắt Xanh Thể Rắn:', error);
+          }
+        }
+
+        // Đảm bảo lá bài đã rời khỏi sân trước khi xáo Bộ bài (dự phòng khi không tìm thấy DOM)
+        clearReturnedCardFromField();
+        try {
+          await playDuelDeckShuffleMotion(ownerSide);
+        } catch {
+          // bỏ qua lỗi animation xáo bài
+        }
+
+        // Sau khi xáo Bộ bài xong, triệu hồi Rồng Trắng Mắt Xanh mới từ targetGame lên sân
+        const targetOwnerMon = targetGame?.field?.[ownerSide]?.mon || [];
+        const hasNewSummonInTarget = targetOwnerMon.some(
+          (c) => c?.instance_id && c.instance_id !== ev.sourceInstanceId
+        );
+        if (hasNewSummonInTarget && workingGame?.field?.[ownerSide]) {
+          const prevMonIds = new Set(
+            (workingGame.field[ownerSide].mon || [])
+              .map((c) => c?.instance_id)
+              .filter(Boolean)
+          );
+          const summonedMon = targetOwnerMon.map((c) => {
+            if (!c?.instance_id || prevMonIds.has(c.instance_id)) return c;
+            return {
+              ...c,
+              _motion: c._motion || `${c.instance_id}-${Date.now()}-summon`
+            };
+          });
+          const afterSummonState = {
+            ...workingGame,
+            busy: true,
+            field: {
+              ...workingGame.field,
+              [ownerSide]: {
+                ...workingGame.field[ownerSide],
+                mon: summonedMon
+              }
+            },
+            deck: targetGame.deck || workingGame.deck,
+            deckCount: targetGame.deckCount || workingGame.deckCount
+          };
+          syncDisplayedGame(afterSummonState);
+          workingGame = afterSummonState;
+          await new Promise((resolve) => window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 120));
+        }
+      }
+      return workingGame;
+    };
+
     const playPostResolutionNewEffects = async (targetGame, currentDisplayedGame) => {
       let workingGame = currentDisplayedGame || targetGame;
       workingGame = await playPendingGraveRevealEvents(targetGame, workingGame);
       workingGame = await playPendingKunaiChainEvents(targetGame, workingGame);
       workingGame = await playPendingGiantGermEvents(targetGame, workingGame);
       workingGame = await playPendingNibelungDrawEvents(targetGame, workingGame);
+      workingGame = await playPendingStandbyLpEvents(targetGame, workingGame);
+      workingGame = await playPendingDangerousMachineEvents(targetGame, workingGame);
+      workingGame = await playPendingRykoAutoEvents(targetGame, workingGame);
+      workingGame = await playPendingThousandKnivesEvents(targetGame, workingGame);
+      workingGame = await playPendingDarkBurningMagicEvents(targetGame, workingGame);
+      workingGame = await playPendingCloneDragonCopyEvents(targetGame, workingGame);
+      workingGame = await playPendingBurstStreamEvents(targetGame, workingGame);
+      workingGame = await playPendingSolidDragonReturnEvents(targetGame, workingGame);
+      workingGame = await playPendingSolidDragonNegateEvents(targetGame, workingGame);
       workingGame = await playPendingLacoodaEvents(targetGame, workingGame);
       workingGame = await playPendingRebornEvents(targetGame, workingGame);
       workingGame = await playPendingKuribohLifeShieldEvents(targetGame, workingGame);
@@ -3481,6 +5286,34 @@ export function createDuelStageSession({
       }
     };
 
+    const waitForActiveDuelAnimations = async (maxWaitMs = 1200) => {
+      if (typeof document === 'undefined' || typeof document.getAnimations !== 'function') {
+        return;
+      }
+      const rootEl = wrapRef.current || boardRef.current;
+      if (!rootEl) return;
+      const pending = document
+        .getAnimations({ subtree: true })
+        .filter((animation) => {
+          if (!animation || animation.playState !== 'running') return false;
+          const timing = animation.effect?.getComputedTiming?.();
+          if (!timing || timing.iterations === Infinity) return false;
+          const endTime = Number(timing.endTime);
+          if (!Number.isFinite(endTime) || endTime <= 0) return false;
+          const target = animation.effect?.target;
+          if (!target || typeof rootEl.contains !== 'function') return false;
+          return rootEl.contains(target);
+        })
+        .map((animation) => animation.finished.catch(() => {}));
+      if (!pending.length) return;
+      await Promise.race([
+        Promise.allSettled(pending),
+        new Promise((resolve) => {
+          window.setTimeout(resolve, maxWaitMs);
+        })
+      ]);
+    };
+
     const runActionStages = async (
       actionStages,
       initialPreviousGame,
@@ -3492,14 +5325,219 @@ export function createDuelStageSession({
     ) => {
       let aiStagePreviousGame = initialPreviousGame;
       let lastRevealedBattleKey = '';
+      let lastArrowShownBattleKey = '';
       for (const [stageIndex, stage] of actionStages.entries()) {
+        const isPvpStage = Boolean(stage.game?.mode === 'pvp' && !stage.game?.isReplay);
+        const preloadTimeoutMs = isPvpStage ? 80 : 450;
+        const preloadBatchTimeoutMs = isPvpStage ? 80 : 500;
+        const unseenOppHandReveals = (stage.game?.lastHandRevealEvents || []).filter(
+          (ev) => ev?.seq > (lastHandledHandRevealSeqRef?.current || 0)
+            && ev.side === 'opp'
+            && ev.card
+        );
+        if (unseenOppHandReveals.length) {
+          if (lastHandledHandRevealSeqRef) {
+            lastHandledHandRevealSeqRef.current = Math.max(
+              lastHandledHandRevealSeqRef.current || 0,
+              ...unseenOppHandReveals.map((ev) => ev.seq)
+            );
+          }
+          for (const ev of unseenOppHandReveals) {
+            await preloadCardArtworkImage(ev.card, preloadTimeoutMs);
+            const oppCards = Array.from(
+              wrapRef.current?.querySelectorAll('[data-js="hand-opp"] .hand__opponent-list .card') || []
+            );
+            const revealIdx = oppCards.length > 0 ? 0 : -1;
+            const getOppCardEl = () => {
+              const list = Array.from(
+                wrapRef.current?.querySelectorAll('[data-js="hand-opp"] .hand__opponent-list .card') || []
+              );
+              return revealIdx >= 0 ? list[revealIdx] || null : null;
+            };
+            const oppElStart = getOppCardEl();
+            if (oppElStart && typeof oppElStart.animate === 'function') {
+              const activeAnims = [];
+              try {
+                const a1 = oppElStart.animate(
+                  [
+                    { transform: 'perspective(700px) rotateY(0deg)' },
+                    { transform: 'perspective(700px) rotateY(90deg)' }
+                  ],
+                  { duration: 150, easing: 'ease-in', fill: 'forwards' }
+                );
+                activeAnims.push(a1);
+                await a1.finished;
+                setRevealedOppHandCard({ index: revealIdx, card: ev.card });
+                await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+                const frontOppEl = getOppCardEl();
+                if (frontOppEl && typeof frontOppEl.animate === 'function') {
+                  const a2 = frontOppEl.animate(
+                    [
+                      { transform: 'perspective(700px) rotateY(-90deg)' },
+                      { transform: 'perspective(700px) rotateY(0deg)' }
+                    ],
+                    { duration: 150, easing: 'ease-out', fill: 'forwards' }
+                  );
+                  activeAnims.push(a2);
+                  await a2.finished;
+                }
+                await new Promise((resolve) => window.setTimeout(resolve, 1000));
+                const frontOppEnd = getOppCardEl();
+                if (frontOppEnd && typeof frontOppEnd.animate === 'function') {
+                  const a3 = frontOppEnd.animate(
+                    [
+                      { transform: 'perspective(700px) rotateY(0deg)' },
+                      { transform: 'perspective(700px) rotateY(90deg)' }
+                    ],
+                    { duration: 140, easing: 'ease-in', fill: 'forwards' }
+                  );
+                  activeAnims.push(a3);
+                  await a3.finished;
+                }
+                setRevealedOppHandCard(null);
+                await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+                const backOppEnd = getOppCardEl();
+                if (backOppEnd && typeof backOppEnd.animate === 'function') {
+                  const a4 = backOppEnd.animate(
+                    [
+                      { transform: 'perspective(700px) rotateY(-90deg)' },
+                      { transform: 'perspective(700px) rotateY(0deg)' }
+                    ],
+                    { duration: 140, easing: 'ease-out', fill: 'none' }
+                  );
+                  activeAnims.push(a4);
+                  await a4.finished;
+                }
+              } catch {
+                // bỏ qua nếu animation bị hủy
+              } finally {
+                activeAnims.forEach((anim) => {
+                  try { anim.cancel(); } catch {}
+                });
+                setRevealedOppHandCard(null);
+              }
+            }
+          }
+        }
         if (stage.type === 'abandon') {
           aiStagePreviousGame = stage.game;
           syncDisplayedGame({ ...stage.game, busy: false });
           break;
         }
+        const unionIds = ['m-y-dragon-head', 'm-z-metal-tank'];
+        let unionEquipMatch = null;
+        let unionDetachMatch = null;
+        if (aiStagePreviousGame?.field && stage.game?.field) {
+          for (const side of ['me', 'opp']) {
+            const nextSt = stage.game.field[side]?.st || [];
+            const prevSt = aiStagePreviousGame.field[side]?.st || [];
+            const nextMon = stage.game.field[side]?.mon || [];
+            for (let i = 0; i < nextSt.length; i += 1) {
+              const card = nextSt[i];
+              if (
+                card
+                && !card.faceDown
+                && unionIds.includes(card.id)
+                && (card.union_equipped || card.unionEquipped)
+                && !prevSt.some((p) => p?.instance_id === card.instance_id && (p.union_equipped || p.unionEquipped))
+              ) {
+                unionEquipMatch = { side, stIndex: i, card };
+                break;
+              }
+            }
+            if (unionEquipMatch) break;
+            for (let i = 0; i < prevSt.length; i += 1) {
+              const prevCard = prevSt[i];
+              if (
+                prevCard
+                && !prevCard.faceDown
+                && unionIds.includes(prevCard.id)
+                && (prevCard.union_equipped || prevCard.unionEquipped)
+                && !nextSt.some((n) => n?.instance_id === prevCard.instance_id)
+                && nextMon.some((m) => m?.instance_id === prevCard.instance_id)
+              ) {
+                unionDetachMatch = { side, card: prevCard };
+                break;
+              }
+            }
+            if (unionDetachMatch) break;
+          }
+        }
+        if (unionEquipMatch) {
+          const preBuffGame = holdPreDestructionMonsterStats(stage.game, aiStagePreviousGame) || stage.game;
+          syncDisplayedGame({ ...preBuffGame, busy: true });
+          await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+          await new Promise((resolve) => window.setTimeout(resolve, DUEL_PLACEMENT_DURATION_MS + 100));
+          const stZone = boardRef.current?.querySelector(
+            `[data-zone="${unionEquipMatch.side}-st-${unionEquipMatch.stIndex}"]`
+          );
+          if (stZone) {
+            try {
+              await playDuelEffectActivationGlow(stZone, 620);
+            } catch (error) {
+              console.error('Không thể phát sáng trang bị Rồng Y / Xe Tăng Z:', error);
+            }
+          }
+          syncDisplayedGame({ ...stage.game, busy: true });
+          aiStagePreviousGame = stage.game;
+          await new Promise((resolve) => window.setTimeout(resolve, 680));
+          continue;
+        }
+        if (unionDetachMatch) {
+          const unionId = unionDetachMatch.card.instance_id;
+          const preDropBase = holdPreDestructionMonsterStats(stage.game, aiStagePreviousGame) || stage.game;
+          syncDisplayedGame({
+            ...preDropBase,
+            busy: true,
+            field: {
+              ...preDropBase.field,
+              [unionDetachMatch.side]: {
+                ...preDropBase.field[unionDetachMatch.side],
+                mon: (preDropBase.field[unionDetachMatch.side]?.mon || []).map((c) => (
+                  c?.instance_id === unionId
+                    ? { ...c, _motion: `${c.instance_id}-${Date.now()}-summon` }
+                    : c
+                ))
+              }
+            }
+          });
+          await new Promise((resolve) => window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 100));
+          const settledDetach = {
+            ...stage.game,
+            busy: true,
+            field: {
+              ...stage.game.field,
+              [unionDetachMatch.side]: {
+                ...stage.game.field[unionDetachMatch.side],
+                mon: (stage.game.field[unionDetachMatch.side]?.mon || []).map((c) => (
+                  c?.instance_id === unionId ? { ...c, _motion: undefined } : c
+                ))
+              }
+            }
+          };
+          syncDisplayedGame(settledDetach);
+          aiStagePreviousGame = settledDetach;
+          await new Promise((resolve) => window.setTimeout(resolve, 680));
+          continue;
+        }
         let drawnStageOppHand = null;
         const isLastAiStage = stageIndex === actionStages.length - 1;
+        if (
+          stage.type !== 'end'
+          && stage.game?.phaseIndex != null
+          && stage.game.turn === aiStagePreviousGame?.turn
+          && stage.game.turnCount === aiStagePreviousGame?.turnCount
+          && stage.game.phaseIndex !== aiStagePreviousGame?.phaseIndex
+        ) {
+          const phaseSyncedGame = {
+            ...aiStagePreviousGame,
+            busy: true,
+            phase: stage.game.phase,
+            phaseIndex: stage.game.phaseIndex
+          };
+          syncDisplayedGame(phaseSyncedGame);
+          aiStagePreviousGame = phaseSyncedGame;
+        }
         const stageBeforeTrapFlip = aiStagePreviousGame;
         const stageRebornSeqFloor = lastHandledRebornSeqRef.current;
         const stageAttackerSide = stage.attackerInstanceId
@@ -3525,11 +5563,18 @@ export function createDuelStageSession({
           && !isAiAttackReveal
         );
         const isAiAttackStage = (stage.type === 'attack' || isAiAttackReveal) && !alreadyRevealedInStage;
+        const isAiAttackTrapStage = stage.type === 'trap' && Boolean(stage.attackerInstanceId);
         const isAiAttackResolution = (
           ['attack', 'attack_result'].includes(stage.type)
           && !alreadyRevealedInStage
         ) || isAiAttackReveal;
-        if (isAiAttackStage && stage.attackerInstanceId && (stage.game?.isReplay || (stageAttackerSide === 'opp' && stage.game?.mode !== 'pvp'))) {
+        if (
+          (isAiAttackStage || isAiAttackTrapStage)
+          && stage.attackerInstanceId
+          && (!battleKey || lastArrowShownBattleKey !== battleKey)
+          && (stage.game?.isReplay || (stageAttackerSide === 'opp' && stage.game?.mode !== 'pvp'))
+        ) {
+          if (battleKey) lastArrowShownBattleKey = battleKey;
           await showAttackDeclarationArrow({
             attackerSide: stageAttackerSide,
             attackerInstanceId: stage.attackerInstanceId,
@@ -3538,7 +5583,7 @@ export function createDuelStageSession({
             durationMs: 680
           });
         }
-        if (isAiAttackStage && stage.game.chain?.status !== 'open') {
+        if ((isAiAttackStage || isAiAttackTrapStage) && stage.game.chain?.status !== 'open') {
           setAiAttackArrow(null);
         }
         const stageRingPreTrigger = stageRingOfDefensePreTriggerResolution(
@@ -3547,20 +5592,154 @@ export function createDuelStageSession({
           lastHandledRingOfDefenseSeqRef.current
         );
         const stagePreRingGame = stageRingPreTrigger || stage.game;
-        const stageActivatedIds = new Set([
-          ...(activatedSourceIds || []),
-          ...(stage.sourceInstanceId ? [stage.sourceInstanceId] : [])
-        ]);
-        const stageExcludedIds = new Set(
-          Array.isArray(stage.targetInstanceIds) ? stage.targetInstanceIds : []
+        const isAttackLikeStage = ['attack', 'attack_reveal', 'attack_result'].includes(stage.type);
+        const stageActivatedIds = new Set(
+          [
+            ...(activatedSourceIds || []),
+            stage.sourceInstanceId,
+            stage.game?.lastDiceRoll?.seq > lastHandledDiceSeqRef.current
+              ? stage.game.lastDiceRoll.sourceInstanceId
+              : null,
+            lastHandledCoinSeqRef
+              && stage.game?.lastCoinToss?.seq > lastHandledCoinSeqRef.current
+              ? stage.game.lastCoinToss.sourceInstanceId
+              : null
+          ].filter((id) => typeof id === 'string' && id)
         );
+        const deferredBondSetEntries = detectDeferredBondSetCards(
+          stageBeforeTrapFlip,
+          stage.game
+        );
+        const holdStageBondSets = (candidateGame) => (
+          deferredBondSetEntries.length
+            ? holdDeferredBondSetCards(candidateGame, deferredBondSetEntries)
+            : candidateGame
+        );
+        const stageActivatedChainIds = new Set([
+          ...(stage.game?.lastResolvedChain?.links || []).map((l) => l?.source_instance_id),
+          ...(stage.game?.chain?.links || []).map((l) => l?.source_instance_id)
+        ].filter(Boolean));
+        const deferredStageCloningIds = ['me', 'opp'].flatMap((side) => {
+          const hasNewCloneToken = (stage.game?.field?.[side]?.mon || []).some(
+            (card) => (
+              card?.instance_id
+              && (card.id === 'token-clone' || card.is_token)
+              && !(stageBeforeTrapFlip?.field?.[side]?.mon || []).some(
+                (prev) => prev?.instance_id === card.instance_id
+              )
+            )
+          );
+          return (stageBeforeTrapFlip?.field?.[side]?.st || [])
+            .filter((prevCard) => {
+              if (!prevCard?.instance_id || !prevCard.faceDown) return false;
+              const faceUpOnField = (stage.game?.field?.[side]?.st || []).find(
+                (c) => c?.instance_id === prevCard.instance_id && !c.faceDown
+              );
+              if (faceUpOnField?.id === 't-cloning') return true;
+              const inGrave = (stage.game?.grave?.[side] || []).find(
+                (c) => c?.instance_id === prevCard.instance_id
+              );
+              if (inGrave?.id !== 't-cloning') return false;
+              return hasNewCloneToken || stageActivatedChainIds.has(prevCard.instance_id);
+            })
+            .map((c) => c.instance_id);
+        });
+        const deferredStageCloneTokenIds = deferredStageCloningIds.length
+          ? ['me', 'opp'].flatMap((side) =>
+              (stage.game?.field?.[side]?.mon || [])
+                .filter((card) => (
+                  card?.instance_id
+                  && (card.id === 'token-clone' || card.is_token)
+                  && !(stageBeforeTrapFlip?.field?.[side]?.mon || []).some(
+                    (prev) => prev?.instance_id === card.instance_id
+                  )
+                ))
+                .map((card) => card.instance_id)
+            )
+          : [];
+        const holdStageCloneTokensOnly = (candidateGame) => {
+          if (!deferredStageCloneTokenIds.length || !candidateGame?.field) {
+            return candidateGame;
+          }
+          const cloneTokenIdSet = new Set(deferredStageCloneTokenIds);
+          return {
+            ...candidateGame,
+            field: {
+              ...candidateGame.field,
+              me: candidateGame.field.me
+                ? {
+                    ...candidateGame.field.me,
+                    mon: (candidateGame.field.me.mon || []).map((card) => (
+                      card?.instance_id && cloneTokenIdSet.has(card.instance_id) ? null : card
+                    ))
+                  }
+                : candidateGame.field.me,
+              opp: candidateGame.field.opp
+                ? {
+                    ...candidateGame.field.opp,
+                    mon: (candidateGame.field.opp.mon || []).map((card) => (
+                      card?.instance_id && cloneTokenIdSet.has(card.instance_id) ? null : card
+                    ))
+                  }
+                : candidateGame.field.opp
+            }
+          };
+        };
+        const holdDeferredStageCloning = (candidateGame) => {
+          if (!deferredStageCloningIds.length || !candidateGame?.field) {
+            return candidateGame;
+          }
+          const cloningIdSet = new Set(deferredStageCloningIds);
+          const withHiddenTokens = holdStageCloneTokensOnly(candidateGame);
+          const holdSideSt = (side) => {
+            const prevSt = stageBeforeTrapFlip?.field?.[side]?.st || [];
+            return (withHiddenTokens.field?.[side]?.st || []).map((card, idx) => {
+              const prevCard = prevSt[idx];
+              if (
+                prevCard?.instance_id
+                && prevCard.faceDown
+                && cloningIdSet.has(prevCard.instance_id)
+              ) {
+                return prevCard;
+              }
+              return card;
+            });
+          };
+          return {
+            ...withHiddenTokens,
+            field: {
+              ...withHiddenTokens.field,
+              me: withHiddenTokens.field.me
+                ? { ...withHiddenTokens.field.me, st: holdSideSt('me') }
+                : withHiddenTokens.field.me,
+              opp: withHiddenTokens.field.opp
+                ? { ...withHiddenTokens.field.opp, st: holdSideSt('opp') }
+                : withHiddenTokens.field.opp
+            },
+            grave: withHiddenTokens.grave
+              ? {
+                  ...withHiddenTokens.grave,
+                  me: (withHiddenTokens.grave.me || []).filter(
+                    (card) => !(card?.instance_id && cloningIdSet.has(card.instance_id))
+                  ),
+                  opp: (withHiddenTokens.grave.opp || []).filter(
+                    (card) => !(card?.instance_id && cloningIdSet.has(card.instance_id))
+                  )
+                }
+              : withHiddenTokens.grave
+          };
+        };
+        const stageExcludedIds = new Set([
+          ...(Array.isArray(stage.targetInstanceIds) ? stage.targetInstanceIds : []),
+          ...deferredStageCloningIds
+        ]);
         aiStagePreviousGame = await animateTrapFlipsBetweenGames(
           stageBeforeTrapFlip,
           stagePreRingGame,
           {
             activatedSourceIds: stageActivatedIds,
             excludedSourceIds: stageExcludedIds,
-            allowGraveTrapFlip: isAiAttackResolution || allowGraveTrapFlipForAllStages
+            allowGraveTrapFlip: isAiAttackResolution || isAttackLikeStage || allowGraveTrapFlipForAllStages
           }
         );
         const scarecrowSeqBeforeStage = lastHandledScarecrowSeqRef.current;
@@ -3708,7 +5887,14 @@ export function createDuelStageSession({
           ? (
             existingAiSpellStIndex >= 0
               ? existingAiSpellStIndex
-              : aiStagePreviousGame.field[stageActorSide].st.findIndex((card) => !card)
+              : (
+                Number.isInteger(stage.zoneIndex)
+                && stage.zoneIndex >= 0
+                && stage.zoneIndex < 5
+                && !aiStagePreviousGame.field[stageActorSide].st[stage.zoneIndex]
+              )
+                ? stage.zoneIndex
+                : aiStagePreviousGame.field[stageActorSide].st.findIndex((card) => !card)
           )
           : -1;
         const stageOrichalcosNewlyActive = Boolean(
@@ -3764,7 +5950,7 @@ export function createDuelStageSession({
             ),
             aiStagePreviousGame
           );
-          await preloadCardArtworkImage(placedFieldCard);
+          await preloadCardArtworkImage(placedFieldCard, preloadTimeoutMs);
           syncDisplayedGame(fieldPlaceStage);
           aiStagePreviousGame = fieldPlaceStage;
           aiFieldSpellActivated = true;
@@ -3825,7 +6011,7 @@ export function createDuelStageSession({
             ),
             aiStagePreviousGame
           );
-          await preloadCardArtworkImage(activatedCard.card);
+          await preloadCardArtworkImage(activatedCard.card, preloadTimeoutMs);
           syncDisplayedGame(aiSpellPlacementStage);
           aiStagePreviousGame = aiSpellPlacementStage;
           await new Promise((resolve) => {
@@ -3910,7 +6096,7 @@ export function createDuelStageSession({
             holdPreDestructionMonsterStats(equipSpellStage, aiStagePreviousGame) || equipSpellStage,
             aiStagePreviousGame
           );
-          await preloadNewlyRevealedArtworks(aiStagePreviousGame, preGlowEquipStage);
+          await preloadNewlyRevealedArtworks(aiStagePreviousGame, preGlowEquipStage, preloadBatchTimeoutMs);
           syncDisplayedGame(preGlowEquipStage);
           aiStagePreviousGame = preGlowEquipStage;
           await new Promise((resolve) => {
@@ -3931,12 +6117,19 @@ export function createDuelStageSession({
           if (placedNibelungCard?.instance_id) {
             setNibelungGlowingIds((prev) => prev.filter((id) => id !== placedNibelungCard.instance_id));
             setAttackLockChainLayerActive(true);
-            await new Promise((resolve) => {
-              window.setTimeout(resolve, 780);
-            });
+            if (!isPvpStage) {
+              await new Promise((resolve) => {
+                window.setTimeout(resolve, 780);
+              });
+            }
           }
         }
-        if (['spell', 'effect'].includes(stage.type) && aiSpellActivationZone && !aiFieldSpellActivated) {
+        if (
+          ['spell', 'effect'].includes(stage.type)
+          && aiSpellActivationZone
+          && !aiFieldSpellActivated
+          && stage.game?.mode !== 'pvp'
+        ) {
           await new Promise((resolve) => {
             window.setTimeout(resolve, Math.max(0, DUEL_SUMMON_DURATION_MS - DUEL_PLACEMENT_DURATION_MS));
           });
@@ -4115,7 +6308,14 @@ export function createDuelStageSession({
             );
             const fallbackSlot = targetMonIdx >= 0
               ? targetMonIdx
-              : (aiStagePreviousGame?.field?.[coinSide]?.mon || []).findIndex((card) => !card);
+              : (
+                Number.isInteger(stage.zoneIndex)
+                && stage.zoneIndex >= 0
+                && stage.zoneIndex < 5
+                && !aiStagePreviousGame?.field?.[coinSide]?.mon?.[stage.zoneIndex]
+              )
+                ? stage.zoneIndex
+                : (aiStagePreviousGame?.field?.[coinSide]?.mon || []).findIndex((card) => !card);
             if (resolvedMonCard && !prevGraveHasCoinCard && fallbackSlot >= 0) {
               const nextMon = (aiStagePreviousGame.field[coinSide].mon || []).slice();
               nextMon[fallbackSlot] = {
@@ -4151,7 +6351,7 @@ export function createDuelStageSession({
                   }
                 }
               };
-              await preloadCardArtworkImage(resolvedMonCard);
+              await preloadCardArtworkImage(resolvedMonCard, preloadTimeoutMs);
               syncDisplayedGame(preCoinSummonGame);
               aiStagePreviousGame = preCoinSummonGame;
               await new Promise((resolve) => {
@@ -4250,7 +6450,22 @@ export function createDuelStageSession({
               const updatedStageAttacker = (stage.game.field?.[stageAttackerSide]?.mon || []).find(
                 (card) => card?.instance_id === stage.attackerInstanceId
               );
-              if (updatedStageAttacker) {
+              const displayedStageAttacker = (aiStagePreviousGame.field?.[stageAttackerSide]?.mon || []).find(
+                (card) => card?.instance_id === stage.attackerInstanceId
+              );
+              const resolvedStageShrinkStats = updatedStageAttacker
+                ? { atk: updatedStageAttacker.atk, def: updatedStageAttacker.def }
+                : displayedStageAttacker
+                  ? (() => {
+                      const baseAtk = Number(displayedStageAttacker.baseAtk ?? displayedStageAttacker.atk ?? 0);
+                      const currentAtk = Number(displayedStageAttacker.atk ?? baseAtk);
+                      return {
+                        atk: Math.max(0, Math.floor(baseAtk / 2) + (currentAtk - baseAtk)),
+                        def: displayedStageAttacker.def
+                      };
+                    })()
+                  : null;
+              if (resolvedStageShrinkStats) {
                 const shrinkStatGame = {
                   ...aiStagePreviousGame,
                   busy: true,
@@ -4260,7 +6475,7 @@ export function createDuelStageSession({
                       ...aiStagePreviousGame.field[stageAttackerSide],
                       mon: aiStagePreviousGame.field[stageAttackerSide].mon.map((card) =>
                         card?.instance_id === stage.attackerInstanceId
-                          ? { ...card, atk: updatedStageAttacker.atk, def: updatedStageAttacker.def }
+                          ? { ...card, atk: resolvedStageShrinkStats.atk, def: resolvedStageShrinkStats.def }
                           : card
                       )
                     }
@@ -4427,7 +6642,11 @@ export function createDuelStageSession({
             stage.game,
             aiStagePreviousGame?.chain?.links || []
           );
-        const stageEffectiveTarget = catapultPreStage || stagePreCatapultSource;
+        const stageEffectiveTarget = holdStageBondSets(
+          holdDeferredStageCloning(
+            catapultPreStage || stagePreCatapultSource
+          )
+        );
         const destroyedCards = getAiDestroyedFieldCards(
           aiStagePreviousGame,
           stageEffectiveTarget
@@ -4537,14 +6756,24 @@ export function createDuelStageSession({
               ).slice(-aiDiscardedCards.length)
           )
           : [];
+        const isTrickyDiscardStage = Boolean(
+          (stage.game?.field?.[stageActorSide]?.mon || []).some(
+            (card) => card?.id === 'm-the-tricky'
+              && !(aiStagePreviousGame?.field?.[stageActorSide]?.mon || []).some(
+                (prev) => prev?.instance_id === card.instance_id
+              )
+          )
+        );
         const aiHandDiscardMotion = aiDiscardElements.length
           && aiDiscardElements.length === aiDiscardedCards.length
           ? createDuelHandDiscardMotion(
             aiDiscardElements,
             stageActorSide,
             {
-              jumpDuration: DUEL_TRICKY_DISCARD_JUMP_DURATION_MS,
-              flightDuration: DUEL_TRICKY_DISCARD_FLIGHT_DURATION_MS,
+              jumpDuration: isTrickyDiscardStage ? DUEL_TRICKY_DISCARD_JUMP_DURATION_MS : 0,
+              flightDuration: isTrickyDiscardStage
+                ? DUEL_TRICKY_DISCARD_FLIGHT_DURATION_MS
+                : DUEL_MILL_DURATION_MS,
               direct: true
             }
           )
@@ -4612,7 +6841,10 @@ export function createDuelStageSession({
           syncDisplayedGame(afterDiscardStage);
           if (delayedDiscardSummonStage) {
             await new Promise((resolve) => {
-              window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 200);
+              window.setTimeout(
+                resolve,
+                DUEL_SUMMON_DURATION_MS + (isPvpStage ? 140 : 200)
+              );
             });
           }
         } else if (isAiHandReset) {
@@ -4656,7 +6888,7 @@ export function createDuelStageSession({
           }
           const handResetBase = isAiMorphingJar ? stage.game : (destructionStage || stage.game);
           const cardDestructionBase = stageCardDestructionResolution(handResetBase);
-          await preloadNewlyRevealedArtworks(getDisplayedGame(), cardDestructionBase);
+          await preloadNewlyRevealedArtworks(getDisplayedGame(), cardDestructionBase, preloadBatchTimeoutMs);
           syncDisplayedGame(cardDestructionBase);
           const redrawnStage = applyOppHandDrawMotions(
             { ...handResetBase, busy: true },
@@ -4798,7 +7030,7 @@ export function createDuelStageSession({
                 aiStagePreviousGame
               )
               : syncedStageWithDraws;
-            await preloadNewlyRevealedArtworks(aiStagePreviousGame, syncedStageReady);
+            await preloadNewlyRevealedArtworks(aiStagePreviousGame, syncedStageReady, preloadBatchTimeoutMs);
             syncDisplayedGame(syncedStageReady);
           }
         }
@@ -4844,15 +7076,22 @@ export function createDuelStageSession({
             || stageEffectiveTarget.lp.opp !== aiStagePreviousGame.lp.opp
           )
         );
+        const hasFaceDownMonsterSet = Boolean(
+          stage.type === 'set'
+          && (stage.game?.field?.[stageActorSide]?.mon || []).some((card, idxPos) => {
+            const prevCard = aiStagePreviousGame?.field?.[stageActorSide]?.mon?.[idxPos];
+            return card && card.faceDown && prevCard?.instance_id !== card.instance_id;
+          })
+        );
         const drawEffectDelay = drawnCount > 0 && stage.type !== 'draw'
-          ? getDrawSequenceDuration(drawnCount) + 160
+          ? getDrawSequenceDuration(drawnCount) + (isPvpStage ? 80 : 160)
           : 0;
         const summonEffectDelay = hasSummonedMonster && !summonStage && !aiHandDiscardMotion
-          ? DUEL_SUMMON_DURATION_MS + 200
+          ? DUEL_SUMMON_DURATION_MS + (isPvpStage ? 140 : 200)
           : 0;
         const statOrLpEffectDelay = Math.max(
           hasStatChange ? 740 : 0,
-          hasLpChange && !hasDestroyedMonster && !hasSummonedMonster ? 550 : 0
+          hasLpChange && !hasDestroyedMonster && !hasSummonedMonster ? (isPvpStage ? 0 : 550) : 0
         );
         const preDestructionEffectDelay = summonStage
           ? 0
@@ -4860,22 +7099,26 @@ export function createDuelStageSession({
         const stageDelay = stage.type === 'abandon'
           ? 0
           : stage.type === 'phase'
-          ? 120
+          ? (isPvpStage ? 0 : 120)
           : aiReloadStages
           ? 0
           : equipSpellStage
-          ? DUEL_PLACEMENT_DURATION_MS + 120
+          ? (isPvpStage ? 0 : DUEL_PLACEMENT_DURATION_MS + 120)
           : stage.type === 'draw'
-          ? getDrawSequenceDuration(Math.max(1, drawnCount)) + 180
+          ? getDrawSequenceDuration(Math.max(1, drawnCount)) + (isPvpStage ? 80 : 180)
           : stage.type === 'set'
-            ? Math.max(600, DUEL_PLACEMENT_DURATION_MS + 140)
+            ? (
+              isPvpStage
+                ? (hasFaceDownMonsterSet ? DUEL_PLACEMENT_DURATION_MS + 140 : 0)
+                : Math.max(600, DUEL_PLACEMENT_DURATION_MS + 140)
+            )
           : stage.type === 'summon'
-            ? (summonStage ? 0 : DUEL_SUMMON_DURATION_MS + 200)
+            ? (summonStage ? 0 : DUEL_SUMMON_DURATION_MS + (isPvpStage ? 140 : 200))
             : stage.type === 'discard'
               ? 0
               : destructionStage
-                ? Math.max(110, preDestructionEffectDelay)
-                : Math.max(550, preDestructionEffectDelay);
+                ? (isPvpStage ? preDestructionEffectDelay : Math.max(110, preDestructionEffectDelay))
+                : (isPvpStage ? preDestructionEffectDelay : Math.max(550, preDestructionEffectDelay));
         const sequencedStageDelay = Math.max(
           stageDelay,
           summonEffectDelay
@@ -4924,7 +7167,7 @@ export function createDuelStageSession({
             ? holdMilledCardsForStaging(aiStagePreviousGame, stage.game).stagedGame
             : stage.game;
           const heldEquipStage = stagePreNewEffects(rawHeldEquipStage, aiStagePreviousGame);
-          await preloadNewlyRevealedArtworks(getDisplayedGame(), heldEquipStage);
+          await preloadNewlyRevealedArtworks(getDisplayedGame(), heldEquipStage, preloadBatchTimeoutMs);
           syncDisplayedGame(heldEquipStage);
         }
         if (equipSpellStage) {
@@ -5068,22 +7311,124 @@ export function createDuelStageSession({
             await playSevenToolsActivationSequence(stageSevenToolsResolution, stage.game);
           }
           if (!stage.game?.exodiaWinner && activeStageDestructionZones.length) {
+            const hasDestroyingShrink = activeStageDestructionZones.some((zoneEl) => {
+              const match = zoneEl?.dataset?.zone?.match(/^(me|opp)-st-(\d+)$/);
+              if (!match) return false;
+              const [, s, idx] = match;
+              return getDisplayedGame()?.field?.[s]?.st?.[Number(idx)]?.id === 's-shrink';
+            });
+            const currentPvpDisplayed = getDisplayedGame();
+            if (hasDestroyingShrink && currentPvpDisplayed?.field && stage.game?.field) {
+              const shrinkStatChanged = ['me', 'opp'].some((side) =>
+                (currentPvpDisplayed.field[side]?.mon || []).some((prevCard) => {
+                  if (!prevCard?.instance_id || prevCard.faceDown) return false;
+                  const nextCard = (stage.game.field[side]?.mon || []).find(
+                    (c) => c?.instance_id === prevCard.instance_id
+                  );
+                  return Boolean(nextCard && (nextCard.atk !== prevCard.atk || nextCard.def !== prevCard.def));
+                })
+              );
+              if (shrinkStatChanged) {
+                const shrinkPreExplodeGame = {
+                  ...currentPvpDisplayed,
+                  busy: true,
+                  field: {
+                    ...currentPvpDisplayed.field,
+                    me: {
+                      ...currentPvpDisplayed.field.me,
+                      mon: (currentPvpDisplayed.field.me?.mon || []).map((prevCard) => {
+                        const nextCard = prevCard?.instance_id
+                          ? (stage.game.field.me?.mon || []).find((c) => c?.instance_id === prevCard.instance_id)
+                          : null;
+                        return nextCard ? { ...prevCard, atk: nextCard.atk, def: nextCard.def } : prevCard;
+                      })
+                    },
+                    opp: {
+                      ...currentPvpDisplayed.field.opp,
+                      mon: (currentPvpDisplayed.field.opp?.mon || []).map((prevCard) => {
+                        const nextCard = prevCard?.instance_id
+                          ? (stage.game.field.opp?.mon || []).find((c) => c?.instance_id === prevCard.instance_id)
+                          : null;
+                        return nextCard ? { ...prevCard, atk: nextCard.atk, def: nextCard.def } : prevCard;
+                      })
+                    }
+                  }
+                };
+                syncDisplayedGame(shrinkPreExplodeGame);
+                aiStagePreviousGame = shrinkPreExplodeGame;
+                await new Promise((resolve) => window.setTimeout(resolve, 740));
+              }
+            }
+            const shouldSplitCyberJar = Boolean(
+              (stage.game?.lastGraveRevealEvents || []).some(
+                (ev) => ev?.seq > (lastHandledGraveRevealSeqRef?.current || 0)
+                  && ev.operation !== 'banish'
+                  && (ev.card?.id === 'm-cyber-jar' || ev.card?.card_id === 'm-cyber-jar')
+              )
+            );
+            const cyberJarFirstZones = [];
+            const trapSourceZones = [];
+            const cyberJarEffectZones = [];
+            const pvpDisplayed = getDisplayedGame();
+            if (shouldSplitCyberJar) {
+              activeStageDestructionZones.forEach((zoneEl) => {
+                const zoneKey = zoneEl?.dataset?.zone || zoneEl?.getAttribute?.('data-zone') || '';
+                const match = /^(me|opp)-(mon|st)-(\d+)$/.exec(zoneKey);
+                if (!match) {
+                  cyberJarEffectZones.push(zoneEl);
+                  return;
+                }
+                const [, s, kind, idx] = match;
+                const zCard = pvpDisplayed?.field?.[s]?.[kind]?.[Number(idx)];
+                if (kind === 'mon' && zCard?.id === 'm-cyber-jar') {
+                  cyberJarFirstZones.push(zoneEl);
+                } else if (kind === 'st') {
+                  trapSourceZones.push(zoneEl);
+                } else {
+                  cyberJarEffectZones.push(zoneEl);
+                }
+              });
+            }
+            const handleBurstStart = (targetEl) => {
+              const targetId = resolveTargetInstanceId(targetEl);
+              if (targetId) {
+                setBurstingDestructionIds((prev) => (
+                  prev.includes(targetId) ? prev : [...prev, targetId]
+                ));
+              }
+            };
             await new Promise((resolve) => {
               window.requestAnimationFrame(resolve);
             });
             try {
-              await playDuelDestructionMotion({
-                destroyedZones: activeStageDestructionZones,
-                board: boardRef.current,
-                onTargetStart: (targetEl) => {
-                  const targetId = resolveTargetInstanceId(targetEl);
-                  if (targetId) {
-                    setBurstingDestructionIds((prev) => (
-                      prev.includes(targetId) ? prev : [...prev, targetId]
-                    ));
-                  }
+              if (shouldSplitCyberJar && cyberJarFirstZones.length && cyberJarEffectZones.length) {
+                await playDuelDestructionMotion({
+                  destroyedZones: cyberJarFirstZones,
+                  board: boardRef.current,
+                  onTargetStart: handleBurstStart
+                });
+                hideDestroyedZones(cyberJarFirstZones);
+                if (trapSourceZones.length) {
+                  await playDuelDestructionMotion({
+                    destroyedZones: trapSourceZones,
+                    board: boardRef.current,
+                    onTargetStart: handleBurstStart
+                  });
+                  hideDestroyedZones(trapSourceZones);
                 }
-              });
+                await playPendingGraveRevealEvents(stage.game, getDisplayedGame(), { filter: 'grave' });
+                await playDuelDestructionMotion({
+                  destroyedZones: cyberJarEffectZones,
+                  board: boardRef.current,
+                  onTargetStart: handleBurstStart
+                });
+              } else {
+                await playDuelDestructionMotion({
+                  destroyedZones: activeStageDestructionZones,
+                  board: boardRef.current,
+                  onTargetStart: handleBurstStart
+                });
+              }
             } catch (error) {
               console.error('Không thể phát hiệu ứng phá hủy bài của AI:', error);
             } finally {
@@ -5105,7 +7450,7 @@ export function createDuelStageSession({
               ).stagedGame,
               drawnStageOppHand
             );
-            await preloadNewlyRevealedArtworks(getDisplayedGame(), postAiDestructionPreMill);
+            await preloadNewlyRevealedArtworks(getDisplayedGame(), postAiDestructionPreMill, preloadBatchTimeoutMs);
             syncDisplayedGame(postAiDestructionPreMill);
             setBurstingDestructionIds([]);
             setDestroyedFieldIds([]);
@@ -5231,7 +7576,7 @@ export function createDuelStageSession({
               });
             }
             if (postDestructionPreBuff) {
-              await preloadNewlyRevealedArtworks(getDisplayedGame(), elmaTargetStage);
+              await preloadNewlyRevealedArtworks(getDisplayedGame(), elmaTargetStage, preloadBatchTimeoutMs);
               syncDisplayedGame(elmaTargetStage);
               await new Promise((resolve) => {
                 window.setTimeout(resolve, 740);
@@ -5381,6 +7726,81 @@ export function createDuelStageSession({
             getDisplayedGame()
           );
         }
+        if (!isPvpStage && stage.type !== 'abandon' && stage.type !== 'phase') {
+          await waitForActiveDuelAnimations(1200);
+        }
+        if (deferredBondSetEntries.length) {
+          if (!summonStage) {
+            await new Promise((resolve) => {
+              window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 120);
+            });
+          }
+          const revealedStageBondBase = holdDeferredStageCloning({
+            ...settledStageGame,
+            busy: true
+          });
+          const bondSetField = { ...revealedStageBondBase.field };
+          deferredBondSetEntries.forEach(({ side, stInstanceIds }) => {
+            const idSet = new Set(stInstanceIds);
+            if (!bondSetField[side]?.st) return;
+            bondSetField[side] = {
+              ...bondSetField[side],
+              st: bondSetField[side].st.map((card) => (
+                card?.instance_id && idSet.has(card.instance_id)
+                  ? { ...card, _motion: `${card.instance_id}-bond-set-${Date.now()}-place` }
+                  : card
+              ))
+            };
+          });
+          syncDisplayedGame({ ...revealedStageBondBase, field: bondSetField });
+          await new Promise((resolve) => {
+            window.setTimeout(resolve, DUEL_PLACEMENT_DURATION_MS + 80);
+          });
+        }
+        if (deferredStageCloningIds.length) {
+          const cloningReadyStageGame = holdDeferredStageCloning({
+            ...(getDisplayedGame() || settledStageGame),
+            busy: true
+          });
+          await animateTrapFlipsBetweenGames(
+            cloningReadyStageGame,
+            holdStageCloneTokensOnly(settledStageGame),
+            {
+              activatedSourceIds: new Set(deferredStageCloningIds),
+              allowGraveTrapFlip: true
+            }
+          );
+          if (deferredStageCloneTokenIds.length) {
+            const cloneTokenIdSet = new Set(deferredStageCloneTokenIds);
+            const cloneSummonStageGame = {
+              ...settledStageGame,
+              busy: true,
+              field: {
+                ...settledStageGame.field,
+                me: {
+                  ...settledStageGame.field.me,
+                  mon: (settledStageGame.field?.me?.mon || []).map((card) => (
+                    card?.instance_id && cloneTokenIdSet.has(card.instance_id)
+                      ? { ...card, _motion: `${card.instance_id}-clone-${Date.now()}-summon` }
+                      : card
+                  ))
+                },
+                opp: {
+                  ...settledStageGame.field.opp,
+                  mon: (settledStageGame.field?.opp?.mon || []).map((card) => (
+                    card?.instance_id && cloneTokenIdSet.has(card.instance_id)
+                      ? { ...card, _motion: `${card.instance_id}-clone-${Date.now()}-summon` }
+                      : card
+                  ))
+                }
+              }
+            };
+            syncDisplayedGame(cloneSummonStageGame);
+            await new Promise((resolve) => {
+              window.setTimeout(resolve, DUEL_SUMMON_DURATION_MS + 80);
+            });
+          }
+        }
         aiStagePreviousGame = settledStageGame?.exodiaWinner
           ? {
               ...settledStageGame,
@@ -5420,7 +7840,7 @@ export function createDuelStageSession({
             && stage.game?.chain?.priority_player === 'player'
           )
         );
-        if (!isLastAiStage && !waitingForPlayerInput && stage.type !== 'phase' && stage.type !== 'abandon') {
+        if (!isPvpStage && !isLastAiStage && !waitingForPlayerInput && stage.type !== 'phase' && stage.type !== 'abandon') {
           await new Promise((resolve) => {
             window.setTimeout(resolve, 420);
           });
@@ -5467,6 +7887,7 @@ export function createDuelStageSession({
       playSevenToolsActivationSequence,
       applyBattleImpactLp,
       clearScarecrowChainsOnStageTurnChange,
+      waitForActiveDuelAnimations,
       runActionStages
     };
 }

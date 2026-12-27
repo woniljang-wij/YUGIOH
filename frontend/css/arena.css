@@ -9,7 +9,8 @@
   background:
     radial-gradient(ellipse at 50% 30%, rgba(32, 112, 184, 0.2), transparent 58%),
     linear-gradient(135deg, rgba(6, 12, 31, 0.38), rgba(11, 23, 45, 0.46) 52%, rgba(25, 16, 43, 0.54)),
-    url('/assets/images/backgrounds/backgroundlobbyduel.png') center center / cover no-repeat;
+    url('/assets/images/backgrounds/backgroundlobbyduel.webp') center center / cover no-repeat,
+    #081124;
   animation: arenaScreenIn 220ms ease-out both;
 }
 
@@ -739,7 +740,7 @@
   background:
     radial-gradient(ellipse at 50% 0, rgba(16, 55, 127, 0.18), transparent 58%),
     linear-gradient(135deg, rgba(8, 21, 47, 0.34), rgba(12, 26, 57, 0.5) 48%, rgba(7, 20, 46, 0.58)),
-    url('/assets/images/backgrounds/backgroundlobbyduel.png') center center / cover no-repeat;
+    url('/assets/images/backgrounds/backgroundlobbyduel.webp') center center / cover no-repeat;
 }
 
 .arena-screen--modes > .arena-screen__canvas {

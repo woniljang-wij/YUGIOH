@@ -501,7 +501,7 @@ export default function CurrencyBar({
       >
         <img
           className="currency-bar__icon"
-          src="/assets/images/currency/gold.png"
+          src="/assets/images/currency/gold.webp"
           alt=""
           aria-hidden="true"
         />
@@ -529,7 +529,7 @@ export default function CurrencyBar({
       >
         <img
           className="currency-bar__icon"
-          src="/assets/images/currency/gem.png"
+          src="/assets/images/currency/gem.webp"
           alt=""
           aria-hidden="true"
         />

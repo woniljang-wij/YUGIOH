@@ -4,9 +4,9 @@ import MissionDialogCanvas from './MissionDialogCanvas.jsx';
 import MissionPanelCanvas from './MissionPanelCanvas.jsx';
 import { createRandomUuid } from '../utils/randomUuid.js';
 
-const ACTIVITY_ICON = '/assets/images/progression/activity-points.png';
-const CUSTOM_MISSION_HERO = '/assets/images/missions/mission-hero.png';
-const FALLBACK_MISSION_HERO = '/assets/images/hero/muto-yugi.png';
+const ACTIVITY_ICON = '/assets/images/progression/activity-points.webp';
+const CUSTOM_MISSION_HERO = '/assets/images/missions/mission-hero.webp';
+const FALLBACK_MISSION_HERO = '/assets/images/hero/muto-yugi.webp';
 const formatNumber = (value) => new Intl.NumberFormat('vi-VN').format(value ?? 0);
 
 function getSegmentedProgressPercent(activityPoints, milestones) {
@@ -65,7 +65,8 @@ function MissionModal({
   onWalletChange,
   onInventoryChange,
   onOpenAttendance,
-  onOpenShop
+  onOpenShop,
+  onOpenAiDuel
 }) {
   const panelRef = useRef(null);
   const chestDialogRef = useRef(null);
@@ -341,14 +342,19 @@ function MissionModal({
             ) : missionRows.map((mission, index) => {
               const isComplete = mission.progress >= mission.target;
               const isAttendanceVisit = mission.id === 'daily_attendance' || mission.id === 'weekly_attendance';
+              const isAiDuelVisit = mission.id === 'daily_ai_duel';
               const action = isAttendanceVisit
                 ? onOpenAttendance
-                : mission.id === 'daily_pack' || mission.id === 'daily_packs_10'
-                  ? onOpenShop
-                  : null;
+                : isAiDuelVisit
+                  ? onOpenAiDuel
+                  : mission.id === 'daily_pack'
+                    ? onOpenShop
+                    : null;
               const actionLabel = isAttendanceVisit
                 ? 'Mở điểm danh'
-                : 'Mở cửa hàng';
+                : isAiDuelVisit
+                  ? 'Vào đấu máy'
+                  : 'Mở cửa hàng';
               return (
                 <article
                   className={`mission-card${isComplete ? ' is-complete' : ''}${mission.claimed ? ' is-claimed' : ''}`}
@@ -392,6 +398,10 @@ function MissionModal({
                           <svg viewBox="0 0 16 16" aria-hidden="true">
                             <rect x="2" y="3" width="12" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
                             <path d="M5 1.5v3M11 1.5v3M2 6.5h12" stroke="currentColor" strokeWidth="1.4" />
+                          </svg>
+                        ) : isAiDuelVisit ? (
+                          <svg viewBox="0 0 16 16" aria-hidden="true">
+                            <path d="M2.5 2.5l4.2 1.2 5.3 5.3M13.5 2.5l-4.2 1.2-5.3 5.3M10.5 10.5l3 3M5.5 10.5l-3 3M9.5 12l2.5-2.5M6.5 12L4 9.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
                           </svg>
                         ) : (
                           <svg viewBox="0 0 16 16" aria-hidden="true">

@@ -34,7 +34,7 @@
   border-radius: 16px;
   background:
     linear-gradient(rgba(6, 13, 30, 0.34), rgba(6, 12, 28, 0.48)),
-    url('/assets/images/backgrounds/backgroundfragment.png') center / cover no-repeat;
+    url('/assets/images/backgrounds/backgroundfragment.webp') center / cover no-repeat;
   box-shadow: none;
 }
 

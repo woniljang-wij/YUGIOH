@@ -11,7 +11,7 @@
   color: #f4f6ff;
   background:
     linear-gradient(90deg, rgba(6, 10, 20, 0.92), rgba(7, 13, 28, 0.78)),
-    url("/assets/images/backgrounds/bg-lobby.jpg") center / cover,
+    url("/assets/images/backgrounds/bg-lobby.webp") center / cover,
     #101522;
   animation: shopReveal 0.28s ease-out both;
 }

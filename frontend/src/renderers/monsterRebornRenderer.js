@@ -381,20 +381,6 @@ async function play2DRebornFallback({
 
       ctx.globalCompositeOperation = 'lighter';
 
-      // Chớp sáng vàng tùy chọn ở đỉnh điểm trên lá bài Ma Pháp
-      if (spellX !== null && spellY !== null && t < 0.64) {
-        const flashPeak = Math.exp(-(((t - 0.44) / 0.09) ** 2));
-        if (flashPeak > 0.05) {
-          const g = ctx.createRadialGradient(spellX, spellY, 2, spellX, spellY, spellW * 0.82);
-          g.addColorStop(0, `rgba(255, 255, 224, ${0.75 * flashPeak})`);
-          g.addColorStop(1, 'rgba(255, 214, 72, 0)');
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(spellX, spellY, spellW * 0.82, 0, TAU);
-          ctx.fill();
-        }
-      }
-
       // 2. Cột sáng vàng thẳng đứng trên Ô Quái Vật đích
       if (t >= 0.16 && t <= 0.9) {
         const beamEnv = t < 0.56

@@ -7,8 +7,7 @@ export const DRAGGABLE_EFFECT_TARGET_MODES = new Set([
   'friendly-monster',
   'face-up-monster',
   'face-up-spell',
-  'face-up-trap',
-  'clone-dragon-field-monster'
+  'face-up-trap'
 ]);
 
 export const EQUIP_SPELL_CARD_IDS = new Set([
@@ -223,9 +222,7 @@ const CARD_TARGET_MODES = {
   's-twin-twisters': 'field-opponent-spell-trap',
   's-dicephoon': 'field-spell-trap',
   't-heavy-storm-duster': 'field-spell-trap',
-  's-soul-release': 'grave-any',
   'm-blizzard-dragon': 'opponent-monster',
-  's-thousand-knives': 'opponent-monster',
   't-ring-of-destruction': 'opponent-monster',
   's-monster-reborn': 'grave-monster',
   't-call-of-the-haunted': 'grave-monster',
